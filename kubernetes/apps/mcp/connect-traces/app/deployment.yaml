@@ -1,0 +1,55 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: connect-traces
+  annotations:
+    secret.reloader.stakater.com/reload: agentgateway-secrets
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: connect-traces
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: connect-traces
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options: [{name: ndots, value: "1"}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: alloy
+          image: docker.io/grafana/alloy:v1.20.1@sha256:2aa2099af76c0098d4af7a4d6e48f86cb66dc1a000222ad927a1c67c6542d13f
+          args: [run, --server.http.listen-addr=127.0.0.1:12345, --storage.path=/var/lib/alloy, --disable-reporting, /etc/alloy/config.alloy]
+          env:
+            - name: LANGFUSE_AUTH_HEADER
+              valueFrom:
+                secretKeyRef: {name: agentgateway-secrets, key: LANGFUSE_AUTH_HEADER}
+          ports:
+            - {name: otlp, containerPort: 4317}
+          readinessProbe:
+            tcpSocket: {port: otlp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 25m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alloy, readOnly: true}
+            - {name: storage, mountPath: /var/lib/alloy}
+      volumes:
+        - name: config
+          configMap: {name: connect-traces}
+        - name: storage
+          emptyDir: {}

@@ -30,6 +30,9 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: mcp
             app.kubernetes.io/name: agentgateway
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: connect-traces
       toPorts:
         - ports:
             - port: "3000"

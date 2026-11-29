@@ -104,6 +104,8 @@ class FilterContract(unittest.TestCase):
             yaml.safe_load(config['data']['envoy.yaml']),
             yaml.safe_load(self.config['data']['envoy.yaml']
                            .replace('stat_prefix: ai_access', 'stat_prefix: lumose')
+                           .replace('service_name: open-connector-homelab0',
+                                    'service_name: open-connector-lumose')
                            .replace('sni: onepassword-connect', f'sni: {name}')
                            .replace('exact: onepassword-connect}', f'exact: {name}}}')),
         )

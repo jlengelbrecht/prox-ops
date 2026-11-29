@@ -1,0 +1,35 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: connect-traces
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: connect-traces
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: homelab0.org/connect
+              operator: In
+              values: [ai-access, lumose]
+      toPorts:
+        - ports: [{port: "4317", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns:
+              - matchName: langfuse-web.ai.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/name: langfuse
+            app.kubernetes.io/instance: langfuse
+            app.kubernetes.io/component: web
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]

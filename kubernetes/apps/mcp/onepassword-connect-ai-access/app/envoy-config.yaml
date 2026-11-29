@@ -33,6 +33,15 @@ data:
                     merge_slashes: true
                     path_with_escaped_slashes_action: REJECT_REQUEST
                     request_timeout: 30s
+                    tracing:
+                      random_sampling: {value: 100}
+                      provider:
+                        name: envoy.tracers.opentelemetry
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.config.trace.v3.OpenTelemetryConfig
+                          service_name: open-connector-homelab0
+                          grpc_service:
+                            envoy_grpc: {cluster_name: connect_traces}
                     access_log:
                       - name: envoy.access_loggers.stdout
                         typed_config:
@@ -57,26 +66,31 @@ data:
                             - x-envoy-original-path
                           routes:
                             - name: list_vaults
+                              decorator: {operation: onepassword.list_vaults, propagate: false}
                               match:
                                 path: /v1/vaults
                                 headers: [{name: ":method", string_match: {exact: GET}}]
                               route: {cluster: connect}
                             - name: list_items
+                              decorator: {operation: onepassword.list_items, propagate: false}
                               match:
                                 safe_regex: {regex: '/v1/vaults/[a-z0-9]{26}/items'}
                                 headers: [{name: ":method", string_match: {exact: GET}}]
                               route: {cluster: connect}
                             - name: create_item
+                              decorator: {operation: onepassword.create_item, propagate: false}
                               match:
                                 safe_regex: {regex: '/v1/vaults/[a-z0-9]{26}/items'}
                                 headers: [{name: ":method", string_match: {exact: POST}}]
                               route: {cluster: connect}
                             - name: get_item
+                              decorator: {operation: onepassword.get_item, propagate: false}
                               match:
                                 safe_regex: {regex: '/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}'}
                                 headers: [{name: ":method", string_match: {exact: GET}}]
                               route: {cluster: connect}
                             - name: denied
+                              decorator: {operation: onepassword.denied, propagate: false}
                               match: {prefix: /}
                               direct_response: {status: 403}
                     http_filters:
@@ -105,3 +119,21 @@ data:
                   match_typed_subject_alt_names:
                     - san_type: DNS
                       matcher: {exact: onepassword-connect}
+        - name: connect_traces
+          connect_timeout: 2s
+          type: STRICT_DNS
+          dns_lookup_family: V4_ONLY
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              explicit_http_config:
+                http2_protocol_options: {}
+          load_assignment:
+            cluster_name: connect_traces
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: connect-traces.mcp.svc.cluster.local
+                          port_value: 4317
