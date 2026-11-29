@@ -8,11 +8,6 @@ spec:
     matchLabels:
       app.kubernetes.io/name: open-connector
   ingress:
-    - fromEndpoints:
-        - matchLabels:
-            app.kubernetes.io/name: agentgateway
-      toPorts:
-        - ports: [{port: "3000", protocol: TCP}]
     # The internal Envoy listener serves the dashboard and MCP routes.
     - fromEndpoints:
         - matchLabels:
@@ -29,12 +24,9 @@ spec:
         - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
           rules:
             dns:
-              - matchName: hacker-news.firebaseio.com
-              - matchName: hindsight-api.homelab0.org
-              - matchName: onepassword-connect.mcp.svc.cluster.local
-              - matchName: onepassword-connect-lumose.mcp.svc.cluster.local
-    - toFQDNs:
-        - matchName: hacker-news.firebaseio.com
+              - matchPattern: "*"
+    # Public provider APIs use HTTPS. Cluster services are admitted separately.
+    - toEntities: [world]
       toPorts:
         - ports: [{port: "443", protocol: TCP}]
     - toEndpoints:
