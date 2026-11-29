@@ -13,7 +13,7 @@ spec:
             app.kubernetes.io/name: agentgateway
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
-    # The internal Envoy listener serves the OIDC-protected dashboard paths.
+    # The internal Envoy listener serves the dashboard and MCP routes.
     - fromEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: network
@@ -30,6 +30,7 @@ spec:
           rules:
             dns:
               - matchName: hacker-news.firebaseio.com
+              - matchName: hindsight-api.homelab0.org
               - matchName: onepassword-connect.mcp.svc.cluster.local
               - matchName: onepassword-connect-lumose.mcp.svc.cluster.local
     - toFQDNs:
@@ -43,3 +44,11 @@ spec:
             homelab0.org/connect: lumose
       toPorts:
         - ports: [{port: "8443", protocol: TCP}]
+    # Cilium evaluates the gateway pod port after LoadBalancer translation.
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: network
+            gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+      toPorts:
+        - ports: [{port: "10443", protocol: TCP}]
+          serverNames: [hindsight-api.homelab0.org]
