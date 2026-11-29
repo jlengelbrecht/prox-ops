@@ -24,8 +24,6 @@ spec:
     - toEndpoints:
         - matchLabels:
             app.kubernetes.io/name: n8n-mcp
-        - matchLabels:
-            app.kubernetes.io/name: open-connector
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
     - toEndpoints:

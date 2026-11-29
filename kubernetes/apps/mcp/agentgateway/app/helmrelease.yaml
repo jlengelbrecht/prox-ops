@@ -63,9 +63,6 @@ spec:
           - {name: ui, port: 4001, targetPort: 4001}
     session:
       secretName: agentgateway-secrets
-    podAnnotations:
-      # Roll the pod so Helm readiness covers loading the pilot action guard.
-      homelab0.org/connector-pilot-policy: hackernews-only-v1
     extraEnv:
       - name: POSTGRES_PASSWORD
         valueFrom:
@@ -82,9 +79,6 @@ spec:
       - name: N8N_MCP_TOKEN
         valueFrom:
           secretKeyRef: {name: agentgateway-upstreams, key: N8N_MCP_TOKEN}
-      - name: OPEN_CONNECTOR_RUNTIME_TOKEN
-        valueFrom:
-          secretKeyRef: {name: agentgateway-upstreams, key: OPEN_CONNECTOR_RUNTIME_TOKEN}
       - name: OTEL_SERVICE_NAME
         value: agentgateway-mcp
     config:
@@ -131,16 +125,6 @@ spec:
           mcpAuthorization:
             rules:
               - 'mcp.tool.target == "n8n" && mcp.tool.name in ["n8n_health_check", "n8n_list_workflows"]'
-              - 'mcp.tool.target == "connector" && mcp.tool.name == "execute_action"'
-          mcpGuardrails:
-            processors:
-              - kind: expression
-                methods: {"tools/call": request}
-                condition: >-
-                  mcp.params.name == "execute_action" &&
-                  (!has(mcp.params.arguments.actionId) ||
-                  mcp.params.arguments.actionId != "hackernews.get_top_stories")
-                reject: This gateway only permits the Hacker News pilot action.
         targets:
           - name: n8n
             mcp:
@@ -148,9 +132,3 @@ spec:
             policies:
               backendAuth:
                 key: "$N8N_MCP_TOKEN"
-          - name: connector
-            mcp:
-              host: http://open-connector.mcp.svc.cluster.local:3000/mcp
-            policies:
-              backendAuth:
-                key: "$OPEN_CONNECTOR_RUNTIME_TOKEN"

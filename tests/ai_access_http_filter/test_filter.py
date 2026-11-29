@@ -133,7 +133,7 @@ class FilterContract(unittest.TestCase):
         env = {entry['name']: entry.get('value') for entry in container['env']}
         self.assertNotIn('envFrom', container)
         self.assertNotIn('OOMOL_CONNECT_RUNTIME_TOKEN', env)
-        self.assertEqual(env['OOMOL_CONNECT_ALLOWED_PROXIES'], 'one_password')
+        self.assertEqual(env['OOMOL_CONNECT_ALLOWED_PROXIES'], '*')
         self.assertEqual(env['OOMOL_CONNECT_OAUTH_ENABLED'], 'true')
         self.assertEqual(env['OOMOL_CONNECT_OAUTH_AUTH_MODE'], 'mixed')
         self.assertEqual(env['OOMOL_CONNECT_OAUTH_ALLOW_DCR'], 'false')
@@ -152,7 +152,7 @@ class FilterContract(unittest.TestCase):
         )
 
 
-    def test_open_connector_hindsight_runtime_route_and_service_allowlist(self):
+    def test_open_connector_runtime_route_and_provider_egress(self):
         connector = ROOT / 'kubernetes/apps/mcp/open-connector/app'
         route = yaml.safe_load((connector / 'httproute-mcp.yaml').read_text())['spec']
         self.assertEqual(route['parentRefs'], [
@@ -167,9 +167,7 @@ class FilterContract(unittest.TestCase):
         config = yaml.safe_load((connector / 'deployment.yaml').read_text())
         container = config['spec']['template']['spec']['containers'][0]
         env = {entry['name']: entry.get('value') for entry in container['env']}
-        self.assertEqual(set(env['OOMOL_CONNECT_ALLOWED_ACTIONS'].split(',')), {
-            'hackernews.get_top_stories', 'hindsight_devb0x.*', 'hindsight_obsidian.*',
-        })
+        self.assertEqual(env['OOMOL_CONNECT_ALLOWED_ACTIONS'], '*')
         self.assertNotEqual(env.get('OOMOL_CONNECT_ALLOW_PRIVATE_NETWORK'), 'true')
 
         policy = yaml.safe_load((connector / 'networkpolicy.yaml').read_text())['spec']
@@ -177,6 +175,14 @@ class FilterContract(unittest.TestCase):
             'io.kubernetes.pod.namespace': 'network',
             'gateway.envoyproxy.io/owning-gateway-name': 'envoy-internal',
         }}
+        self.assertEqual(policy['ingress'], [{
+            'fromEndpoints': [gateway],
+            'toPorts': [{'ports': [{'port': '3000', 'protocol': 'TCP'}]}],
+        }])
+        self.assertIn({
+            'toEntities': ['world'],
+            'toPorts': [{'ports': [{'port': '443', 'protocol': 'TCP'}]}],
+        }, policy['egress'])
         gateway_egress = [rule for rule in policy['egress'] if gateway in rule.get('toEndpoints', [])]
         self.assertEqual(gateway_egress, [{
             'toEndpoints': [gateway],
