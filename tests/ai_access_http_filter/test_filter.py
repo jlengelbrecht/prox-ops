@@ -152,7 +152,7 @@ class FilterContract(unittest.TestCase):
         )
 
 
-    def test_open_connector_hindsight_runtime_route_and_read_allowlist(self):
+    def test_open_connector_hindsight_runtime_route_and_service_allowlist(self):
         connector = ROOT / 'kubernetes/apps/mcp/open-connector/app'
         route = yaml.safe_load((connector / 'httproute-mcp.yaml').read_text())['spec']
         self.assertEqual(route['parentRefs'], [
@@ -167,13 +167,9 @@ class FilterContract(unittest.TestCase):
         config = yaml.safe_load((connector / 'deployment.yaml').read_text())
         container = config['spec']['template']['spec']['containers'][0]
         env = {entry['name']: entry.get('value') for entry in container['env']}
-        hindsight_actions = {
-            f'{service}.{tool}'
-            for service in ('hindsight_devb0x', 'hindsight_obsidian')
-            for tool in ('recall', 'reflect', 'search_pages')
-        }
-        self.assertEqual(set(env['OOMOL_CONNECT_ALLOWED_ACTIONS'].split(',')),
-                         {'hackernews.get_top_stories'} | hindsight_actions)
+        self.assertEqual(set(env['OOMOL_CONNECT_ALLOWED_ACTIONS'].split(',')), {
+            'hackernews.get_top_stories', 'hindsight_devb0x.*', 'hindsight_obsidian.*',
+        })
         self.assertNotEqual(env.get('OOMOL_CONNECT_ALLOW_PRIVATE_NETWORK'), 'true')
 
         policy = yaml.safe_load((connector / 'networkpolicy.yaml').read_text())['spec']
