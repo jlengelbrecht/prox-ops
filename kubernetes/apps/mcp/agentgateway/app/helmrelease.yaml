@@ -128,8 +128,16 @@ spec:
           mcpAuthorization:
             rules:
               - 'mcp.tool.target == "n8n" && mcp.tool.name in ["n8n_health_check", "n8n_list_workflows"]'
-              # The connector runtime separately allows only the approved action.
               - 'mcp.tool.target == "connector" && mcp.tool.name == "execute_action"'
+          mcpGuardrails:
+            processors:
+              - kind: expression
+                methods: {"tools/call": request}
+                condition: >-
+                  mcp.params.name == "execute_action" &&
+                  (!has(mcp.params.arguments.actionId) ||
+                  mcp.params.arguments.actionId != "hackernews.get_top_stories")
+                reject: This gateway only permits the Hacker News pilot action.
         targets:
           - name: n8n
             mcp:

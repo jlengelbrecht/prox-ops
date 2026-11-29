@@ -6,6 +6,8 @@ metadata:
   namespace: flux-system
 spec:
   dependsOn:
+    # Apply the action-level pilot guard before expanding the connector allowlist.
+    - name: agentgateway
     - name: external-secrets-operator
     - name: onepassword-connect-lumose-tls
   interval: 30m
