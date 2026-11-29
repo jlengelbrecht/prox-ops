@@ -2,12 +2,31 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: onepassword-connect-lumose
+  name: onepassword-connect-lumose-tls
   namespace: flux-system
 spec:
   dependsOn:
     - name: cert-manager-operator
       namespace: cert-manager
+  interval: 30m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/mcp/onepassword-connect-lumose/tls
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: mcp
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: onepassword-connect-lumose
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: onepassword-connect-lumose-tls
   interval: 30m
   retryInterval: 1m
   timeout: 5m

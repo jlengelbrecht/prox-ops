@@ -35,11 +35,13 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              cat /run/connect-certs/homelab.crt > /run/onepassword-connect/tls.crt
-              if [ -s /run/connect-certs/lumose.crt ]; then
-                printf '\n' >> /run/onepassword-connect/tls.crt
-                cat /run/connect-certs/lumose.crt >> /run/onepassword-connect/tls.crt
-              fi
+              : > /run/onepassword-connect/tls.crt
+              for certificate in /run/connect-certs/homelab.crt /run/connect-certs/lumose.crt; do
+                if [ -s "$certificate" ]; then
+                  cat "$certificate" >> /run/onepassword-connect/tls.crt
+                  printf '\n' >> /run/onepassword-connect/tls.crt
+                fi
+              done
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -108,6 +110,7 @@ spec:
             sources:
               - secret:
                   name: onepassword-connect-ai-access-tls
+                  optional: true
                   items: [{key: tls.crt, path: homelab.crt}]
               - secret:
                   name: onepassword-connect-lumose-tls

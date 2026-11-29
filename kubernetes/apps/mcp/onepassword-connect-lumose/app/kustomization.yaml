@@ -5,5 +5,4 @@ resources:
   - ./helmrepository.yaml
   - ./helmrelease.yaml
   - ./envoy-config.yaml
-  - ./certificates.yaml
   - ./networkpolicy.yaml
