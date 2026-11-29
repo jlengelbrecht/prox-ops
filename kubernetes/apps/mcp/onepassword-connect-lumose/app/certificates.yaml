@@ -1,0 +1,23 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: onepassword-connect-lumose-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: onepassword-connect-lumose
+spec:
+  commonName: onepassword-connect-lumose
+  secretName: onepassword-connect-lumose-tls
+  dnsNames:
+    - onepassword-connect-lumose
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    kind: Issuer
+    name: onepassword-connect-lumose-selfsigned

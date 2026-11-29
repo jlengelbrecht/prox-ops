@@ -31,6 +31,7 @@ spec:
             dns:
               - matchName: hacker-news.firebaseio.com
               - matchName: onepassword-connect.mcp.svc.cluster.local
+              - matchName: onepassword-connect-lumose.mcp.svc.cluster.local
     - toFQDNs:
         - matchName: hacker-news.firebaseio.com
       toPorts:
@@ -38,5 +39,7 @@ spec:
     - toEndpoints:
         - matchLabels:
             homelab0.org/connect: ai-access
+        - matchLabels:
+            homelab0.org/connect: lumose
       toPorts:
         - ports: [{port: "8443", protocol: TCP}]

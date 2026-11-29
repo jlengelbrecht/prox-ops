@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-connector
   annotations:
-    secret.reloader.stakater.com/reload: open-connector-secrets,onepassword-connect-ai-access-tls
+    secret.reloader.stakater.com/reload: open-connector-secrets,onepassword-connect-ai-access-tls,onepassword-connect-lumose-tls
 spec:
   replicas: 1
   strategy:
@@ -29,6 +29,25 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: connect-ca-bundle
+          image: docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              cat /run/connect-certs/homelab.crt > /run/onepassword-connect/tls.crt
+              if [ -s /run/connect-certs/lumose.crt ]; then
+                printf '\n' >> /run/onepassword-connect/tls.crt
+                cat /run/connect-certs/lumose.crt >> /run/onepassword-connect/tls.crt
+              fi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: connect-certs, mountPath: /run/connect-certs, readOnly: true}
+            - {name: onepassword-connect-ca, mountPath: /run/onepassword-connect}
       containers:
         - name: open-connector
           image: ghcr.io/oomol-lab/open-connector:v1.10.1@sha256:a7426893e3f873c11e8a4450faac23ccc8668aaddb99a0c5bbd104a35d388e6f
@@ -46,7 +65,7 @@ spec:
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_DCR, value: "false"}
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_CIMD, value: "false"}
             # The native provider rejects .local URLs. The pod DNS search path resolves the short Service name.
-            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: onepassword-connect}
+            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: "onepassword-connect,onepassword-connect-lumose"}
             - {name: NODE_EXTRA_CA_CERTS, value: /run/onepassword-connect/tls.crt}
             - name: OOMOL_CONNECT_ENCRYPTION_KEY
               valueFrom:
@@ -83,8 +102,14 @@ spec:
         - name: temp
           emptyDir: {}
         - name: onepassword-connect-ca
-          secret:
-            secretName: onepassword-connect-ai-access-tls
-            optional: true
-            items:
-              - {key: tls.crt, path: tls.crt}
+          emptyDir: {}
+        - name: connect-certs
+          projected:
+            sources:
+              - secret:
+                  name: onepassword-connect-ai-access-tls
+                  items: [{key: tls.crt, path: homelab.crt}]
+              - secret:
+                  name: onepassword-connect-lumose-tls
+                  optional: true
+                  items: [{key: tls.crt, path: lumose.crt}]
