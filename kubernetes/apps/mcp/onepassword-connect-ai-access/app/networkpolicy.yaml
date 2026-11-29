@@ -1,6 +1,6 @@
 ---
 # The AI-Access Connect server: reached only by Open Connector, and
-# talks only to DNS and the 1Password service.
+# sends egress only to DNS, 1Password, and the trace collector.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -25,9 +25,15 @@ spec:
           rules:
             dns:
               - matchName: 1password.com
+              - matchName: connect-traces.mcp.svc.cluster.local
               - matchPattern: "*.1password.com"
     - toFQDNs:
         - matchName: 1password.com
         - matchPattern: "*.1password.com"
       toPorts:
         - ports: [{port: "443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: connect-traces
+      toPorts:
+        - ports: [{port: "4317", protocol: TCP}]

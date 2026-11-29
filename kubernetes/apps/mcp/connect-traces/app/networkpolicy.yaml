@@ -1,0 +1,33 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: connect-traces
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: connect-traces
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: homelab0.org/connect
+              operator: In
+              values: [ai-access, lumose]
+      toPorts:
+        - ports: [{port: "4317", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns:
+              - matchName: langfuse.homelab0.org
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: network
+            gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+      toPorts:
+        - ports: [{port: "10443", protocol: TCP}]

@@ -9,3 +9,4 @@ resources:
   - ./onepassword-connect-ai-access/ks.yaml
   - ./onepassword-connect-lumose/ks.yaml
   - ./agentgateway/ks.yaml
+  - ./connect-traces/ks.yaml
