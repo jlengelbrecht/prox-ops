@@ -14,6 +14,8 @@ otelcol.processor.filter "connect" {
     span = [
       `resource.attributes["service.name"] != "open-connector-homelab0" and resource.attributes["service.name"] != "open-connector-lumose"`,
       `not IsMatch(name, "^onepassword[.](list_vaults|list_items|create_item|get_item|denied)$")`,
+      `Len(links) > 0`,
+      `not IsRootSpan()`,
     ]
     spanevent = [`true`]
   }
@@ -27,7 +29,10 @@ otelcol.processor.transform "metadata" {
 
   trace_statements {
     context = "resource"
-    statements = [`keep_keys(attributes, ["service.name"])`]
+    statements = [
+      `keep_keys(attributes, ["service.name"])`,
+      `set(schema_url, "")`,
+    ]
   }
   trace_statements {
     context = "scope"
@@ -35,12 +40,15 @@ otelcol.processor.transform "metadata" {
       `keep_keys(attributes, [])`,
       `set(name, "open-connector-onepassword")`,
       `set(version, "")`,
+      `set(schema_url, "")`,
     ]
   }
   trace_statements {
     context = "span"
     statements = [
       `keep_keys(attributes, ["http.status_code", "http.response.status_code"])`,
+      `delete_key(attributes, "http.status_code") where not IsMatch(String(attributes["http.status_code"]), "^[1-5][0-9]{2}$")`,
+      `delete_key(attributes, "http.response.status_code") where not IsMatch(String(attributes["http.response.status_code"]), "^[1-5][0-9]{2}$")`,
       `set(status.message, "")`,
       `set(trace_state, "")`,
       `set(attributes["connect.account"], "homelab0") where resource.attributes["service.name"] == "open-connector-homelab0"`,
@@ -55,9 +63,9 @@ otelcol.processor.transform "metadata" {
 }
 
 otelcol.exporter.otlphttp "langfuse" {
-  traces_endpoint = "http://langfuse-web.ai.svc.cluster.local:3000/api/public/otel/v1/traces"
+  traces_endpoint = "https://langfuse.homelab0.org/api/public/otel/v1/traces"
   client {
-    endpoint = "http://langfuse-web.ai.svc.cluster.local:3000"
+    endpoint = "https://langfuse.homelab0.org"
     headers = {
       "authorization" = "Basic " + sys.env("LANGFUSE_AUTH_HEADER"),
       "x-langfuse-ingestion-version" = "4",

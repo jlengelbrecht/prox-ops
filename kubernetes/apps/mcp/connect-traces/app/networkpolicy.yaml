@@ -24,12 +24,10 @@ spec:
         - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
           rules:
             dns:
-              - matchName: langfuse-web.ai.svc.cluster.local
+              - matchName: langfuse.homelab0.org
     - toEndpoints:
         - matchLabels:
-            io.kubernetes.pod.namespace: ai
-            app.kubernetes.io/name: langfuse
-            app.kubernetes.io/instance: langfuse
-            app.kubernetes.io/component: web
+            io.kubernetes.pod.namespace: network
+            gateway.envoyproxy.io/owning-gateway-name: envoy-internal
       toPorts:
-        - ports: [{port: "3000", protocol: TCP}]
+        - ports: [{port: "10443", protocol: TCP}]
