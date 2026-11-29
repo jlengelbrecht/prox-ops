@@ -7,4 +7,5 @@ resources:
   - ./mcp-servers/ks.yaml
   - ./open-connector/ks.yaml
   - ./onepassword-connect-ai-access/ks.yaml
+  - ./onepassword-connect-lumose/ks.yaml
   - ./agentgateway/ks.yaml

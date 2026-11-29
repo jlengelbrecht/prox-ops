@@ -1,0 +1,179 @@
+---
+# Lumose Connect uses its own credentials and has no External Secrets operator.
+# Only Open Connector can reach its filtered API.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: onepassword-connect-lumose
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: connect
+      # renovate: datasource=helm registryUrl=https://1password.github.io/connect-helm-charts
+      version: 2.1.1
+      sourceRef:
+        kind: HelmRepository
+        name: 1password-lumose
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  postRenderers:
+    - kustomize:
+        patches:
+          # Restart Connect when the bootstrap rewrites its credentials.
+          - target:
+              kind: Deployment
+              name: onepassword-connect-lumose
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: onepassword-connect-lumose
+                annotations:
+                  secret.reloader.stakater.com/reload: onepassword-connect-lumose-credentials,onepassword-connect-lumose-tls
+                  configmap.reloader.stakater.com/reload: onepassword-connect-lumose-envoy-config
+          - target:
+              kind: Deployment
+              name: onepassword-connect-lumose
+            patch: |
+              - op: add
+                path: /spec/strategy
+                # Keep the live strategy type so server-side apply can update
+                # the defaulted rollingUpdate fields. Avoid a surge replica.
+                value:
+                  type: RollingUpdate
+                  rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+              - op: add
+                path: /spec/template/metadata/labels/homelab0.org~1connect
+                value: lumose
+              - op: add
+                path: /spec/template/spec/securityContext
+                value:
+                  runAsNonRoot: true
+                  runAsUser: 999
+                  runAsGroup: 999
+                  fsGroup: 999
+                  seccompProfile:
+                    type: RuntimeDefault
+              - op: add
+                path: /spec/template/spec/containers/0/securityContext
+                value:
+                  runAsNonRoot: true
+                  runAsUser: 999
+                  runAsGroup: 999
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                      - ALL
+                  seccompProfile:
+                    type: RuntimeDefault
+                  readOnlyRootFilesystem: false
+              - op: add
+                path: /spec/template/spec/containers/0/resources
+                value:
+                  requests:
+                    cpu: 50m
+                    memory: 64Mi
+                  limits:
+                    memory: 256Mi
+              - op: add
+                path: /spec/template/spec/containers/1/securityContext
+                value:
+                  runAsNonRoot: true
+                  runAsUser: 999
+                  runAsGroup: 999
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                      - ALL
+                  seccompProfile:
+                    type: RuntimeDefault
+                  readOnlyRootFilesystem: false
+              - op: add
+                path: /spec/template/spec/containers/1/resources
+                value:
+                  requests:
+                    cpu: 50m
+                    memory: 64Mi
+                  limits:
+                    memory: 256Mi
+              - op: add
+                path: /spec/template/spec/containers/0/volumeMounts/1/readOnly
+                value: true
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value:
+                  name: envoy-config
+                  configMap:
+                    name: onepassword-connect-lumose-envoy-config
+              - op: add
+                path: /spec/template/spec/containers/-
+                value:
+                  name: envoy
+                  # renovate: datasource=docker depName=envoyproxy/envoy
+                  image: docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994
+                  args: ["-c", "/etc/envoy/envoy.yaml"]
+                  ports:
+                    - {name: filter-https, containerPort: 8443, protocol: TCP}
+                  readinessProbe:
+                    tcpSocket: {port: filter-https}
+                    initialDelaySeconds: 2
+                    periodSeconds: 5
+                  livenessProbe:
+                    tcpSocket: {port: filter-https}
+                    initialDelaySeconds: 10
+                    periodSeconds: 30
+                  securityContext:
+                    runAsNonRoot: true
+                    runAsUser: 101
+                    runAsGroup: 101
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities: {drop: [ALL]}
+                    seccompProfile: {type: RuntimeDefault}
+                  resources:
+                    requests: {cpu: 25m, memory: 64Mi}
+                    limits: {cpu: 250m, memory: 128Mi}
+                  volumeMounts:
+                    - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
+                    - {name: tls-cert, mountPath: /etc/connect-tls, readOnly: true}
+              # Cilium FQDN egress rules drop names resolved through the search
+              # path (ndots default 5); force the absolute name lookup first.
+              - op: add
+                path: /spec/template/spec/dnsConfig
+                value:
+                  options:
+                    - name: ndots
+                      value: "1"
+          - target:
+              kind: Service
+              name: onepassword-connect-lumose
+            patch: |
+              - op: replace
+                path: /spec/ports/1/port
+                value: 8443
+              - op: add
+                path: /spec/ports/1/targetPort
+                value: 8443
+  values:
+    connect:
+      applicationName: onepassword-connect-lumose
+      host: onepassword-connect-lumose
+      # Empty, so the chart does not render a credentials Secret of its own:
+      # it reads the one the operator bootstrap writes.
+      credentials_base64: ""
+      api:
+        httpsPort: 9443
+      credentialsName: onepassword-connect-lumose-credentials
+      credentialsKey: 1password-credentials.json
+      serviceType: ClusterIP
+      tls:
+        enabled: true
+        secret: onepassword-connect-lumose-tls
+    operator:
+      create: false

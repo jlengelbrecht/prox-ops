@@ -87,6 +87,43 @@ class FilterContract(unittest.TestCase):
                  for group in rule['toPorts'] for p in group['ports']]
         self.assertEqual(ports, ['8443'])
 
+    def test_lumose_has_separate_connect_identity_and_same_filter(self):
+        lumose = APP.parents[1] / 'onepassword-connect-lumose/app'
+        name = 'onepassword-connect-lumose'
+        release = yaml.safe_load((lumose / 'helmrelease.yaml').read_text())
+        values = release['spec']['values']['connect']
+        self.assertEqual(values['applicationName'], name)
+        self.assertEqual(values['credentialsName'], f'{name}-credentials')
+        self.assertEqual(values['tls']['secret'], f'{name}-tls')
+        certificate = list(yaml.safe_load_all((lumose.parent / 'tls/certificates.yaml').read_text()))[1]
+        self.assertEqual(certificate['spec']['dnsNames'], [name])
+        self.assertEqual(certificate['spec']['secretName'], f'{name}-tls')
+
+        config = yaml.safe_load((lumose / 'envoy-config.yaml').read_text())
+        self.assertEqual(
+            yaml.safe_load(config['data']['envoy.yaml']),
+            yaml.safe_load(self.config['data']['envoy.yaml']
+                           .replace('stat_prefix: ai_access', 'stat_prefix: lumose')
+                           .replace('sni: onepassword-connect', f'sni: {name}')
+                           .replace('exact: onepassword-connect}', f'exact: {name}}}')),
+        )
+        policy = yaml.safe_load((lumose / 'networkpolicy.yaml').read_text())['spec']
+        self.assertEqual(policy['endpointSelector']['matchLabels'], {'homelab0.org/connect': 'lumose'})
+        self.assertEqual(policy['ingress'], [{
+            'fromEndpoints': [{'matchLabels': {'app.kubernetes.io/name': 'open-connector'}}],
+            'toPorts': [{'ports': [{'port': '8443', 'protocol': 'TCP'}]}],
+        }])
+        connector = APP.parents[1] / 'open-connector'
+        flux = next(yaml.safe_load_all((connector / 'ks.yaml').read_text()))
+        self.assertIn({'name': f'{name}-tls'}, flux['spec']['dependsOn'])
+        deployment = yaml.safe_load((connector / 'app/deployment.yaml').read_text())
+        volumes = deployment['spec']['template']['spec']['volumes']
+        sources = next(volume['projected']['sources'] for volume in volumes
+                       if volume['name'] == 'connect-certs')
+        self.assertEqual([(source['secret']['name'], source['secret']['optional'])
+                          for source in sources],
+                         [('onepassword-connect-ai-access-tls', True), (f'{name}-tls', True)])
+
     def test_open_connector_proxy_requires_runtime_auth(self):
         connector = ROOT / 'kubernetes/apps/mcp/open-connector/app'
         deployment = yaml.safe_load((connector / 'deployment.yaml').read_text())
