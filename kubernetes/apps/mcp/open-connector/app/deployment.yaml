@@ -58,7 +58,9 @@ spec:
           env:
             - {name: OOMOL_CONNECT_DATA_DIR, value: /app/data}
             - {name: OOMOL_CONNECT_ORIGIN, value: "https://open-connector.homelab0.org"}
-            - {name: OOMOL_CONNECT_ALLOWED_ACTIONS, value: hackernews.get_top_stories}
+            - name: OOMOL_CONNECT_ALLOWED_ACTIONS
+              value: >-
+                hackernews.get_top_stories,hindsight_devb0x.recall,hindsight_devb0x.reflect,hindsight_devb0x.search_pages,hindsight_obsidian.recall,hindsight_obsidian.reflect,hindsight_obsidian.search_pages
             - {name: OOMOL_CONNECT_ALLOWED_PROXIES, value: one_password}
             # Mixed mode requires runtime authentication even with an empty token
             # store. The gateway publishes neither the OAuth issuer nor registration.
@@ -67,7 +69,7 @@ spec:
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_DCR, value: "false"}
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_CIMD, value: "false"}
             # The native provider rejects .local URLs. The pod DNS search path resolves the short Service name.
-            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: "onepassword-connect,onepassword-connect-lumose"}
+            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: "onepassword-connect,onepassword-connect-lumose,hindsight-api.homelab0.org"}
             - {name: NODE_EXTRA_CA_CERTS, value: /run/onepassword-connect/tls.crt}
             - name: OOMOL_CONNECT_ENCRYPTION_KEY
               valueFrom:

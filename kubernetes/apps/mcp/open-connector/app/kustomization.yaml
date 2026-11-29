@@ -6,6 +6,7 @@ resources:
   - ./externalsecret.yaml
   - ./externalsecret-dashboard.yaml
   - ./httproute-dashboard.yaml
+  - ./httproute-mcp.yaml
   - ./securitypolicy-dashboard.yaml
   - ./networkpolicy.yaml
   - ./pvc.yaml
