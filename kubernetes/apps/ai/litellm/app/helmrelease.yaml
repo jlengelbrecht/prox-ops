@@ -72,7 +72,7 @@ spec:
     image:
       repository: ghcr.io/berriai/litellm
       pullPolicy: Always
-      tag: v1.111.0@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
+      tag: v1.111.1@sha256:83ead050a8e93842f3468a6cad3c43a0abb267915cdc84a0db8354cfd42dfd7c
 
     # Replica count. Must stay 1: the ChatGPT login (auth.json on the RWO PVC below) uses a
     # single-use refresh token and LiteLLM has no cross-process lock around the refresh. A
