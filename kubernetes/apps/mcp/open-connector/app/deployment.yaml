@@ -58,9 +58,8 @@ spec:
           env:
             - {name: OOMOL_CONNECT_DATA_DIR, value: /app/data}
             - {name: OOMOL_CONNECT_ORIGIN, value: "https://open-connector.homelab0.org"}
-            - name: OOMOL_CONNECT_ALLOWED_ACTIONS
-              value: >-
-                hackernews.get_top_stories,hindsight_devb0x.recall,hindsight_devb0x.reflect,hindsight_devb0x.search_pages,hindsight_obsidian.recall,hindsight_obsidian.reflect,hindsight_obsidian.search_pages
+            # Omarchy inherits the complete catalog of each enrolled Hindsight service.
+            - {name: OOMOL_CONNECT_ALLOWED_ACTIONS, value: "hackernews.get_top_stories,hindsight_devb0x.*,hindsight_obsidian.*"}
             - {name: OOMOL_CONNECT_ALLOWED_PROXIES, value: one_password}
             # Mixed mode requires runtime authentication even with an empty token
             # store. The gateway publishes neither the OAuth issuer nor registration.
