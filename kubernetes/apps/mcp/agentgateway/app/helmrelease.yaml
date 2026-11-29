@@ -63,6 +63,9 @@ spec:
           - {name: ui, port: 4001, targetPort: 4001}
     session:
       secretName: agentgateway-secrets
+    podAnnotations:
+      # Roll the pod so Helm readiness covers loading the pilot action guard.
+      homelab0.org/connector-pilot-policy: hackernews-only-v1
     extraEnv:
       - name: POSTGRES_PASSWORD
         valueFrom:
