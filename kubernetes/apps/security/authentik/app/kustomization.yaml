@@ -14,6 +14,8 @@ resources:
   - ./configmap-agentgateway.yaml
   - ./externalsecret-open-connector.yaml
   - ./configmap-open-connector.yaml
+  - ./externalsecret-open-flow.yaml
+  - ./configmap-open-flow.yaml
   - ./configmap-custom-css.yaml
   - ./configmap-blueprints.yaml
   - ./helmrelease.yaml

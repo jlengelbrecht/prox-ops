@@ -46,6 +46,7 @@
       "matchPackageNames": [
         "ghcr.io/czlonkowski/n8n-mcp",
         "ghcr.io/oomol-lab/open-connector",
+        "ghcr.io/oomol-lab/open-flow",
         "ghcr.io/sirkirby/unifi-network-mcp",
         "ghcr.io/astral-sh/uv"
       ],

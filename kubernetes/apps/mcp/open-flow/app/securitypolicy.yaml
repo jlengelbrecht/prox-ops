@@ -1,0 +1,23 @@
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: open-flow
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: open-flow}
+  csrf: {}
+  oidc:
+    provider:
+      issuer: https://authentik.homelab0.org/application/o/open-flow/
+      authorizationEndpoint: https://authentik.homelab0.org/application/o/authorize/
+      tokenEndpoint: https://authentik.homelab0.org/application/o/token/
+    clientID: open-flow
+    clientSecret:
+      name: open-flow-oidc
+    redirectURL: https://open-flow.homelab0.org/oauth2/callback
+    logoutPath: /oauth2/logout
+    scopes: [openid]
+    forwardAccessToken: false
+    passThroughAuthHeader: false
+    refreshToken: false

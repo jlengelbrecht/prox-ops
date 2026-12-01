@@ -485,6 +485,12 @@ data:
             description: Connector management
             namespace: mcp
             app: open-connector
+        - Open Flow:
+            icon: mdi-source-branch
+            href: https://open-flow.homelab0.org
+            description: Workflows and approvals
+            namespace: mcp
+            app: open-flow
         - Langfuse:
             icon: sh-langfuse
             href: https://langfuse.homelab0.org
