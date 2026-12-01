@@ -49,11 +49,50 @@ data:
           policy_engine_mode: all
           meta_launch_url: https://open-flow.homelab0.org
           provider: !KeyOf provider-open-flow
+      - model: authentik_policies_expression.expressionpolicy
+        id: policy-open-flow-workbench-access
+        identifiers:
+          name: open-flow-workbench-access
+        attrs:
+          expression: !Format
+            - |
+              user = request.user
+              if not user.is_authenticated or not user.is_active:
+                  return False
+              if user.path == "agents/harnesses" or "prox-ops/agent-harness" in user.attributes:
+                  return False
+              browser_identity = (
+                  user.pk == %d
+                  or user.username == "ai-browser-test"
+                  or user.attributes.get("prox-ops/agent-browser-identity") == "ABS-1"
+                  or user.groups.filter(name="ai-browser-test-identity").exists()
+              )
+              if browser_identity:
+                  return (
+                      user.pk == %d
+                      and user.username == "ai-browser-test"
+                      and user.path == "agents/browser-test/ai-browser-test"
+                      and not user.is_superuser
+                      and user.attributes.get("prox-ops/agent-browser-identity") == "ABS-1"
+                      and user.groups.filter(name="ai-browser-test-identity").exists()
+                  )
+              return ak_is_group_member(user, name="authentik Admins")
+            - !Find [authentik_core.user, [path, agents/browser-test/ai-browser-test]]
+            - !Find [authentik_core.user, [path, agents/browser-test/ai-browser-test]]
       - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf app-open-flow
+          order: 10
+          policy: !KeyOf policy-open-flow-workbench-access
+        attrs:
+          enabled: true
+          failure_result: false
+      # Remove the former admin-only binding so the Workbench policy can authorize either identity.
+      - model: authentik_policies.policybinding
+        state: absent
         identifiers:
           target: !KeyOf app-open-flow
           order: 0
           group: !Find [authentik_core.group, [name, "authentik Admins"]]
-        attrs:
-          enabled: true
-          failure_result: false
+        conditions:
+          - !Find [authentik_core.group, [name, "authentik Admins"]]
