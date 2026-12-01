@@ -29,12 +29,16 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: unifi-mcp
-          image: ghcr.io/sirkirby/unifi-network-mcp:0.43.2
+          image: ghcr.io/sirkirby/unifi-network-mcp:0.53.1@sha256:e5e9c6d44cc594fe3d15ffc9c6c5aed3b645dca82127f842b97b17a914f10c59
           env:
             - {name: UNIFI_MCP_HTTP_ENABLED, value: "true"}
             - {name: UNIFI_MCP_HTTP_FORCE, value: "true"}
             - {name: UNIFI_MCP_HOST, value: "0.0.0.0"}
             - {name: UNIFI_MCP_PORT, value: "3000"}
+            # Discover named read actions in Open Connector without exposing a generic dispatcher.
+            - {name: UNIFI_TOOL_REGISTRATION_MODE, value: eager}
+            - {name: UNIFI_META_TOOLS_ENABLED, value: "false"}
+            - {name: UNIFI_ENABLED_TOOLS, value: "unifi_list_devices,unifi_get_device_details,unifi_list_clients,unifi_list_networks"}
             # DNS-rebinding protection: the in-cluster Service names callers use.
             - {name: UNIFI_MCP_ALLOWED_HOSTS, value: "localhost,127.0.0.1,unifi-mcp,unifi-mcp.mcp.svc,unifi-mcp.mcp.svc.cluster.local"}
             - {name: HOME, value: /tmp}
