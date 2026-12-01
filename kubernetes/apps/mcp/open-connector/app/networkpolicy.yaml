@@ -40,6 +40,12 @@ spec:
         - ports: [{port: "3000", protocol: TCP}]
     - toEndpoints:
         - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: proxmox-mcp
+      toPorts:
+        - ports: [{port: "8000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
             homelab0.org/connect: ai-access
         - matchLabels:
             homelab0.org/connect: lumose
