@@ -25,9 +25,10 @@ spec:
         runAsNonRoot: true
         fsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
+      # Valhalla's cluster CA predates Python 3.13's strict key-usage check.
       initContainers:
         - name: install-package
-          image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+          image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
           workingDir: /package
           command: [uv, sync, --locked, --no-dev, --no-install-project, --no-python-downloads, --no-build]
           env:
@@ -47,7 +48,7 @@ spec:
             - {name: tmp, mountPath: /tmp}
       containers:
         - name: proxmox-mcp
-          image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+          image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
           command: [/opt/mcp/bin/proxmox-mcp]
           workingDir: /tmp
           env:
