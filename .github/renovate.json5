@@ -599,16 +599,15 @@
       ],
     },
     {
-      description: 'Wait 1 day for MCP server updates',
-      minimumReleaseAge: '1 day',
+      description: 'Describe the MCP compatibility checks',
       prBodyNotes: [
-        '🔌 **MCP Server**: Check for breaking protocol changes and verify LiteLLM gateway compatibility.',
+        '🔌 **MCP Server**: Check for protocol or tool catalog changes and verify Open Connector compatibility.',
       ],
       matchPackageNames: [
-        '/n8n-mcp/',
-        '/czlonkowski/',
-        '/unifi-network-mcp/',
-        '/sirkirby/',
+        'ghcr.io/czlonkowski/n8n-mcp',
+        'ghcr.io/sirkirby/unifi-network-mcp',
+        'ghcr.io/oomol-lab/open-connector',
+        'proxmox-mcp-plus',
       ],
     },
     {

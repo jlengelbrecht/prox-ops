@@ -10,6 +10,11 @@ data:
     metadata:
       name: Open Connector
     entries:
+      - model: authentik_blueprints.metaapplyblueprint
+        attrs:
+          identifiers:
+            name: Applications
+          required: true
       - model: authentik_providers_oauth2.oauth2provider
         id: provider-open-connector
         identifiers:
@@ -44,17 +49,59 @@ data:
           policy_engine_mode: all
           meta_launch_url: https://open-connector.homelab0.org
           provider: !KeyOf provider-open-connector
+      - model: authentik_policies_expression.expressionpolicy
+        id: policy-open-connector-dashboard-access
+        identifiers:
+          name: open-connector-dashboard-access
+        attrs:
+          expression: !Format
+            - |
+              user = request.user
+              if not user.is_authenticated or not user.is_active:
+                  return False
+              if user.path == "agents/harnesses" or "prox-ops/agent-harness" in user.attributes:
+                  return False
+              browser_identity = (
+                  user.pk == %d
+                  or user.username == "ai-browser-test"
+                  or user.attributes.get("prox-ops/agent-browser-identity") == "ABS-1"
+                  or user.groups.filter(name="ai-browser-test-identity").exists()
+              )
+              if browser_identity:
+                  return (
+                      user.pk == %d
+                      and user.username == "ai-browser-test"
+                      and user.path == "agents/browser-test/ai-browser-test"
+                      and not user.is_superuser
+                      and user.attributes.get("prox-ops/agent-browser-identity") == "ABS-1"
+                      and user.groups.filter(name="ai-browser-test-identity").exists()
+                  )
+              return ak_is_group_member(user, name="authentik Admins")
+            - !Find [authentik_core.user, [path, agents/browser-test/ai-browser-test]]
+            - !Find [authentik_core.user, [path, agents/browser-test/ai-browser-test]]
       - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf app-open-connector
+          order: 10
+          policy: !KeyOf policy-open-connector-dashboard-access
+        attrs:
+          enabled: true
+          failure_result: false
+      # Explicitly retire both old bindings. Restoring them also revokes the
+      # agent grant because this application requires all bindings to pass.
+      - model: authentik_policies.policybinding
+        state: absent
         identifiers:
           target: !KeyOf app-open-connector
           order: 0
-        attrs:
           group: !Find [authentik_core.group, [name, "authentik Admins"]]
-          enabled: true
+        conditions:
+          - !Find [authentik_core.group, [name, "authentik Admins"]]
       - model: authentik_policies.policybinding
+        state: absent
         identifiers:
           target: !KeyOf app-open-connector
           order: 90
-        attrs:
           policy: !Find [authentik_policies_expression.expressionpolicy, [name, deny-ungranted-ai-browser-test]]
-          enabled: true
+        conditions:
+          - !Find [authentik_policies_expression.expressionpolicy, [name, deny-ungranted-ai-browser-test]]
