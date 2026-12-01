@@ -373,3 +373,17 @@ def test_a_malformed_release_exception_is_refused(tmp_path, change):
     path.write_text(yaml.safe_dump(policy))
     with pytest.raises((ValueError, re.error)):
         load_policy(path)
+
+
+@pytest.mark.parametrize("name", ["n8n", "n8nio/n8n", "docker.io/n8nio/n8n"])
+def test_n8n_application_minor_still_requires_migration_review(name):
+    pr = make_pr(table(f"| {name} | minor | `2.46.6` → `2.49.9` |"))
+    result = policy_stage(pr, ["kubernetes/apps/tools/n8n/app/helmrelease.yaml"], [], POLICY)
+    assert result.verdict == NEEDS
+    assert "database or storage migrations" in result.reason
+
+
+def test_stateless_n8n_mcp_minor_can_pass_automatic_policy():
+    pr = make_pr(table("| ghcr.io/czlonkowski/n8n-mcp | minor | `2.101.4` → `2.104.2` |"))
+    result = policy_stage(pr, ["kubernetes/apps/mcp/mcp-servers/app/n8n-mcp.yaml"], [], POLICY)
+    assert result.verdict == PASS
