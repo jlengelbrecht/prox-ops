@@ -196,6 +196,9 @@ manual_packages:
   - reason: Paperclip migrations need a pg_dump first
     match: ["/paperclip/"]
     update_types: all
+  - reason: Open Flow image changes can migrate the SQLite volume
+    match: ["ghcr.io/oomol-lab/open-flow"]
+    update_types: all
   - reason: provider-azuread is fully manual
     match: ["/provider-azuread/"]
     update_types: all

@@ -15,6 +15,12 @@ spec:
             gateway.envoyproxy.io/owning-gateway-name: envoy-internal
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-flow
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]
   egress:
     - toEndpoints:
         - matchLabels:

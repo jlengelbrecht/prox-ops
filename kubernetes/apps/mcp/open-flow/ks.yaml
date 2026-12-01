@@ -1,0 +1,21 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-flow
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: authentik
+    - name: external-secrets-operator
+    - name: open-connector
+  interval: 30m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/mcp/open-flow/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: mcp
+  wait: true

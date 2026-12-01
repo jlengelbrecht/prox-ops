@@ -175,10 +175,19 @@ class FilterContract(unittest.TestCase):
             'io.kubernetes.pod.namespace': 'network',
             'gateway.envoyproxy.io/owning-gateway-name': 'envoy-internal',
         }}
-        self.assertEqual(policy['ingress'], [{
-            'fromEndpoints': [gateway],
-            'toPorts': [{'ports': [{'port': '3000', 'protocol': 'TCP'}]}],
-        }])
+        self.assertEqual(policy['ingress'], [
+            {
+                'fromEndpoints': [gateway],
+                'toPorts': [{'ports': [{'port': '3000', 'protocol': 'TCP'}]}],
+            },
+            {
+                'fromEndpoints': [{'matchLabels': {
+                    'io.kubernetes.pod.namespace': 'mcp',
+                    'app.kubernetes.io/name': 'open-flow',
+                }}],
+                'toPorts': [{'ports': [{'port': '3000', 'protocol': 'TCP'}]}],
+            },
+        ])
         self.assertIn({
             'toEntities': ['world'],
             'toPorts': [{'ports': [{'port': '443', 'protocol': 'TCP'}]}],
