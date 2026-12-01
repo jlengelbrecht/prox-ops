@@ -41,6 +41,32 @@
       ]
     },
     {
+      "description": "Pin MCP runtime images so each rollout identifies a reproducible build",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "ghcr.io/czlonkowski/n8n-mcp",
+        "ghcr.io/oomol-lab/open-connector",
+        "ghcr.io/sirkirby/unifi-network-mcp",
+        "ghcr.io/astral-sh/uv"
+      ],
+      "matchFileNames": ["kubernetes/apps/mcp/**"],
+      "pinDigests": true
+    },
+    {
+      "description": "Auto-merge MCP runtime image pins and digest updates after CI",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "matchPackageNames": [
+        "ghcr.io/czlonkowski/n8n-mcp",
+        "ghcr.io/oomol-lab/open-connector",
+        "ghcr.io/sirkirby/unifi-network-mcp",
+        "ghcr.io/astral-sh/uv"
+      ],
+      "matchFileNames": ["kubernetes/apps/mcp/**"],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
       "description": "Auto-merge GitHub Actions digest updates",
       "matchDatasources": ["github-actions"],
       "automerge": true,
