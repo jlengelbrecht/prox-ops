@@ -1,0 +1,122 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: proxmox-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: proxmox-mcp}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: proxmox-mcp, app.kubernetes.io/component: mcp-server}
+      annotations:
+        secret.reloader.stakater.com/reload: proxmox-mcp-secrets
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
+      nodeSelector: {kubernetes.io/arch: amd64}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: install-package
+          image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+          workingDir: /package
+          command: [uv, sync, --locked, --no-dev, --no-install-project, --no-python-downloads, --no-build]
+          env:
+            - {name: UV_CACHE_DIR, value: /tmp/uv-cache}
+            - {name: UV_PROJECT_ENVIRONMENT, value: /opt/mcp}
+            - {name: UV_LINK_MODE, value: copy}
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: package, mountPath: /package, readOnly: true}
+            - {name: venv, mountPath: /opt/mcp}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: proxmox-mcp
+          image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+          command: [/opt/mcp/bin/proxmox-mcp]
+          workingDir: /tmp
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: PROXMOX_HOST, value: "10.20.66.8"}
+            - {name: PROXMOX_PORT, value: "8006"}
+            - {name: PROXMOX_VERIFY_SSL, value: "true"}
+            - {name: REQUESTS_CA_BUNDLE, value: /etc/proxmox-ca/ca.crt}
+            - {name: PROXMOX_JOBS_SQLITE_PATH, value: /tmp/proxmox-jobs.sqlite3}
+            - name: PROXMOX_USER
+              valueFrom:
+                secretKeyRef: {name: proxmox-mcp-secrets, key: PROXMOX_USER}
+            - name: PROXMOX_TOKEN_NAME
+              valueFrom:
+                secretKeyRef: {name: proxmox-mcp-secrets, key: PROXMOX_TOKEN_NAME}
+            - name: PROXMOX_TOKEN_VALUE
+              valueFrom:
+                secretKeyRef: {name: proxmox-mcp-secrets, key: PROXMOX_TOKEN_VALUE}
+            - name: MCP_API_KEY
+              valueFrom:
+                secretKeyRef: {name: proxmox-mcp-secrets, key: MCP_API_KEY}
+            - {name: MCP_TRANSPORT, value: STREAMABLE_HTTP}
+            - {name: MCP_HOST, value: "0.0.0.0"}
+            - {name: MCP_PORT, value: "8000"}
+            - {name: MCP_DNS_REBINDING_PROTECTION, value: "true"}
+            - {name: MCP_ALLOWED_HOSTS, value: "proxmox-mcp:8000,proxmox-mcp.mcp.svc.cluster.local:8000"}
+            - {name: MCP_CODE_MODE, value: "false"}
+            - {name: MCP_TOOL_ALLOWLIST, value: "get_cluster_status,get_nodes,get_node_status,get_vms"}
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: venv, mountPath: /opt/mcp, readOnly: true}
+            - {name: ca, mountPath: /etc/proxmox-ca, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: package
+          configMap: {name: proxmox-mcp-package}
+        - name: venv
+          emptyDir: {sizeLimit: 512Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 512Mi}
+        - name: ca
+          secret:
+            secretName: proxmox-mcp-secrets
+            items:
+              - {key: PVE_CA_CERT, path: ca.crt}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: proxmox-mcp
+spec:
+  selector: {app.kubernetes.io/name: proxmox-mcp}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
