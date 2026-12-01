@@ -209,7 +209,7 @@ manual_packages:
     match: ["/postgresql/", "/postgres/", "/valkey/", "/redis/", "/mariadb/"]
     update_types: [minor, major]
   - reason: app runs database or storage migrations on minor or major
-    match: ["/open-webui/", "/qdrant/", "/n8n/"]
+    match: ["/open-webui/", "/qdrant/", "n8n", "n8nio/n8n", "docker.io/n8nio/n8n"]
     update_types: [minor, major]
   - reason: Loki, Alloy and Crossplane minor or major
     match: ["loki", "alloy", "grafana/loki", "grafana/alloy", "docker.io/grafana/loki",
