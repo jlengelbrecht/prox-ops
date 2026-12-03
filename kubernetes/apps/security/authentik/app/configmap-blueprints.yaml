@@ -126,8 +126,11 @@ data:
           expression: |
             # Return user's Authentik group names for Open WebUI
             return {"groups": [group.name for group in user.groups.all()]}
-      # Only this mapping emits Grafana's role groups. Its companion profile
-      # mapping omits groups because authentik merges lists across scopes.
+      # Grafana maps its role from this claim using the two groups it
+      # understands. The managed profile mapping also emits the user's direct
+      # groups and authentik merges the lists, so this adds the role groups
+      # (including inherited membership) rather than filtering the claim.
+      # all_groups() matches the access policy's ak_is_group_member().
       - model: authentik_providers_oauth2.scopemapping
         id: scope-grafana-groups
         identifiers:
@@ -137,69 +140,8 @@ data:
           scope_name: groups
           description: "Returns the Grafana role groups the user belongs to"
           expression: |
-            from time import time
-
-            if user.path == "agents/harnesses" or "prox-ops/agent-harness" in user.attributes:
-                return {"groups": []}
-            account = ak_user_by(path="agents/browser-test/ai-browser-test")
-            canonical = account is not None and user.pk == account.pk
-            browser_identity = (
-                canonical
-                or user.username == "ai-browser-test"
-                or user.attributes.get("prox-ops/agent-browser-identity") == "ABS-1"
-                or user.groups.filter(name="ai-browser-test-identity").exists()
-            )
-            # This claim is mapped only on the Grafana provider. New Viewer
-            # claims for the diagnostic account expire on 2026-12-04 at 06:00 UTC.
-            if browser_identity:
-                approved = (
-                    canonical
-                    and user.username == "ai-browser-test"
-                    and user.path == "agents/browser-test/ai-browser-test"
-                    and user.is_authenticated
-                    and user.is_active
-                    and not user.is_superuser
-                    and not ak_is_group_member(user, name="authentik Admins")
-                    and user.attributes.get("prox-ops/agent-browser-identity") == "ABS-1"
-                    and user.groups.filter(name="ai-browser-test-identity").exists()
-                    and time() < 1796364000
-                )
-                return {"groups": ["grafana-viewers"] if approved else []}
             wanted = {"authentik Admins", "grafana-viewers"}
             return {"groups": sorted({g.name for g in user.all_groups() if g.name in wanted})}
-      - model: authentik_providers_oauth2.scopemapping
-        id: scope-grafana-email
-        identifiers:
-          name: Grafana Email
-        attrs:
-          name: Grafana Email
-          scope_name: email
-          description: "Provides Grafana with an email claim for the browser-test account"
-          expression: |
-            email = user.email
-            if not email and user.username == "ai-browser-test":
-                account = ak_user_by(path="agents/browser-test/ai-browser-test")
-                if account is not None and user.pk == account.pk:
-                    email = "ai-browser-test@grafana.invalid"
-            return {"email": email, "email_verified": False}
-      - model: authentik_providers_oauth2.scopemapping
-        id: scope-grafana-profile
-        identifiers:
-          name: Grafana Profile
-        attrs:
-          name: Grafana Profile
-          scope_name: profile
-          description: "Provides Grafana with profile attributes"
-          expression: |
-            avatar = user.avatar
-            return delete_none_values({
-                "name": user.name,
-                "given_name": ak_obj_attr(user, "given_name", "name"),
-                "family_name": ak_obj_attr(user, "family_name"),
-                "preferred_username": user.username,
-                "nickname": user.username,
-                "picture": avatar if avatar and not avatar.startswith("data:") else None,
-            })
       # ToolHive MCP Gateway audience mapping, retired with ToolHive. Tombstone:
       # authentik never prunes an object whose entry vanishes.
       - model: authentik_providers_oauth2.scopemapping
@@ -229,8 +171,6 @@ data:
       scope_openwebui_groups: !Find [authentik_providers_oauth2.scopemapping, [name, "Open WebUI Groups"]]
       scope_bookstack_groups: !Find [authentik_providers_oauth2.scopemapping, [name, "BookStack Groups"]]
       scope_grafana_groups: !Find [authentik_providers_oauth2.scopemapping, [name, "Grafana Groups"]]
-      scope_grafana_email: !Find [authentik_providers_oauth2.scopemapping, [name, "Grafana Email"]]
-      scope_grafana_profile: !Find [authentik_providers_oauth2.scopemapping, [name, "Grafana Profile"]]
     entries:
       # Open WebUI - Direct OIDC
       - model: authentik_providers_oauth2.oauth2provider
@@ -367,8 +307,8 @@ data:
           signing_key: !Context signing_key
           property_mappings:
             - !Context scope_grafana_groups
-            - !Context scope_grafana_email
-            - !Context scope_grafana_profile
+            - !Context scope_email
+            - !Context scope_profile
             - !Context scope_openid
             - !Context scope_offline
           redirect_uris:
@@ -1153,8 +1093,10 @@ data:
         attrs:
           group: !Find [authentik_core.group, [name, "authentik Admins"]]
           enabled: true
-      # Grafana maps the existing human groups to Admin and Viewer. The
-      # approval diagnostics exception is only for the exact browser account.
+      # Grafana: admins and grafana-viewers only. One expression policy covers
+      # both groups, because with policy_engine_mode all two group bindings
+      # would require membership in both. Grafana itself then maps admins to
+      # Admin and viewers to Viewer and rejects anyone else.
       - model: authentik_core.application
         id: app-grafana
         identifiers:
@@ -1171,29 +1113,8 @@ data:
         identifiers:
           name: grafana-access
         attrs:
-          expression: !Format
-            - |
-              from time import time
-
-              user = request.user
-              if not user.is_authenticated or not user.is_active:
-                  return False
-              if user.pk == %s:
-                  return (
-                      user.username == "ai-browser-test"
-                      and user.path == "agents/browser-test/ai-browser-test"
-                      and "prox-ops/agent-harness" not in user.attributes
-                      and not user.is_superuser
-                      and not ak_is_group_member(user, name="authentik Admins")
-                      and user.attributes.get("prox-ops/agent-browser-identity") == "ABS-1"
-                      and user.groups.filter(name="ai-browser-test-identity").exists()
-                      and time() < 1796364000  # 2026-12-04 06:00 UTC
-                  )
-              return ak_call_policy("deny-ungranted-ai-browser-test").passing and (
-                  ak_is_group_member(user, name="authentik Admins")
-                  or ak_is_group_member(user, name="grafana-viewers")
-              )
-            - !KeyOf user-ai-browser-test
+          expression: |
+            return ak_is_group_member(request.user, name="authentik Admins") or ak_is_group_member(request.user, name="grafana-viewers")
       - model: authentik_policies.policybinding
         id: binding-grafana-access
         identifiers:
@@ -1202,7 +1123,6 @@ data:
         attrs:
           policy: !KeyOf policy-grafana-access
           enabled: true
-          failure_result: false
       # Exclude the agent from every ungranted app; future grants need review.
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, open-webui]], order: 90}
@@ -1243,7 +1163,7 @@ data:
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, grafana]], order: 90}
-        attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: false}
+        attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, netbootxyz]], order: 90}
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}

@@ -5,7 +5,6 @@ import pathlib
 import textwrap
 import types
 import unittest
-from unittest.mock import patch
 
 import yaml
 
@@ -263,19 +262,6 @@ def check_security(config, external_secret, helm, route, policy):
         exclusions = [e for e in app_bindings if e.get("attrs", {}).get("policy") == reference("KeyOf", "policy-deny-ungranted-ai-browser-test") and e.get("attrs", {}).get("enabled") is True]
         if slug == "paperclip":
             require(not exclusions, "Paperclip must use its explicit group grants")
-        elif slug == "grafana":
-            require(app.get("attrs", {}).get("policy_engine_mode") == "all", "Grafana must require its application policy")
-            require(not exclusions, "Grafana applies its own bounded browser-test exception")
-            grant = entry(app_bindings, "authentik_policies.policybinding", "binding-grafana-access")
-            require(grant.get("attrs") == {
-                "policy": reference("KeyOf", "policy-grafana-access"),
-                "enabled": True,
-                "failure_result": False,
-            }, "Grafana’s temporary exception must fail closed")
-            legacy = [e for e in app_bindings if e.get("identifiers", {}).get("order") == 90]
-            require(len(legacy) == 1 and legacy[0].get("attrs") == {
-                "policy": reference("KeyOf", "policy-deny-ungranted-ai-browser-test"), "enabled": False,
-            }, "Grafana must explicitly disable the previous Authentik exclusion binding")
         else:
             require(app.get("attrs", {}).get("policy_engine_mode") == "all", f"{slug} must require every binding to pass")
             require(len(exclusions) == 1, f"{slug} must exclude the agent even with another allow binding")
@@ -315,97 +301,6 @@ class AgentBrowserSSOTests(unittest.TestCase):
 
     def check(self, config=None, external_secret=None, helm=None):
         return check_security(config or self.config, external_secret or self.external_secret, helm or self.helm, self.route, self.policy)
-
-    def test_grafana_diagnostic_access_is_viewer_only_and_expires(self):
-        apps = yaml.load(self.config["data"]["applications.yaml"], Loader=BlueprintLoader)["entries"]
-        mappings = yaml.load(self.config["data"]["scope-mappings.yaml"], Loader=BlueprintLoader)["entries"]
-        exclusion = entry(apps, "authentik_policies_expression.expressionpolicy", "policy-deny-ungranted-ai-browser-test")
-        grant = entry(apps, "authentik_policies_expression.expressionpolicy", "policy-grafana-access")
-        mapping = entry(mappings, "authentik_providers_oauth2.scopemapping", "scope-grafana-groups")
-        email = entry(mappings, "authentik_providers_oauth2.scopemapping", "scope-grafana-email")
-        profile = entry(mappings, "authentik_providers_oauth2.scopemapping", "scope-grafana-profile")
-        providers = yaml.load(self.config["data"]["providers-oauth2.yaml"], Loader=BlueprintLoader)["entries"]
-        for name in ("scope_grafana_groups", "scope_grafana_email", "scope_grafana_profile"):
-            self.assertEqual([
-                provider["id"] for provider in providers
-                if reference("Context", name) in provider.get("attrs", {}).get("property_mappings", [])
-            ], ["provider-grafana"])
-        self.assertNotIn(reference("Context", "scope_profile"), entry(
-            providers, "authentik_providers_oauth2.oauth2provider", "provider-grafana",
-        )["attrs"]["property_mappings"])
-
-        def evaluator(arguments, expression, globals_):
-            exec(f"def evaluate({arguments}):\n" + textwrap.indent(expression, "    "), globals_)
-            return globals_["evaluate"]
-
-        evaluate_exclusion = evaluator("request", anchored_expression(exclusion["attrs"]["expression"]), {})
-        cases = (
-            ("browser test", candidate(), True, ["grafana-viewers"]),
-            ("same name, different account", candidate(pk=2), False, []),
-            ("different name", candidate(username="renamed"), False, []),
-            ("different path", candidate(path="agents/harnesses"), False, []),
-            ("missing marker", candidate(marker=False), False, []),
-            ("missing classification group", candidate(identity=False), False, []),
-            ("inactive", candidate(active=False), False, []),
-            ("superuser", candidate(admin=True), False, []),
-            ("unauthenticated", candidate(), False, []),
-            ("browser test with admin group", candidate(), False, []),
-            ("browser test with harness marker", candidate(), False, []),
-            ("human Viewer", candidate(username="viewer", pk=2, identity=False, marker=False), True, ["grafana-viewers"]),
-            ("human Admin", candidate(username="admin", pk=2, identity=False, marker=False), True, ["authentik Admins"]),
-            ("human without role", candidate(username="human", pk=2, identity=False, marker=False), False, []),
-            ("harness with Viewer group", candidate(username="harness", pk=3, identity=False, marker=False, path="agents/harnesses"), False, []),
-        )
-        for label, user, allowed, groups in cases:
-            with self.subTest(label=label):
-                user.is_authenticated = label != "unauthenticated"
-                if label in {"human Viewer", "harness with Viewer group"}:
-                    user.groups.names.add("grafana-viewers")
-                if label in {"human Admin", "browser test with admin group"}:
-                    user.groups.names.add("authentik Admins")
-                if label == "browser test with harness marker":
-                    user.attributes["prox-ops/agent-harness"] = True
-                user.name = user.username
-                user.avatar = None
-                user.all_groups = lambda: [types.SimpleNamespace(name=name) for name in user.groups.names]
-                request = types.SimpleNamespace(user=user, obj=types.SimpleNamespace(slug="grafana"))
-
-                def call_policy(name):
-                    self.assertEqual(name, "deny-ungranted-ai-browser-test")
-                    return types.SimpleNamespace(passing=evaluate_exclusion(request))
-
-                def find_account(**filters):
-                    self.assertEqual(filters, {"path": "agents/browser-test/ai-browser-test"})
-                    return candidate()
-
-                def object_attribute(user, name, fallback=""):
-                    return user.attributes.get(name, getattr(user, fallback, None))
-
-                helpers = {
-                    "ak_call_policy": call_policy,
-                    "ak_is_group_member": lambda user, name: name in user.groups.names,
-                    "ak_user_by": find_account,
-                    "ak_obj_attr": object_attribute,
-                    "delete_none_values": lambda values: {key: value for key, value in values.items() if value is not None},
-                }
-                evaluate_grant = evaluator("request", anchored_expression(grant["attrs"]["expression"]), helpers.copy())
-                evaluate_mapping = evaluator("user", mapping["attrs"]["expression"], helpers.copy())
-                evaluate_email = evaluator("user", email["attrs"]["expression"], helpers.copy())
-                evaluate_profile = evaluator("user", profile["attrs"]["expression"], helpers.copy())
-                with patch("time.time", return_value=1796363999):
-                    self.assertEqual(evaluate_grant(request), allowed)
-                    self.assertEqual(evaluate_mapping(user), {"groups": groups})
-                    profile_claims = evaluate_profile(user)
-                    self.assertEqual(profile_claims["preferred_username"], user.username)
-                    self.assertNotIn("groups", profile_claims)
-                if label in {"browser test", "same name, different account", "human Viewer"}:
-                    user.email = "viewer@example.invalid" if label == "human Viewer" else ""
-                    expected_email = "ai-browser-test@grafana.invalid" if label == "browser test" else user.email
-                    self.assertEqual(evaluate_email(user), {"email": expected_email, "email_verified": False})
-                if label == "browser test":
-                    with patch("time.time", return_value=1796364000):
-                        self.assertFalse(evaluate_grant(request))
-                        self.assertEqual(evaluate_mapping(user), {"groups": []})
 
     def assert_mutations_detected(self, cases, key="applications.yaml"):
         for old, new in cases:
