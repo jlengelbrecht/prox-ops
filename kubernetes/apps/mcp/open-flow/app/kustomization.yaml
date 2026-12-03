@@ -9,3 +9,7 @@ resources:
   - ./pvc.yaml
   - ./securitypolicy.yaml
   - ./service.yaml
+configMapGenerator:
+  - name: open-flow-approval-broker-code
+    files:
+      - approval_broker.py

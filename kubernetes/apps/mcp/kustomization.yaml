@@ -8,6 +8,7 @@ resources:
   - ./proxmox-mcp/ks.yaml
   - ./open-connector/ks.yaml
   - ./open-flow/ks.yaml
+  - ./open-flow-approval/ks.yaml
   - ./onepassword-connect-ai-access/ks.yaml
   - ./onepassword-connect-lumose/ks.yaml
   - ./agentgateway/ks.yaml

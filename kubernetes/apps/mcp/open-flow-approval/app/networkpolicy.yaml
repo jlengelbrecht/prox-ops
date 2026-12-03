@@ -1,0 +1,41 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: open-flow-approval
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: open-flow-approval}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+          rules:
+            http: [{method: POST, path: /mcp}]
+    - fromEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: observability, app.kubernetes.io/name: prometheus}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+          rules:
+            http: [{method: GET, path: /metrics}]
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns:
+              - matchName: open-flow.mcp.svc.cluster.local
+              - matchName: open-connector.mcp.svc.cluster.local
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow}
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+          rules:
+            http:
+              - {method: POST, path: '^/(start|observe|cancel|expire)$'}

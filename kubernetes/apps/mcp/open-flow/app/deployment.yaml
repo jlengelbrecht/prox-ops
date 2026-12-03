@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-flow
   annotations:
-    secret.reloader.stakater.com/reload: open-flow-secrets
+    secret.reloader.stakater.com/reload: open-flow-secrets,open-flow-approval-broker
 spec:
   # The upstream runtime requires a single writer for its SQLite database.
   replicas: 1
@@ -70,7 +70,32 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /data/open-flow}
             - {name: temp, mountPath: /tmp}
+        - name: approval-broker
+          image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
+          command: [python3, -B, /app/approval_broker.py]
+          ports: [{name: approval, containerPort: 8081}]
+          envFrom:
+            - secretRef: {name: open-flow-approval-broker, optional: true}
+          env:
+            - name: OPEN_FLOW_TOKEN
+              valueFrom:
+                secretKeyRef: {name: open-flow-secrets, key: OPEN_FLOW_TOKEN}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          livenessProbe:
+            httpGet: {path: /healthz, port: approval}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 96Mi}
+          volumeMounts:
+            - {name: approval-broker-code, mountPath: /app, readOnly: true}
       volumes:
+        - name: approval-broker-code
+          configMap: {name: open-flow-approval-broker-code}
         - name: data
           persistentVolumeClaim:
             claimName: open-flow-data

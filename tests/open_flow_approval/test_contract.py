@@ -1,0 +1,58 @@
+from pathlib import Path
+import runpy
+import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / 'kubernetes/apps/mcp/open-flow-approval'
+
+
+class ContractTests(unittest.TestCase):
+    def test_native_template_has_only_human_approval(self):
+        template = yaml.safe_load((APP / 'workflow-template.yaml').read_text())
+        self.assertEqual(template['runtime']['max_wait_seconds'], 600)
+        self.assertEqual(template['runtime']['on_timeout'], 'cancel_run')
+        self.assertFalse(template['decision']['auto_continue'])
+        renderer = runpy.run_path(str(APP / 'render_workflow.py'))
+        edits = renderer['approval_edits']()
+        self.assertEqual([edit['type'] for edit in edits if edit['op'] == 'node.add'], ['start', 'approval'])
+        self.assertEqual(edits[-1], {'op': 'edge.connect', 'source': '$start', 'target': '$review'})
+        self.assertEqual(set(edits[1]['inputs']), set(template['inputs']))
+        pilot = yaml.safe_load((APP / 'pilot-operation.yaml').read_text())
+        self.assertEqual(pilot['operation'], 'homelab_list_vaults_empty')
+        self.assertEqual(pilot['output'], {'vaults': []})
+
+    def test_broker_credentials_and_route_are_separate(self):
+        flow = APP.parent / 'open-flow/app'
+        deployment = yaml.safe_load((flow / 'deployment.yaml').read_text())
+        main, broker = deployment['spec']['template']['spec']['containers']
+        self.assertEqual(broker['envFrom'], [{'secretRef': {'name': 'open-flow-approval-broker', 'optional': True}}])
+        self.assertNotIn('envFrom', main)
+        self.assertEqual([mount['name'] for mount in broker['volumeMounts']], ['approval-broker-code'])
+        broker_secret = list(yaml.safe_load_all((flow / 'externalsecret.yaml').read_text()))[-1]
+        self.assertEqual({entry['secretKey'] for entry in broker_secret['spec']['data']}, {
+            'APPROVAL_BROKER_TOKEN', 'REVIEW_FLOW_ID', 'REVIEW_PUBLICATION_ID',
+            'REVIEW_START_NODE_ID', 'REVIEW_APPROVAL_NODE_ID',
+        })
+        for route in yaml.safe_load_all((flow / 'httproute.yaml').read_text()):
+            self.assertNotIn('8081', str(route))
+        relay = (APP / 'app/deployment.yaml').read_text()
+        self.assertNotIn('OPEN_FLOW_TOKEN', relay)
+        self.assertNotIn('CALLBACK_TOKEN', relay)
+
+    def test_notification_is_one_per_request_without_secrets(self):
+        rule = yaml.safe_load((ROOT / 'kubernetes/apps/observability/kube-prometheus-stack/app/alerts/open-flow-approval-alerts.yaml').read_text())
+        alert = rule['spec']['groups'][0]['rules'][0]
+        self.assertEqual(alert['alert'], 'OpenFlowApprovalPending')
+        self.assertIn('request_id', alert['annotations']['description'])
+        self.assertIn('https://open-flow.homelab0.org', alert['annotations']['description'])
+        for forbidden in ('receipt', 'token', 'credential'):
+            self.assertNotIn(forbidden, str(alert).lower())
+        routes = yaml.safe_load((ROOT / 'kubernetes/apps/observability/kube-prometheus-stack/app/alertmanager-externalsecret.yaml').read_text())['spec']['target']['template']['data']['alertmanager.yaml']
+        self.assertIn('alertname =~ "OpenFlowApprovalPending|OpenFlowApprovalStalled|OpenFlowApprovalRelayUnavailable"', routes)
+        self.assertIn('group_by: [alertname, namespace, request_id]', routes)
+        self.assertIn('receiver: discord', routes)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,11 @@
+version: 1
+operation: homelab_list_vaults_empty
+immutable_target: homelab-ai-access
+required_grant: one_password.list_vaults:homelab-ai-access
+connector_tool: one_password.list_vaults
+connector_connection_id: ${HOMELAB_CONNECTION_ID}
+arguments:
+  filter: 'name eq "__approval_probe_no_such_vault__"'
+relay_filter_exact_name: __approval_probe_no_such_vault__
+output: {vaults: []}
+deadline_seconds: 600

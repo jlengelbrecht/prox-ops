@@ -1,0 +1,39 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: open-flow-approval-alerts
+  namespace: observability
+  labels: {prometheus: kube-prometheus-stack, role: alert-rules}
+spec:
+  groups:
+    - name: open-flow-approval
+      interval: 15s
+      rules:
+        - alert: OpenFlowApprovalPending
+          expr: open_flow_approval_pending{namespace="mcp",job="open-flow-approval"} == 1
+          labels:
+            severity: warning
+            component: open-flow-approval
+          annotations:
+            summary: "Open Flow approval pending for {{ $labels.operation }}"
+            description: "Request {{ $labels.request_id }} targets {{ $labels.target }}. Review the request in Workbench at https://open-flow.homelab0.org before its deadline."
+        - alert: OpenFlowApprovalStalled
+          expr: open_flow_approval_stalled{namespace="mcp",job="open-flow-approval"} == 1
+          labels:
+            severity: warning
+            component: open-flow-approval
+          annotations:
+            summary: "Open Flow approval needs attention"
+            description: "Request {{ $labels.request_id }} for {{ $labels.operation }} stalled. Check Open Flow and the approval relay."
+        - alert: OpenFlowApprovalRelayUnavailable
+          expr: |
+            (kube_deployment_spec_replicas{namespace="mcp",deployment="open-flow-approval"} > 0)
+            unless on(namespace) (up{namespace="mcp",job="open-flow-approval"} == 1)
+          for: 2m
+          labels:
+            severity: warning
+            component: open-flow-approval
+          annotations:
+            summary: "Open Flow approval relay has no healthy scrape target"
+            description: "Check the relay deployment, health probe and ServiceMonitor for namespace mcp."

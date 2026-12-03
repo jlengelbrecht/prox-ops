@@ -1,0 +1,21 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-flow-approval
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: open-connector
+    - name: open-flow
+    - name: external-secrets-operator
+  interval: 30m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/mcp/open-flow-approval/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: mcp
+  wait: true

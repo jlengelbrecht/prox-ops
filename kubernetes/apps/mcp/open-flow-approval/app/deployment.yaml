@@ -1,0 +1,63 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: open-flow-approval
+  annotations:
+    secret.reloader.stakater.com/reload: open-flow-approval-secrets
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: open-flow-approval}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: open-flow-approval}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options: [{name: ndots, value: "1"}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: relay
+          image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
+          command: [python3, -B, /app/relay.py]
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: DB_PATH, value: /data/approvals.sqlite3}
+            - name: HOMELAB_CONNECTION_ID
+              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: HOMELAB_CONNECTION_ID}}
+            - name: MCP_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: MCP_TOKEN}}
+            - name: METRICS_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: METRICS_TOKEN}}
+            - name: APPROVAL_BROKER_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: APPROVAL_BROKER_TOKEN}}
+            - name: CONNECTOR_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: CONNECTOR_TOKEN}}
+            - name: RECEIPT_KEY
+              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: RECEIPT_KEY}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          startupProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 3, failureThreshold: 40}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 30}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: code
+          configMap: {name: open-flow-approval-code}
+        - name: data
+          persistentVolumeClaim: {claimName: open-flow-approval-data}
