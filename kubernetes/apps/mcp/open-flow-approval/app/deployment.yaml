@@ -16,6 +16,23 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # Same-node Cilium HTTP redirects stalled on this path. Keep the relay on a separate worker.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchExpressions:
+                  - key: app.kubernetes.io/name
+                    operator: In
+                    values: [open-connector, open-flow]
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                namespaces: [observability]
+                labelSelector:
+                  matchLabels: {app.kubernetes.io/name: prometheus}
       dnsConfig:
         options: [{name: ndots, value: "1"}]
       securityContext:
