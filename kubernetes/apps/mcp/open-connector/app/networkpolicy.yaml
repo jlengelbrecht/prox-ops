@@ -30,14 +30,13 @@ spec:
           rules:
             http: [{method: POST, path: '^/v1/actions/one_password[.]list_vaults$'}]
   egress:
+    # The relay enforces POST /mcp on ingress. Use one HTTP proxy for this hop.
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: mcp
             app.kubernetes.io/name: open-flow-approval
       toPorts:
         - ports: [{port: "8080", protocol: TCP}]
-          rules:
-            http: [{method: POST, path: '^/mcp$'}]
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: kube-system
