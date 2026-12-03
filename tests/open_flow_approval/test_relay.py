@@ -185,7 +185,7 @@ class ApprovalStateTests(unittest.TestCase):
             thread.join()
         self.assertEqual(sum(row is not None for row in claimed), 1)
         self.assertIsNone(self.reopen(self.store.path).claim(admitted['request_id']))
-        self.store.finish(admitted['request_id'], 'succeeded')
+        self.store.finish(admitted['request_id'], 'succeeded', {'vaults': []})
         state = self.store.get(admitted['request_id'], admitted['receipt_token'])
         self.assertEqual((state['decision'], state['execution'], state['result']),
                          ('approved', 'succeeded', {'vaults': []}))
@@ -227,6 +227,38 @@ class ApprovalStateTests(unittest.TestCase):
             worker.execute(admitted['request_id'])
         state = self.store.get(admitted['request_id'], admitted['receipt_token'])
         self.assertEqual((state['execution'], state['result']), ('succeeded', {'vaults': []}))
+
+    def test_named_vault_is_read_once_after_approval_and_projected_to_name(self):
+        admitted = self.store.submit('omarchy', 'homelab_list_ai_access_vault', str(uuid.uuid4()))
+        request_id = admitted['request_id']
+        worker = relay.Relay(self.store, 'http://flow.invalid', 'synthetic',
+                             'http://connector.invalid', 'synthetic')
+        upstream = {'success': True, 'data': {'vaults': [{
+            'id': 'abcdefghijklmnopqrstuvwx12', 'name': 'AI-Access', 'description': 'private fixture description',
+        }]}}
+        with patch.object(relay, 'post_json', return_value=upstream) as mocked:
+            worker.execute(request_id)
+            mocked.assert_not_called()
+            self.observe(request_id, 'approved')
+            worker.execute(request_id)
+            worker.execute(request_id)
+        mocked.assert_called_once()
+        self.assertEqual(mocked.call_args.args[2], {'input': {'filter': 'name eq "AI-Access"'}})
+        self.assertEqual(mocked.call_args.kwargs['connection_id'], self.store.connection_id)
+        state = self.store.get(request_id, admitted['receipt_token'])
+        self.assertEqual((state['decision'], state['execution'], state['result']),
+                         ('approved', 'succeeded', {'vaults': [{'name': 'AI-Access'}]}))
+        with self.store.connect() as db:
+            payload = db.execute('SELECT result FROM requests WHERE id=?', (request_id,)).fetchone()['result']
+        self.assertEqual(json.loads(payload), {'vaults': [{'name': 'AI-Access'}]})
+
+    def test_named_vault_probe_fails_closed_on_unexpected_provider_output(self):
+        valid_vault = {'id': 'abcdefghijklmnopqrstuvwx12', 'name': 'AI-Access'}
+        cases = ([], [valid_vault, valid_vault], [{**valid_vault, 'name': 'Unrelated'}],
+                 [{'name': 'AI-Access'}], ['AI-Access'])
+        for vaults in cases:
+            with self.subTest(vaults=vaults), self.assertRaises(ValueError):
+                relay.approved_vault_result({'success': True, 'data': {'vaults': vaults}}, 'AI-Access')
 
     def test_interrupted_approval_is_not_executed_again(self):
         admitted = self.admit()

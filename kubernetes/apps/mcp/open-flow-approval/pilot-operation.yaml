@@ -9,3 +9,8 @@ arguments:
 relay_filter_exact_name: __approval_probe_no_such_vault__
 output: {vaults: []}
 deadline_seconds: 600
+positive_probe:
+  operation: homelab_list_ai_access_vault
+  arguments:
+    filter: 'name eq "AI-Access"'
+  output: {vaults: [{name: AI-Access}]}

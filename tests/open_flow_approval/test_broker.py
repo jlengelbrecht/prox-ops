@@ -2,6 +2,7 @@ from pathlib import Path
 import runpy
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 SOURCE = Path(__file__).resolve().parents[2] / 'kubernetes/apps/mcp/open-flow/app/approval_broker.py'
 Broker = runpy.run_path(str(SOURCE))['Broker']
@@ -28,6 +29,20 @@ class BrokerEvidenceTests(unittest.TestCase):
         evidence = self.observe(self.run, [self.wait, self.resolution, self.output])
         self.assertEqual(set(evidence), {'state', 'run_id', 'wait_id', 'waiting_since', 'resolved_at'})
         self.assertEqual(evidence['state'], 'approved')
+
+    def test_start_admits_named_vault_only_for_the_fixed_homelab_target(self):
+        request = {**self.request, 'request_id': str(uuid4()), 'deadline': 1100.0,
+                   'operation': 'homelab_list_ai_access_vault'}
+        self.broker.clock = lambda: 1000.0
+        with patch.object(self.broker, 'check_publication') as check, patch.object(
+                self.broker, 'upstream', return_value=self.run) as upstream:
+            self.assertEqual(self.broker.start(request), {'run_id': 'run_1'})
+            check.assert_called_once()
+            self.assertEqual(upstream.call_args.args[1]['trigger']['outputs'], request)
+            for override in ({'target': 'lumose-develop'}, {'operation': 'one_password.list_vaults'}):
+                with self.subTest(override=override), self.assertRaises(ValueError):
+                    self.broker.start({**request, **override})
+            upstream.assert_called_once()
 
     def test_foreign_publication_and_non_manual_or_unmatched_decision_fail_closed(self):
         with self.assertRaises(ValueError):

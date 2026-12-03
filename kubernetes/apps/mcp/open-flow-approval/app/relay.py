@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 FILTER_NAME = "__approval_probe_no_such_vault__"
+AI_ACCESS_VAULT = "AI-Access"
 OPERATIONS = {
     "homelab_list_vaults_empty": {
         "target": "homelab-ai-access",
@@ -25,6 +26,14 @@ OPERATIONS = {
         "arguments": {"filter": f'name eq "{FILTER_NAME}"'},
         "grant": "one_password.list_vaults:homelab-ai-access",
         "window_seconds": 600,
+    },
+    "homelab_list_ai_access_vault": {
+        "target": "homelab-ai-access",
+        "tool": "one_password.list_vaults",
+        "arguments": {"filter": f'name eq "{AI_ACCESS_VAULT}"'},
+        "grant": "one_password.list_vaults:homelab-ai-access",
+        "window_seconds": 600,
+        "expected_vault": AI_ACCESS_VAULT,
     },
 }
 MAX_BODY = 4096
@@ -44,9 +53,7 @@ def digest(value):
 
 def operation_spec(operation, connection_id):
     definition = OPERATIONS[operation]
-    return {"connection_id": connection_id, "tool": definition["tool"],
-            "arguments": copy.deepcopy(definition["arguments"]), "target": definition["target"],
-            "grant": definition["grant"], "window_seconds": definition["window_seconds"]}
+    return {**copy.deepcopy(definition), "connection_id": connection_id}
 
 
 def spec_digest(spec):
@@ -63,6 +70,22 @@ def valid_time(value, earliest, latest):
 
 class RequestError(Exception):
     pass
+
+
+def approved_vault_result(response, expected_vault):
+    if not isinstance(response, dict) or response.get("success") is not True:
+        raise ValueError("invalid protected action response")
+    data = response.get("data")
+    vaults = data.get("vaults") if isinstance(data, dict) else None
+    if expected_vault is None and vaults == []:
+        return {"vaults": []}
+    if expected_vault is not None and isinstance(vaults, list) and len(vaults) == 1:
+        vault = vaults[0]
+        if isinstance(vault, dict) and vault.get("name") == expected_vault:
+            vault_id = vault.get("id")
+            if isinstance(vault_id, str) and re.fullmatch(r"[a-z0-9]{26}", vault_id):
+                return {"vaults": [{"name": vault["name"]}]}
+    raise ValueError("protected action returned unexpected vaults")
 
 
 class Store:
@@ -248,10 +271,10 @@ class Store:
             db.execute("COMMIT")
             return {**spec, "deadline": row["deadline"]}
 
-    def finish(self, request_id, execution):
+    def finish(self, request_id, execution, result=None):
         with self.lock, self.connect() as db:
             db.execute("UPDATE requests SET execution=?, result=? WHERE id=? AND execution='claimed'",
-                       (execution, json.dumps({"vaults": []}) if execution == "succeeded" else "{}", request_id))
+                       (execution, json.dumps(result) if result is not None else "{}", request_id))
 
     def cancel_expired_claim(self, request_id):
         with self.lock, self.connect() as db:
@@ -385,12 +408,8 @@ class Relay:
                                  self.connector_token, {"input": spec["arguments"]},
                                  idempotency_key="approval:" + request_id, connection_id=spec["connection_id"],
                                  timeout=min(CONNECTOR_TIMEOUT_SECONDS, remaining))
-            if not isinstance(response, dict) or response.get("success") is not True:
-                raise RuntimeError("invalid protected action response")
-            result = response.get("data")
-            if not isinstance(result, dict) or result.get("vaults") != []:
-                raise RuntimeError("pilot filter did not return an empty vault list")
-            self.store.finish(request_id, "succeeded")
+            result = approved_vault_result(response, spec.get("expected_vault"))
+            self.store.finish(request_id, "succeeded", result)
         except urllib.error.HTTPError as error:
             self.store.finish(request_id, "indeterminate" if error.code >= 500 else "failed")
         except OSError:
