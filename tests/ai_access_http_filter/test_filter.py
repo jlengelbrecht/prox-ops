@@ -187,6 +187,16 @@ class FilterContract(unittest.TestCase):
                 }}],
                 'toPorts': [{'ports': [{'port': '3000', 'protocol': 'TCP'}]}],
             },
+            {
+                'fromEndpoints': [{'matchLabels': {
+                    'io.kubernetes.pod.namespace': 'mcp',
+                    'app.kubernetes.io/name': 'open-flow-approval',
+                }}],
+                'toPorts': [{
+                    'ports': [{'port': '3000', 'protocol': 'TCP'}],
+                    'rules': {'http': [{'method': 'POST', 'path': '^/v1/actions/one_password[.]list_vaults$'}]},
+                }],
+            },
         ])
         self.assertIn({
             'toEntities': ['world'],
