@@ -1,0 +1,19 @@
+# Open Flow v0.1.0 authoring template. Render edits with render_workflow.py.
+version: 1
+name: fixed-operation-approval
+inputs:
+  request_id: {type: string, required: true}
+  operation: {type: string, required: true}
+  target: {type: string, required: true}
+  deadline: {type: number, required: true}
+steps:
+  - start
+  - approval
+decision:
+  source: persisted-manual-resolution
+  actions: [approve, reject]
+  auto_continue: false
+runtime:
+  pin: [flow_id, publication_id, start_node_id, approval_node_id]
+  max_wait_seconds: 600
+  on_timeout: cancel_run

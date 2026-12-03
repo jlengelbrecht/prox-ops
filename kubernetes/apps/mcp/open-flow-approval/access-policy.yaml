@@ -1,0 +1,17 @@
+# Policy contract for cutover.py, which previews an actual v1.11 replacement.
+version: 1
+runtime_token: omarchy-ai-access
+connection_allowlist:
+  remove: homelab-ai-access
+  require: lumose-develop
+  add: approval_relay
+relay_actions:
+  - approval_relay.request_approval
+  - approval_relay.approval_status
+preserve:
+  - all_other_runtime_tokens
+  - all_other_omarchy_grants
+relay_execution_token:
+  allowedActions: [one_password.list_vaults]
+  allowedConnections: [${HOMELAB_CONNECTION_ID}]
+  allowedProxies: []

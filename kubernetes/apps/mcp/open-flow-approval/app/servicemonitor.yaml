@@ -1,0 +1,19 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: open-flow-approval
+  labels: {prometheus: kube-prometheus-stack}
+spec:
+  jobLabel: app.kubernetes.io/name
+  namespaceSelector: {matchNames: [mcp]}
+  selector:
+    matchLabels: {app.kubernetes.io/name: open-flow-approval}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 5s
+      authorization:
+        type: Bearer
+        credentials: {name: open-flow-approval-secrets, key: METRICS_TOKEN}

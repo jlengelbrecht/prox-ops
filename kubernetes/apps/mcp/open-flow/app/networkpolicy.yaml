@@ -14,6 +14,16 @@ spec:
             gateway.envoyproxy.io/owning-gateway-name: envoy-internal
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
+    # The approval relay can use only the broker operations.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-flow-approval
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+          rules:
+            http:
+              - {method: POST, path: '^/(start|observe|cancel|expire)$'}
   egress:
     - toEndpoints:
         - matchLabels:
