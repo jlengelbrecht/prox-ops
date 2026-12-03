@@ -32,10 +32,8 @@ spec:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
+    # Open Flow enforces the broker's HTTP paths on ingress.
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow}
       toPorts:
         - ports: [{port: "8081", protocol: TCP}]
-          rules:
-            http:
-              - {method: POST, path: '^/(start|observe|cancel|expire)$'}
