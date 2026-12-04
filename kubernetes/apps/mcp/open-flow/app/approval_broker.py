@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-OPERATION = "homelab_list_vaults_empty"
+OPERATIONS = ("homelab_list_vaults_empty", "homelab_list_ai_access_vault")
 TARGET = "homelab-ai-access"
 MAX_WINDOW = 600
 RECOVERY_SECONDS = 8 * 24 * 60 * 60
@@ -95,7 +95,7 @@ class Broker:
         key = request_id(body["request_id"])
         deadline = body["deadline"]
         now = self.clock()
-        if (body["operation"] != OPERATION or body["target"] != TARGET
+        if (body["operation"] not in OPERATIONS or body["target"] != TARGET
                 or type(deadline) not in (float, int) or not math.isfinite(deadline)):
             raise ValueError("invalid operation or window")
         if expired:

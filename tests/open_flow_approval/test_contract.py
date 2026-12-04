@@ -21,6 +21,14 @@ class ContractTests(unittest.TestCase):
         pilot = yaml.safe_load((APP / 'pilot-operation.yaml').read_text())
         self.assertEqual(pilot['operation'], 'homelab_list_vaults_empty')
         self.assertEqual(pilot['output'], {'vaults': []})
+        relay = runpy.run_path(str(APP / 'app/relay.py'))
+        broker = runpy.run_path(str(APP.parent / 'open-flow/app/approval_broker.py'))
+        probe = pilot['positive_probe']
+        self.assertEqual(set(relay['OPERATIONS']), set(broker['OPERATIONS']))
+        operation = relay['OPERATIONS'][probe['operation']]
+        self.assertEqual(probe['arguments'], operation['arguments'])
+        response = {'success': True, 'data': {'vaults': [{'id': 'a' * 26, 'name': operation['expected_vault']}]}}
+        self.assertEqual(probe['output'], relay['approved_vault_result'](response, operation['expected_vault']))
 
     def test_broker_credentials_and_route_are_separate(self):
         flow = APP.parent / 'open-flow/app'
