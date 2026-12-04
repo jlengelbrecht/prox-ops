@@ -11,6 +11,9 @@ ORIGIN = "https://open-connector.homelab0.org"
 SERVICE = "approval_relay"
 ENDPOINT = "http://open-flow-approval:8080/mcp"
 ACTIONS = (f"{SERVICE}.request_approval", f"{SERVICE}.approval_status")
+TIMED_ACTIONS = tuple(f"{SERVICE}.{name}" for name in (
+    "request_timed_access", "timed_access_status", "read_approved_vault_metadata",
+))
 POLICY_FIELDS = ("allowedActions", "blockedActions", "allowedProxies", "allowedConnections", "allowedTriggers")
 
 
@@ -46,7 +49,7 @@ def policy(record):
     return result
 
 
-def require_exclusive(records, omarchy, relay_id=None):
+def require_exclusive(records, omarchy, relay_id=None, actions=ACTIONS):
     for record in records:
         if record.get("id") == omarchy["id"] or record.get("scope") != omarchy.get("scope"):
             continue
@@ -54,7 +57,7 @@ def require_exclusive(records, omarchy, relay_id=None):
         connections = grant["allowedConnections"]
         if connections and (relay_id is None or relay_id not in connections):
             continue
-        for action in ACTIONS:
+        for action in actions:
             allowed = grant["allowedActions"]
             if ((not allowed or any(matches(rule, action) for rule in allowed))
                     and not any(matches(rule, action) for rule in grant["blockedActions"])):
@@ -172,12 +175,77 @@ def run(api, mode, ids, path):
     return "Omarchy policy verified after " + mode + "."
 
 
+def timed_grant(api, mode, ids, snapshot_path):
+    token_id, homelab_id, lumose_id, relay_id = ids
+
+    def current():
+        records = api("runtime-tokens")
+        record = exact(records, lambda item: item.get("id") == token_id
+                       and item.get("name") == "omarchy-ai-access", "Omarchy runtime record")
+        if mode != "timed-restore":
+            require_exclusive(records, record, relay_id, ACTIONS + TIMED_ACTIONS)
+        grant = policy(record)
+        if (relay_id not in grant["allowedConnections"] or lumose_id not in grant["allowedConnections"]
+                or homelab_id in grant["allowedConnections"]):
+            raise CutoverError("Omarchy must grant the relay and Lumose with direct Homelab access removed")
+        return record, grant
+
+    record, before = current()
+    for cid, service, name in ((homelab_id, "one_password", "homelab-ai-access"),
+                               (lumose_id, "one_password", "lumose-develop"), (relay_id, SERVICE, "default")):
+        exact(api("connections"), lambda item: item.get("id") == cid and item.get("service") == service
+              and item.get("connectionName") == name and item.get("configured") is True
+              and item.get("scope") == record.get("scope"), name + " connection")
+    def intended(grant):
+        if any(matches(rule, action) for rule in grant["blockedActions"] if rule not in TIMED_ACTIONS
+               for action in TIMED_ACTIONS):
+            raise CutoverError("a broader rule explicitly blocks timed approval")
+        if not set(TIMED_ACTIONS) <= set(grant["blockedActions"]):
+            raise CutoverError("expected the three explicit timed-action blocks")
+        allowed = grant["allowedActions"]
+        return {**grant,
+                "blockedActions": [rule for rule in grant["blockedActions"] if rule not in TIMED_ACTIONS],
+                "allowedActions": allowed + [a for a in TIMED_ACTIONS
+                                             if allowed and not any(matches(rule, a) for rule in allowed)]}
+
+    if mode == "timed-precheck":
+        intended(before)
+        return "Verified the timed actions stay blocked for every runtime key before catalog sync."
+    if mode != "timed-restore":
+        catalog = api("custom-mcp/" + SERVICE)
+        if (catalog.get("service") != SERVICE or catalog.get("endpoint") != ENDPOINT
+                or catalog.get("syncConnectionId") != relay_id or catalog.get("enabled") is not True
+                or catalog.get("syncError")
+                or sorted(item["id"] for item in catalog["actions"]) != sorted(ACTIONS + TIMED_ACTIONS)):
+            raise CutoverError("sync and verify the five approval tools before enabling the pilot")
+
+    if mode == "timed-preview":
+        after = intended(before)
+        save_snapshot(snapshot_path, {"version": 2, "ids": ids, "before": before, "after": after})
+        return "Timed grant preview saved."
+    snapshot = json.loads(Path(snapshot_path).read_text())
+    if snapshot["version"] != 2 or snapshot["ids"] != ids:
+        raise CutoverError("snapshot does not match the exact timed grant")
+    original, updated = policy(snapshot["before"]), policy(snapshot["after"])
+    if intended(original) != updated:
+        raise CutoverError("snapshot changes an unrelated grant")
+    expected, target = (original, updated) if mode == "timed-apply" else (updated, original)
+    if current()[1] != expected:
+        raise CutoverError("Omarchy grant changed since the timed preview")
+    written = api("runtime-tokens/" + token_id, target)
+    if written.get("id") != token_id or policy(written) != target or current()[1] != target:
+        raise CutoverError("timed grant could not be verified")
+    return "Omarchy timed grant verified after " + mode + "."
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--restore", action="store_true")
     mode.add_argument("--check-clients", action="store_true")
+    for step in ("precheck", "preview", "apply", "restore"):
+        mode.add_argument("--timed-" + step, action="store_const", const="timed-" + step, dest="timed")
     parser.add_argument("--token-id", required=True)
     for name in ("homelab-id", "lumose-id", "relay-id", "snapshot"):
         parser.add_argument("--" + name)
@@ -185,12 +253,16 @@ def main():
     try:
         ids = [identity(args.token_id)]
         if not args.check_clients:
-            if not all((args.homelab_id, args.lumose_id, args.relay_id, args.snapshot)):
+            if (not all((args.homelab_id, args.lumose_id, args.relay_id))
+                    or not (args.snapshot or args.timed == "timed-precheck")):
                 raise CutoverError("preview, apply and restore require all IDs and --snapshot")
             ids.extend(identity(value) for value in (args.homelab_id, args.lumose_id, args.relay_id))
         if len(set(ids)) != len(ids):
             raise CutoverError("the four immutable IDs must be distinct")
         admin = read_admin(json.load(sys.stdin))
+        if args.timed:
+            print(timed_grant(admin, args.timed, ids, args.snapshot))
+            return
         action = "check-clients" if args.check_clients else "apply" if args.apply else "restore" if args.restore else "preview"
         print(run(admin, action, ids, args.snapshot))
     except CutoverError as error:

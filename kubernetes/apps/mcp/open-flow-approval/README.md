@@ -35,3 +35,53 @@ After `open-flow` and `open-flow-approval` are ready at the new revision, use `P
 Before rolling back these two deployments, resolve or cancel any outstanding named-vault requests and confirm their Workbench runs closed. After rollback, resync the same connection to restore the old operation enum. Keep the Omarchy grant pointed at the relay throughout the code rollback.
 
 Back up SQLite and its WAL/SHM consistently with writers stopped or the SQLite backup API. Restore matching application and data together. Store backups and local policy snapshots with restricted access. Keep approval inputs free of secrets.
+
+## Timed access through n8n and Discord
+
+The Discord pilot admits only `homelab_vault_metadata`. n8n uses its existing
+Discord credential to post a native Approve/Reject poll in the private approvals
+channel. The relay independently verifies the bot, channel, request, poll
+choices and the configured human reviewer's vote through Discord's API. The
+review deadline is ten minutes. After an approved decision, the same private
+receipt can authorize repeated reads of the configured `AI-Access` vault name
+for five minutes. Each read checks the lease and filters the upstream result.
+A rejected or timed-out request cannot run the operation. Polling a receipt does
+not invoke 1Password or extend the lease.
+
+### Provision and qualify
+
+1. Import [the n8n workflow](n8n/discord-approval.json) as a dedicated workflow.
+   Set the fixed private channel URL on **Post to Discord** and select the
+   existing **MCP Approvals Discord Bot** credential. Select an HTTP Header
+   Auth credential on **Receive relay request** that supplies
+   `Authorization: Bearer <WEBHOOK_TOKEN>`. Publish the workflow. The relay
+   calls n8n's internal Kubernetes Service. The existing n8n gateway returns
+   404 for that production webhook and its test path.
+2. Provision `n8n-discord-mcp-approval` in Automation with `WEBHOOK_TOKEN`,
+   `BOT_TOKEN`, `BOT_ID`, `CHANNEL_ID`, and `APPROVER_ID`. The last ID
+   identifies the human who can vote on a grant. Wait for the ExternalSecret
+   and relay rollout. The two Workbench tools remain available when Discord
+   configuration is missing.
+3. Run [cutover.py](cutover.py) with `--timed-precheck` and the exact
+   `--token-id`, `--homelab-id`, `--lumose-id`, and `--relay-id`. Resync
+   the existing `approval_relay` catalog against the same connection.
+   Verify it contains the two existing actions and the three timed actions.
+   Before changing Omarchy's token, verify with a restricted test key and
+   revoke the test key afterwards. Prepare a policy snapshot using those same
+   IDs plus `--timed-preview --snapshot <local-path>`. Apply it with
+   `--timed-apply` only after the private qualification passes.
+4. On Omarchy, use its existing Open Connector connection to call
+   `request_timed_access` with scope `homelab_vault_metadata` and a fresh
+   UUIDv4. Keep the receipt in the harness. Verify the relay read is denied
+   before approval. Vote in Discord and poll `timed_access_status` with the
+   request ID and receipt until it returns `approved` and `expires_at`.
+   Call `read_approved_vault_metadata` twice before expiry and expect only
+   `{"vaults":[{"name":"AI-Access"}]}` each time. Verify denial after expiry.
+   In separate requests verify rejection, timeout and the corresponding
+   absence of 1Password executions in Open Connector's audit. Also verify
+   the original direct Homelab path stays denied and Lumose is unaffected.
+
+For rollback, use the same IDs and snapshot with `--timed-restore` before
+rolling back the relay. Resync the catalog afterwards if the timed tools were
+removed. Keep the retained SQLite volume. For rotation, update the n8n Header
+Auth credential and matching Automation field in the same maintenance window.

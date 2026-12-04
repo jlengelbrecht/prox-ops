@@ -1,0 +1,131 @@
+{
+  "name": "MCP access approvals in Discord",
+  "nodes": [
+    {
+      "name": "Receive relay request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "316001c4-4b95-4baf-9846-90aa7bde8a39",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mcp-discord-approval-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "1affa685-5605-44a8-ad94-22988b69cdab",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "MCP Discord approval webhook"
+        }
+      }
+    },
+    {
+      "name": "Build fixed approval poll",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ],
+      "id": "c33b3f05-be9a-432e-b86e-fb4fa044bb81",
+      "parameters": {
+        "jsCode": "const {request_id: requestId, deadline} = $json.body ?? {};\nconst now = Math.floor(Date.now() / 1000);\nif (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId)\n    || !Number.isInteger(deadline) || deadline <= now || deadline > now + 600) {\n  throw new Error('Invalid or expired relay request.');\n}\nconst time = new Date(deadline * 1000).toISOString().slice(11, 19) + ' UTC';\nconst question = 'Omarchy: allow reading the AI-Access vault name for 5 minutes? Request ' + requestId + '. Vote before ' + time + '.';\nreturn [{json: {\n  content: '**Omarchy tool access request**\\nDecision deadline: <t:' + deadline + ':R>\\nChoose Approve or Reject, then click Vote.',\n  nonce: requestId.replaceAll('-', '').slice(0, 25),\n  enforce_nonce: true,\n  allowed_mentions: {parse: []},\n  poll: {\n    question: {text: question},\n    answers: [{poll_media: {text: 'Approve'}}, {poll_media: {text: 'Reject'}}],\n    duration: 1,\n    allow_multiselect: false,\n  },\n}}];"
+      }
+    },
+    {
+      "name": "Post to Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        0
+      ],
+      "id": "77304286-5802-4aa5-bbf3-e84979a633de",
+      "parameters": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/SET_APPROVAL_CHANNEL_ID/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "name": "MCP Approvals Discord Bot"
+        }
+      }
+    },
+    {
+      "name": "Return poll message ID",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        840,
+        0
+      ],
+      "id": "f6e8a08e-7812-4b2f-9dbc-28c8603114f5",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { message_id: $json.id } }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Receive relay request": {
+      "main": [
+        [
+          {
+            "node": "Build fixed approval poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build fixed approval poll": {
+      "main": [
+        [
+          {
+            "node": "Post to Discord",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to Discord": {
+      "main": [
+        [
+          {
+            "node": "Return poll message ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

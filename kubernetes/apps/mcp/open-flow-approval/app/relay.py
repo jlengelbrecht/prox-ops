@@ -15,10 +15,18 @@ import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 FILTER_NAME = "__approval_probe_no_such_vault__"
 AI_ACCESS_VAULT = "AI-Access"
+TIMED_OPERATION = "homelab_list_ai_access_vault"
+TIMED_SCOPE = "homelab_vault_metadata"
+ACCESS_SECONDS = 300
+POLL_CHECK_SECONDS = 10
+POLL_POST_RETRY_SECONDS = 60
+DISCORD_API = "https://discord.com/api/v10"
+POLL_WEBHOOK = "http://n8n.tools.svc.cluster.local/webhook/mcp-discord-approval-v1"
 OPERATIONS = {
     "homelab_list_vaults_empty": {
         "target": "homelab-ai-access",
@@ -62,6 +70,18 @@ def spec_digest(spec):
 
 def valid_id(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is not None
+
+
+def uuid4(value):
+    try:
+        parsed = uuid.UUID(value)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return parsed.version == 4 and str(parsed) == value
+
+
+def snowflake(value):
+    return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{16,19}", value) is not None
 
 
 def valid_time(value, earliest, latest):
@@ -127,11 +147,7 @@ class Store:
     def submit(self, caller, operation, idem):
         if caller != "omarchy" or operation not in OPERATIONS:
             raise RequestError("unauthorized operation")
-        try:
-            parsed_idem = uuid.UUID(idem)
-        except (AttributeError, TypeError, ValueError) as error:
-            raise RequestError("idempotency key must be a random UUIDv4") from error
-        if parsed_idem.version != 4 or str(parsed_idem) != idem:
+        if not uuid4(idem):
             raise RequestError("idempotency key must be a random UUIDv4")
         spec = operation_spec(operation, self.connection_id)
         fingerprint = spec_digest(spec)
@@ -351,6 +367,10 @@ def post_json(url, token, payload, *, idempotency_key, connection_id=None, timeo
         headers["X-OO-Connector-App-Id"] = connection_id
     req = urllib.request.Request(url, data=json.dumps(payload, separators=(",", ":")).encode(),
                                  headers=headers, method="POST")
+    return request_json(req, timeout)
+
+
+def request_json(req, timeout):
     with urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({})).open(req, timeout=timeout) as response:
         if response.status // 100 != 2:
             raise RuntimeError("upstream request failed")
@@ -360,10 +380,211 @@ def post_json(url, token, payload, *, idempotency_key, connection_id=None, timeo
         return json.loads(raw) if raw else {}
 
 
+class DiscordPoll:
+    def __init__(self, *, webhook_token, bot_token, channel_id, bot_id, approver_id):
+        if not all(map(snowflake, (channel_id, bot_id, approver_id))) or bot_id == approver_id:
+            raise ValueError("invalid Discord configuration")
+        self.webhook_token, self.bot_token = webhook_token, bot_token
+        self.channel_id, self.bot_id, self.approver_id = channel_id, bot_id, approver_id
+
+    @staticmethod
+    def question(row):
+        deadline = datetime.fromtimestamp(row["deadline"], timezone.utc).strftime("%H:%M:%S UTC")
+        return (f"Omarchy: allow reading the AI-Access vault name for 5 minutes? "
+                f"Request {row['id']}. Vote before {deadline}.")
+
+    def discord(self, method, path):
+        req = urllib.request.Request(
+            DISCORD_API + "/channels/" + self.channel_id + path,
+            headers={"Authorization": "Bot " + self.bot_token, "User-Agent": "DiscordBot (https://github.com/jlengelbrecht/prox-ops, 1)"},
+            method=method,
+        )
+        return request_json(req, 3)
+
+    def announce(self, row):
+        result = post_json(POLL_WEBHOOK, self.webhook_token, {
+            "request_id": row["id"], "deadline": int(row["deadline"]),
+        }, idempotency_key=row["id"], timeout=8)
+        message_id = result.get("message_id")
+        if not snowflake(message_id):
+            raise ValueError("invalid poll acknowledgement")
+        return message_id
+
+    def validate(self, row, message):
+        if (message.get("id") != row["message_id"] or message.get("channel_id") != self.channel_id
+                or message.get("author", {}).get("id") != self.bot_id
+                or message.get("author", {}).get("bot") is not True):
+            raise ValueError("unexpected approval message")
+        poll = message["poll"]
+        answers = poll["answers"]
+        if (poll["question"]["text"] != self.question(row) or poll.get("allow_multiselect") is not False
+                or len(answers) != 2):
+            raise ValueError("unexpected approval question")
+        choices = {answer["poll_media"]["text"]: answer["answer_id"] for answer in answers}
+        if (set(choices) != {"Approve", "Reject"} or len(set(choices.values())) != 2
+                or any(type(value) is not int or value < 1 for value in choices.values())):
+            raise ValueError("unexpected approval choices")
+        return choices
+
+    def vote(self, path, choices):
+        def selected(label):
+            result = self.discord("GET", f"{path}/answers/{choices[label]}?limit=1&after={int(self.approver_id) - 1}")
+            users = result["users"]
+            if not isinstance(users, list) or len(users) > 1:
+                raise ValueError("invalid voter evidence")
+            return any(user["id"] == self.approver_id and user.get("bot", False) is False for user in users)
+
+        if selected("Reject"):
+            return "rejected"
+        return "approved" if selected("Approve") else None
+
+    def check(self, row, *, expired=False):
+        message_id = row["message_id"]
+        message = self.discord("GET", f"/messages/{message_id}")
+        choices = self.validate(row, message)
+        path = f"/polls/{message_id}"
+        finalized = message["poll"].get("results", {}).get("is_finalized") is True
+        if expired:
+            if not finalized:
+                self.discord("POST", path + "/expire")
+            return None
+        # Freeze the native vote before treating it as a verdict. Re-read the voter
+        # afterwards because Discord permits vote changes while a poll is open.
+        if not finalized:
+            if self.vote(path, choices) is None:
+                return None
+            closed = self.discord("POST", path + "/expire")
+            if self.validate(row, closed) != choices:
+                raise ValueError("approval choices changed")
+            if closed["poll"].get("results", {}).get("is_finalized") is not True:
+                return None
+        return self.vote(path, choices)
+
+
+class TimedAccess:
+    def __init__(self, store, poll):
+        self.store, self.poll = store, poll
+        self.fingerprint = spec_digest({
+            "scope": TIMED_SCOPE, "access_seconds": ACCESS_SECONDS,
+            "operation": operation_spec(TIMED_OPERATION, self.store.connection_id),
+            "channel": poll.channel_id, "bot": poll.bot_id, "reviewer": poll.approver_id,
+        })
+        with self.store.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS discord_access_windows (
+                id TEXT PRIMARY KEY, idem TEXT NOT NULL UNIQUE, spec_hash TEXT NOT NULL,
+                deadline REAL NOT NULL, decision TEXT NOT NULL DEFAULT 'pending', expires_at REAL,
+                message_id TEXT UNIQUE, next_check REAL NOT NULL DEFAULT 0,
+                closed INTEGER NOT NULL DEFAULT 0)""")
+
+    def receipt(self, request_id, idem):
+        value = f"discord-access-receipt:{self.fingerprint}:{request_id}:{idem}"
+        return hmac.new(self.store.receipt_key, value.encode(), hashlib.sha256).hexdigest()
+
+    def submit(self, scope, idem):
+        if scope != TIMED_SCOPE or not uuid4(idem):
+            raise RequestError("invalid timed access request")
+        with self.store.lock, self.store.connect() as db:
+            row = db.execute("SELECT * FROM discord_access_windows WHERE idem=?", (idem,)).fetchone()
+            if row is not None:
+                if row["spec_hash"] != self.fingerprint:
+                    raise RequestError("approval configuration changed")
+                return self.admission(row["id"], idem, row["deadline"], retry=True)
+            now = self.store.clock()
+            db.execute("DELETE FROM discord_access_windows WHERE deadline < ?", (now - RECEIPT_RETENTION_SECONDS,))
+            active, total = db.execute("""SELECT COUNT(CASE WHEN decision='pending' AND deadline>?
+                THEN 1 END), COUNT(*) FROM discord_access_windows""", (now,)).fetchone()
+            if active >= MAX_PENDING or total >= MAX_REQUESTS:
+                raise RequestError("approval queue is full")
+            request_id = str(uuid.uuid4())
+            deadline = int(now) + OPERATIONS[TIMED_OPERATION]["window_seconds"]
+            db.execute("INSERT INTO discord_access_windows(id, idem, spec_hash, deadline) VALUES (?, ?, ?, ?)",
+                       (request_id, idem, self.fingerprint, deadline))
+        return self.admission(request_id, idem, deadline, retry=False)
+
+    def admission(self, request_id, idem, deadline, *, retry):
+        return {"request_id": request_id, "receipt_token": self.receipt(request_id, idem),
+                "deadline": deadline, "retry": retry}
+
+    def status(self, request_id, receipt):
+        if not uuid4(request_id) or not isinstance(receipt, str):
+            raise RequestError("request unavailable")
+        with self.store.connect() as db:
+            row = db.execute("SELECT * FROM discord_access_windows WHERE id=?", (request_id,)).fetchone()
+        if (row is None or row["spec_hash"] != self.fingerprint
+                or not hmac.compare_digest(self.receipt(request_id, row["idem"]), receipt)):
+            raise RequestError("request unavailable")
+        decision = row["decision"]
+        now = self.store.clock()
+        if decision == "pending" and now >= row["deadline"]:
+            decision = "timed_out"
+        if decision == "approved" and now >= row["expires_at"]:
+            decision = "expired"
+        return {"request_id": request_id, "scope": TIMED_SCOPE, "decision": decision,
+                "deadline": row["deadline"], "expires_at": row["expires_at"]}
+
+    def reconcile(self):
+        now = self.store.clock()
+        with self.store.connect() as db:
+            rows = db.execute("""SELECT * FROM discord_access_windows
+                WHERE decision='pending' AND closed=0 AND spec_hash=? AND next_check<=?
+                AND (deadline>? OR (deadline>? AND message_id IS NOT NULL))
+                ORDER BY next_check LIMIT ?""",
+                (self.fingerprint, now, now, now - 3600, MAX_PENDING)).fetchall()
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(self.advance, rows))
+
+    def advance(self, row):
+        now = self.store.clock()
+        with self.store.connect() as db:
+            db.execute("UPDATE discord_access_windows SET next_check=? WHERE id=?",
+                       (now + POLL_CHECK_SECONDS, row["id"]))
+        try:
+            if row["message_id"] is None:
+                # Discord's enforced nonce deduplicates only recent messages.
+                if now >= row["deadline"] - OPERATIONS[TIMED_OPERATION]["window_seconds"] + POLL_POST_RETRY_SECONDS:
+                    return
+                message_id = self.poll.announce(row)
+                with self.store.connect() as db:
+                    db.execute("UPDATE discord_access_windows SET message_id=? WHERE id=? AND message_id IS NULL",
+                               (message_id, row["id"]))
+                return
+            expired = now >= row["deadline"]
+            decision = self.poll.check(row, expired=expired)
+            now = self.store.clock()
+            with self.store.connect() as db:
+                if expired:
+                    db.execute("UPDATE discord_access_windows SET closed=1 WHERE id=?", (row["id"],))
+                elif decision in ("approved", "rejected"):
+                    expires = now + ACCESS_SECONDS if decision == "approved" else None
+                    db.execute("""UPDATE discord_access_windows SET decision=?, expires_at=?, closed=1
+                        WHERE id=? AND decision='pending' AND deadline>?""",
+                        (decision, expires, row["id"], now))
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, sqlite3.IntegrityError):
+            # Ambiguous delivery or evidence never grants access.
+            return
+
+
 class Relay:
-    def __init__(self, store, flow_url, flow_token, connector_url, connector_token):
+    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None):
         self.store, self.flow_url, self.flow_token = store, flow_url, flow_token
         self.connector_url, self.connector_token = connector_url, connector_token
+        self.timed = timed
+
+    def read_within_window(self, request_id, receipt):
+        access = self.timed.status(request_id, receipt)
+        if access["decision"] != "approved":
+            raise RequestError("access window is not open")
+        remaining = access["expires_at"] - self.store.clock()
+        if remaining <= 0:
+            raise RequestError("access window is not open")
+        spec = operation_spec(TIMED_OPERATION, self.store.connection_id)
+        response = post_json(self.connector_url + "/v1/actions/" + spec["tool"],
+                             self.connector_token, {"input": spec["arguments"]},
+                             idempotency_key="timed:" + str(uuid.uuid4()), connection_id=spec["connection_id"],
+                             timeout=min(CONNECTOR_TIMEOUT_SECONDS, remaining))
+        if self.store.clock() >= access["expires_at"]:
+            raise RequestError("access window closed before the result arrived")
+        return approved_vault_result(response, spec["expected_vault"])
 
     def drive(self, row):
         request_id = row["id"]
@@ -426,6 +647,21 @@ class Relay:
             list(workers.map(self.drive, self.store.cleanup_batch()))
 
 
+def timed_tools():
+    receipt = {"request_id": {"type": "string", "format": "uuid"}, "receipt_token": {"type": "string"}}
+    definitions = (
+        ("request_timed_access", "Request five minutes of access via Discord. Poll timed_access_status with the private receipt.",
+         {"scope": {"type": "string", "enum": [TIMED_SCOPE]},
+          "idempotency_token": {"type": "string", "format": "uuid", "description": "A fresh UUIDv4 for each request."}}),
+        ("timed_access_status", "Check for approval, rejection, timeout, or expiry using the private receipt.", receipt),
+        ("read_approved_vault_metadata", "Read the Homelab AI-Access vault name while the approved receipt is active.", receipt),
+    )
+    return [{"name": name, "description": description,
+             "inputSchema": {"type": "object", "properties": properties,
+                             "required": list(properties), "additionalProperties": False}}
+            for name, description, properties in definitions]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         # Never log request bodies, receipts, tokens, or provider results.
@@ -462,6 +698,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, self.server.relay.store.metrics(), "text/plain; version=0.0.4")
         self.answer(404, {"error": "not found"})
 
+    def timed_call(self, name, args):
+        relay = self.server.relay
+        if relay.timed is None:
+            raise RequestError("timed approval unavailable")
+        if name == "request_timed_access" and set(args) == {"scope", "idempotency_token"}:
+            return relay.timed.submit(args["scope"], args["idempotency_token"])
+        if set(args) == {"request_id", "receipt_token"}:
+            if name == "timed_access_status":
+                return relay.timed.status(args["request_id"], args["receipt_token"])
+            if name == "read_approved_vault_metadata":
+                return relay.read_within_window(args["request_id"], args["receipt_token"])
+        raise RequestError("unknown tool or invalid arguments")
+
     def do_POST(self):
         try:
             if self.path == "/mcp" and self.authorized("MCP_TOKEN"):
@@ -484,6 +733,8 @@ class Handler(BaseHTTPRequestHandler):
                          "inputSchema": {"type": "object", "properties": {
                              "request_id": {"type": "string"}, "receipt_token": {"type": "string"}},
                              "required": ["request_id", "receipt_token"], "additionalProperties": False}}]}
+                    if self.server.relay.timed is not None:
+                        result["tools"].extend(timed_tools())
                 elif method == "tools/call":
                     params = body.get("params", {})
                     args = params.get("arguments", {})
@@ -494,7 +745,14 @@ class Handler(BaseHTTPRequestHandler):
                     elif params.get("name") == "approval_status":
                         result_value = self.server.relay.store.get(args.get("request_id"), args.get("receipt_token"))
                     else:
-                        raise RequestError("unknown tool")
+                        try:
+                            result_value = self.timed_call(params.get("name"), args)
+                        except RequestError as error:
+                            return self.answer(200, {"jsonrpc": "2.0", "id": req_id, "result": {
+                                "content": [{"type": "text", "text": str(error)}], "isError": True}})
+                        except (OSError, ValueError, RuntimeError):
+                            return self.answer(200, {"jsonrpc": "2.0", "id": req_id, "result": {
+                                "content": [{"type": "text", "text": "Protected read failed."}], "isError": True}})
                     # Open Connector v1.11 redacts keys containing "token" in audits.
                     # Keep credentials only in structuredContent, outside free-form text.
                     result = {"content": [{"type": "text", "text": "See the structured approval response."}],
@@ -524,8 +782,24 @@ def main():
             raise SystemExit("expired cleanup record unavailable")
         print("expired cleanup acknowledged")
         return
+    fields = {
+        "webhook_token": "DISCORD_APPROVAL_WEBHOOK_TOKEN",
+        "bot_token": "DISCORD_APPROVAL_BOT_TOKEN",
+        "channel_id": "DISCORD_APPROVAL_CHANNEL_ID",
+        "bot_id": "DISCORD_APPROVAL_BOT_ID",
+        "approver_id": "DISCORD_APPROVAL_APPROVER_ID",
+    }
+    config = {key: os.environ.get(variable) for key, variable in fields.items()}
+    timed = None
+    if all(config.values()):
+        try:
+            timed = TimedAccess(store, DiscordPoll(**config))
+        except ValueError:
+            print("Discord timed access disabled by invalid configuration", flush=True)
+    elif any(config.values()):
+        print("Discord timed access disabled by incomplete configuration", flush=True)
     relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ["APPROVAL_BROKER_TOKEN"],
-                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"])
+                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed)
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
     server.relay = relay
     server.last_reconcile = time.monotonic()
@@ -540,7 +814,18 @@ def main():
                 pass
             time.sleep(RECONCILE_PAUSE_SECONDS)
 
+    def timed_loop():
+        while True:
+            try:
+                timed.reconcile()
+            except (sqlite3.Error, OSError):
+                # Timed requests remain pending until their deadline.
+                pass
+            time.sleep(RECONCILE_PAUSE_SECONDS)
+
     threading.Thread(target=loop, daemon=True).start()
+    if timed is not None:
+        threading.Thread(target=timed_loop, daemon=True).start()
     server.serve_forever()
 
 
