@@ -5,5 +5,6 @@ resources:
   - ./externalsecret.yaml
   - ./unifi-token.sops.yaml
   - ./n8n-mcp.yaml
+  - ./flux-read-mcp.yaml
   - ./unifi-mcp.yaml
   - ./networkpolicy.yaml
