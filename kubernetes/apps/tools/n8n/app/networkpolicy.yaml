@@ -26,8 +26,9 @@ spec:
         - ports: [{port: "5678", protocol: TCP}]
           rules:
             http:
-              - {method: GET, path: '/api/v1/(credentials|workflows)\?limit=100(&cursor=[A-Za-z0-9_%.-]+)?'}
+              - {method: GET, path: '/api/v1/workflows\?limit=100(&cursor=[A-Za-z0-9_%.-]+)?'}
               - {method: GET, path: "/api/v1/workflows/[A-Za-z0-9_-]+"}
+              - {method: GET, path: /api/v1/credentials/mcpTimedAccessV1}
               - {method: POST, path: "/api/v1/(credentials|workflows)"}
               - {method: PATCH, path: /api/v1/credentials/mcpTimedAccessV1}
               - {method: PUT, path: "/api/v1/workflows/[A-Za-z0-9_-]+"}
