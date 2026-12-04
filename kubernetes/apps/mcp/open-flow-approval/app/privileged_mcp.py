@@ -105,9 +105,16 @@ def tool_list(body):
 
 
 class PrivilegedMcp:
-    def __init__(self, scope, upstream, access, request_error):
+    def __init__(self, scope, upstream, access, request_error, *, token=None):
         self.scope, self.upstream, self.access = scope, upstream, access
         self.request_error = request_error
+        self.authorization = f"Bearer {token}".encode() if token is not None else None
+
+    def authorize(self, header):
+        if (not header.startswith("Bearer ") or not header[7:]
+                or (self.authorization is not None
+                    and not hmac.compare_digest(self.authorization, header.encode()))):
+            raise GateError("MCP authorization required")
 
     def bind(self, request_id, receipt, authorization):
         value = "\0".join(("privileged-mcp-access", self.scope, request_id, receipt, authorization))
@@ -195,12 +202,6 @@ class PrivilegedMcpHandler(BaseHTTPRequestHandler):
             raise GateError("MCP connection unavailable")
         return gate
 
-    def authorization(self):
-        auth = self.headers.get("Authorization", "")
-        if not auth.startswith("Bearer ") or not auth[7:]:
-            raise GateError("MCP authorization required")
-        return auth
-
     def send(self, response):
         status, headers, body = response
         self.send_response(status)
@@ -215,7 +216,8 @@ class PrivilegedMcpHandler(BaseHTTPRequestHandler):
     def dispatch(self, method):
         try:
             gate = self.gateway()
-            auth = self.authorization()
+            auth = self.headers.get("Authorization", "")
+            gate.authorize(auth)
             headers = {name: self.headers[name] for name in SESSION_HEADERS if name in self.headers}
             if method == "DELETE":
                 response = forward(gate.upstream, auth, headers, method, None)
