@@ -30,6 +30,12 @@ spec:
           rules:
             http: [{method: POST, path: '^/v1/actions/one_password[.]list_vaults$'}]
   egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: flux-read-mcp
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
     # The relay enforces POST /mcp on ingress. Use one HTTP proxy for this hop.
     - toEndpoints:
         - matchLabels:
