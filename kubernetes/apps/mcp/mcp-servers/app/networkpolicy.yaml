@@ -1,5 +1,5 @@
 ---
-# n8n-mcp: retain the existing clients through the Open Connector migration.
+# n8n-mcp accepts calls from the connection approval relay.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -11,13 +11,8 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
-            io.kubernetes.pod.namespace: ai
-            app.kubernetes.io/name: litellm
-        - matchLabels:
-            app.kubernetes.io/name: agentgateway
-        - matchLabels:
-            app.kubernetes.io/name: open-connector
-        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow-approval}
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-flow-approval
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
   egress:
@@ -35,7 +30,7 @@ spec:
       toPorts:
         - ports: [{port: "5678", protocol: TCP}]
 ---
-# unifi-mcp: Open Connector is the only ingress caller.
+# unifi-mcp accepts calls from the connection approval relay.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -48,8 +43,8 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
-            app.kubernetes.io/name: open-connector
-        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow-approval}
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-flow-approval
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
   egress:

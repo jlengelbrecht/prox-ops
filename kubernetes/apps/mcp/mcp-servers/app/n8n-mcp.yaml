@@ -67,9 +67,9 @@ metadata:
   namespace: mcp
   labels: {app.kubernetes.io/name: n8n-mcp}
 spec:
-  selector: {app.kubernetes.io/name: n8n-mcp}
+  selector: {app.kubernetes.io/name: open-flow-approval}
   ports:
-    - {name: http, port: 3000, targetPort: http}
+    - {name: http, port: 3000, targetPort: gated-n8n}
 
 ---
 apiVersion: v1
