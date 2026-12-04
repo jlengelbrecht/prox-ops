@@ -17,6 +17,7 @@ spec:
             app.kubernetes.io/name: agentgateway
         - matchLabels:
             app.kubernetes.io/name: open-connector
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow-approval}
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
   egress:
@@ -48,6 +49,7 @@ spec:
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: open-connector
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow-approval}
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
   egress:

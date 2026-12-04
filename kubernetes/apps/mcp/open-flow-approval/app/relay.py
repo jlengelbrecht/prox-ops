@@ -27,6 +27,11 @@ POLL_CHECK_SECONDS = 10
 POLL_POST_RETRY_SECONDS = 60
 DISCORD_API = "https://discord.com/api/v10"
 POLL_WEBHOOK = "http://n8n.tools.svc.cluster.local/webhook/mcp-discord-approval-v1"
+PRIVILEGED_MCP = {
+    "proxmox-mcp": ("Proxmox", "http://proxmox-mcp-upstream.mcp.svc.cluster.local:8000/mcp"),
+    "unifi-mcp": ("UniFi", "http://unifi-mcp-upstream.mcp.svc.cluster.local:3000/mcp"),
+    "n8n-mcp": ("n8n", "http://n8n-mcp-upstream.mcp.svc.cluster.local:3000/mcp"),
+}
 OPERATIONS = {
     "homelab_list_vaults_empty": {
         "target": "homelab-ai-access",
@@ -390,8 +395,12 @@ class DiscordPoll:
     @staticmethod
     def question(row):
         deadline = datetime.fromtimestamp(row["deadline"], timezone.utc).strftime("%H:%M:%S UTC")
-        return (f"Omarchy: allow reading the AI-Access vault name for 5 minutes? "
-                f"Request {row['id']}. Vote before {deadline}.")
+        scope = row.get("scope", TIMED_SCOPE)
+        if scope == TIMED_SCOPE:
+            action = "reading the AI-Access vault name"
+        else:
+            action = f"access to the {PRIVILEGED_MCP[scope][0]} MCP connection"
+        return f"Omarchy: allow {action} for 5 minutes? Request {row['id']}. Vote before {deadline}."
 
     def discord(self, method, path):
         req = urllib.request.Request(
@@ -402,9 +411,10 @@ class DiscordPoll:
         return request_json(req, 3)
 
     def announce(self, row):
-        result = post_json(POLL_WEBHOOK, self.webhook_token, {
-            "request_id": row["id"], "deadline": int(row["deadline"]),
-        }, idempotency_key=row["id"], timeout=8)
+        payload = {"request_id": row["id"], "deadline": int(row["deadline"])}
+        if row.get("scope", TIMED_SCOPE) != TIMED_SCOPE:
+            payload["scope"] = row["scope"]
+        result = post_json(POLL_WEBHOOK, self.webhook_token, payload, idempotency_key=row["id"], timeout=8)
         message_id = result.get("message_id")
         if not snowflake(message_id):
             raise ValueError("invalid poll acknowledgement")
@@ -462,11 +472,12 @@ class DiscordPoll:
 
 
 class TimedAccess:
-    def __init__(self, store, poll):
-        self.store, self.poll = store, poll
+    def __init__(self, store, poll, *, scope=TIMED_SCOPE):
+        self.store, self.poll, self.scope = store, poll, scope
+        operation = (operation_spec(TIMED_OPERATION, self.store.connection_id) if scope == TIMED_SCOPE
+                     else {"upstream": PRIVILEGED_MCP[scope][1]})
         self.fingerprint = spec_digest({
-            "scope": TIMED_SCOPE, "access_seconds": ACCESS_SECONDS,
-            "operation": operation_spec(TIMED_OPERATION, self.store.connection_id),
+            "scope": scope, "access_seconds": ACCESS_SECONDS, "operation": operation,
             "channel": poll.channel_id, "bot": poll.bot_id, "reviewer": poll.approver_id,
         })
         with self.store.connect() as db:
@@ -481,7 +492,7 @@ class TimedAccess:
         return hmac.new(self.store.receipt_key, value.encode(), hashlib.sha256).hexdigest()
 
     def submit(self, scope, idem):
-        if scope != TIMED_SCOPE or not uuid4(idem):
+        if scope != self.scope or not uuid4(idem):
             raise RequestError("invalid timed access request")
         with self.store.lock, self.store.connect() as db:
             row = db.execute("SELECT * FROM discord_access_windows WHERE idem=?", (idem,)).fetchone()
@@ -519,7 +530,7 @@ class TimedAccess:
             decision = "timed_out"
         if decision == "approved" and now >= row["expires_at"]:
             decision = "expired"
-        return {"request_id": request_id, "scope": TIMED_SCOPE, "decision": decision,
+        return {"request_id": request_id, "scope": self.scope, "decision": decision,
                 "deadline": row["deadline"], "expires_at": row["expires_at"]}
 
     def reconcile(self):
@@ -531,7 +542,7 @@ class TimedAccess:
                 ORDER BY next_check LIMIT ?""",
                 (self.fingerprint, now, now, now - 3600, MAX_PENDING)).fetchall()
         with ThreadPoolExecutor(max_workers=4) as workers:
-            list(workers.map(self.advance, rows))
+            list(workers.map(self.advance, ({**row, "scope": self.scope} for row in rows)))
 
     def advance(self, row):
         now = self.store.clock()
@@ -791,9 +802,12 @@ def main():
     }
     config = {key: os.environ.get(variable) for key, variable in fields.items()}
     timed = None
+    privileged_windows = {}
     if all(config.values()):
         try:
-            timed = TimedAccess(store, DiscordPoll(**config))
+            discord = DiscordPoll(**config)
+            timed = TimedAccess(store, discord)
+            privileged_windows = {scope: TimedAccess(store, discord, scope=scope) for scope in PRIVILEGED_MCP}
         except ValueError:
             print("Discord timed access disabled by invalid configuration", flush=True)
     elif any(config.values()):
@@ -814,10 +828,10 @@ def main():
                 pass
             time.sleep(RECONCILE_PAUSE_SECONDS)
 
-    def timed_loop():
+    def timed_loop(window):
         while True:
             try:
-                timed.reconcile()
+                window.reconcile()
             except (sqlite3.Error, OSError):
                 # Timed requests remain pending until their deadline.
                 pass
@@ -825,7 +839,21 @@ def main():
 
     threading.Thread(target=loop, daemon=True).start()
     if timed is not None:
-        threading.Thread(target=timed_loop, daemon=True).start()
+        threading.Thread(target=timed_loop, args=(timed,), daemon=True).start()
+
+    from privileged_mcp import PrivilegedMcp, PrivilegedMcpHandler
+
+    for scope, port in (("proxmox-mcp", 8082), ("unifi-mcp", 8083), ("n8n-mcp", 8084)):
+        gate_server = ThreadingHTTPServer(("0.0.0.0", port), PrivilegedMcpHandler)
+        access = privileged_windows.get(scope)
+        gate_server.gates = {}
+        if access is not None:
+            gate = PrivilegedMcp(scope, PRIVILEGED_MCP[scope][1], access, RequestError)
+            gate_server.gates = {scope + suffix: gate for suffix in ("", ".mcp", ".mcp.svc", ".mcp.svc.cluster.local")}
+            threading.Thread(target=timed_loop, args=(access,), daemon=True).start()
+        threading.Thread(target=gate_server.serve_forever, daemon=True).start()
+    if len(privileged_windows) == len(PRIVILEGED_MCP):
+        print("Privileged Proxmox, UniFi, and n8n MCP listeners ready", flush=True)
     server.serve_forever()
 
 

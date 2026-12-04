@@ -36,7 +36,11 @@ spec:
             io.kubernetes.pod.namespace: mcp
             app.kubernetes.io/name: open-flow-approval
       toPorts:
-        - ports: [{port: "8080", protocol: TCP}]
+        - ports:
+            - {port: "8080", protocol: TCP}
+            - {port: "8082", protocol: TCP}
+            - {port: "8083", protocol: TCP}
+            - {port: "8084", protocol: TCP}
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: kube-system

@@ -28,6 +28,12 @@ spec:
         - ports: [{port: "3000", protocol: TCP}]
     - toEndpoints:
         - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-flow-approval
+      toPorts:
+        - ports: [{port: "8084", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
             io.kubernetes.pod.namespace: ai
             app.kubernetes.io/name: langfuse
             app.kubernetes.io/instance: langfuse
