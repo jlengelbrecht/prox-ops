@@ -11,9 +11,6 @@ ORIGIN = "https://open-connector.homelab0.org"
 SERVICE = "approval_relay"
 ENDPOINT = "http://open-flow-approval:8080/mcp"
 ACTIONS = (f"{SERVICE}.request_approval", f"{SERVICE}.approval_status")
-TIMED_ACTIONS = tuple(f"{SERVICE}.{name}" for name in (
-    "request_timed_access", "timed_access_status", "read_approved_vault_metadata",
-))
 POLICY_FIELDS = ("allowedActions", "blockedActions", "allowedProxies", "allowedConnections", "allowedTriggers")
 
 
@@ -49,7 +46,7 @@ def policy(record):
     return result
 
 
-def require_exclusive(records, omarchy, relay_id=None, actions=ACTIONS):
+def require_exclusive(records, omarchy, relay_id=None):
     for record in records:
         if record.get("id") == omarchy["id"] or record.get("scope") != omarchy.get("scope"):
             continue
@@ -57,7 +54,7 @@ def require_exclusive(records, omarchy, relay_id=None, actions=ACTIONS):
         connections = grant["allowedConnections"]
         if connections and (relay_id is None or relay_id not in connections):
             continue
-        for action in actions:
+        for action in ACTIONS:
             allowed = grant["allowedActions"]
             if ((not allowed or any(matches(rule, action) for rule in allowed))
                     and not any(matches(rule, action) for rule in grant["blockedActions"])):
@@ -136,19 +133,6 @@ def run(api, mode, ids, path):
         current(exclusive=True)
         return "No other current runtime key can use the proposed approval service."
 
-    if mode == "check-timed-clients":
-        records = api("runtime-tokens")
-        omarchy = exact(records, lambda item: item.get("id") == token_id
-                        and item.get("name") == "omarchy-ai-access", "Omarchy runtime record")
-        relay_id = ids[1]
-        exact(api("connections"), lambda item: item.get("id") == relay_id and item.get("service") == SERVICE
-              and item.get("configured") is True and item.get("scope") == omarchy.get("scope"),
-              "configured approval relay")
-        if relay_id not in policy(omarchy)["allowedConnections"]:
-            raise CutoverError("Omarchy must explicitly grant the approval relay")
-        require_exclusive(records, omarchy, relay_id, ACTIONS + TIMED_ACTIONS)
-        return "Verified the approval relay is exclusive to Omarchy for all five actions."
-
     def preview(record):
         return plan(record, api("connections"), api("custom-mcp/" + SERVICE), ids)
 
@@ -194,28 +178,20 @@ def main():
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--restore", action="store_true")
     mode.add_argument("--check-clients", action="store_true")
-    mode.add_argument("--check-timed-clients", action="store_true")
     parser.add_argument("--token-id", required=True)
     for name in ("homelab-id", "lumose-id", "relay-id", "snapshot"):
         parser.add_argument("--" + name)
     args = parser.parse_args()
     try:
         ids = [identity(args.token_id)]
-        if args.check_timed_clients:
-            ids.append(identity(args.relay_id))
-        elif not args.check_clients:
+        if not args.check_clients:
             if not all((args.homelab_id, args.lumose_id, args.relay_id, args.snapshot)):
                 raise CutoverError("preview, apply and restore require all IDs and --snapshot")
             ids.extend(identity(value) for value in (args.homelab_id, args.lumose_id, args.relay_id))
         if len(set(ids)) != len(ids):
             raise CutoverError("the four immutable IDs must be distinct")
         admin = read_admin(json.load(sys.stdin))
-        action = "preview"
-        for enabled, name in ((args.check_timed_clients, "check-timed-clients"), (args.check_clients, "check-clients"),
-                              (args.apply, "apply"), (args.restore, "restore")):
-            if enabled:
-                action = name
-                break
+        action = "check-clients" if args.check_clients else "apply" if args.apply else "restore" if args.restore else "preview"
         print(run(admin, action, ids, args.snapshot))
     except CutoverError as error:
         parser.exit(1, str(error) + "\n")

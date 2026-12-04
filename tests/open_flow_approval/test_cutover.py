@@ -92,13 +92,3 @@ class CutoverTests(unittest.TestCase):
             with self.assertRaisesRegex(MODULE['CutoverError'], 'another same-scope'):
                 MODULE['run'](self.api, 'apply', self.ids, snapshot)
         self.assertEqual(self.writes, [])
-
-    def test_timed_only_grant_is_detected_before_resync(self):
-        self.record['allowedConnections'] = ['lumose-id', 'relay-id']
-        self.other.update(allowedActions=[MODULE['TIMED_ACTIONS'][0]], allowedConnections=['relay-id'])
-        MODULE['run'](self.api, 'check-clients', [self.ids[0]], None)
-        with self.assertRaisesRegex(MODULE['CutoverError'], 'another same-scope'):
-            MODULE['run'](self.api, 'check-timed-clients', ['token-id', 'relay-id'], None)
-        self.other['allowedConnections'] = ['other-connection-id']
-        MODULE['run'](self.api, 'check-timed-clients', ['token-id', 'relay-id'], None)
-        self.assertEqual(self.writes, [])
