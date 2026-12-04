@@ -8,6 +8,7 @@ metadata:
 spec:
   endpointSelector:
     matchLabels: {app.kubernetes.io/name: n8n-mcp}
+  enableDefaultDeny: {ingress: true, egress: true}
   ingress:
     - fromEndpoints:
         - matchLabels:
