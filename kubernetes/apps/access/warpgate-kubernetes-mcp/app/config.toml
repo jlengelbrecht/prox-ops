@@ -1,0 +1,30 @@
+port = "9090"
+kubeconfig = "/etc/warpgate-kubernetes-mcp/kubeconfig.yaml"
+cluster_auth_mode = "kubeconfig"
+toolsets = ["core"]
+stateless = true
+disabled_tools = ["configuration_view"]
+
+server_instructions = """
+Use the default k8s-read context for routine cluster inspection. For a user-authorized
+repair, select the k8s-admin context and tell the user to approve the Kubernetes
+session in Warpgate. Warpgate governs access and records the session.
+"""
+
+[tool_overrides.pods_delete]
+description = "Delete a named pod. Select context k8s-admin for a user-authorized repair and have the user approve the Kubernetes session in Warpgate."
+
+[tool_overrides.pods_exec]
+description = "Run a noninteractive command in a named pod. Select context k8s-admin and have the user approve the Kubernetes session in Warpgate."
+
+[tool_overrides.pods_run]
+description = "Run a pod using a specified image. Select context k8s-admin and have the user approve the Kubernetes session in Warpgate."
+
+[tool_overrides.resources_create_or_update]
+description = "Create or update a Kubernetes object using server-side apply. Select context k8s-admin for a user-authorized change and have the user approve the Kubernetes session in Warpgate."
+
+[tool_overrides.resources_delete]
+description = "Delete a named Kubernetes object. Select context k8s-admin for a user-authorized change and have the user approve the Kubernetes session in Warpgate."
+
+[tool_overrides.resources_scale]
+description = "Read a workload's replica count or change it when scale is supplied. For a user-authorized change, select context k8s-admin and have the user approve the Kubernetes session in Warpgate."

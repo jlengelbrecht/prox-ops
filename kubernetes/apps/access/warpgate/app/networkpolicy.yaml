@@ -50,6 +50,12 @@ spec:
         - ports:
             - port: "8888"
               protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: access
+            app.kubernetes.io/name: warpgate-kubernetes-mcp
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
     - fromCIDR:
         - 10.20.65.0/24
         - 10.20.66.0/23
