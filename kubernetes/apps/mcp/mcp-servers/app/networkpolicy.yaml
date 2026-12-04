@@ -31,6 +31,31 @@ spec:
       toPorts:
         - ports: [{port: "5678", protocol: TCP}]
 ---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: redfish-mcp
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: redfish-mcp}
+  enableDefaultDeny: {ingress: true, egress: true}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-flow-approval
+      toPorts:
+        - ports: [{port: "8000", protocol: TCP}]
+  egress:
+    # The credential bundle resolves the pinned certificate names locally.
+    - toCIDRSet:
+        - cidr: 10.20.66.98/32
+        - cidr: 10.20.66.101/32
+        - cidr: 10.20.66.102/32
+        - cidr: 10.20.66.103/32
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+---
 # unifi-mcp accepts calls from the connection approval relay.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

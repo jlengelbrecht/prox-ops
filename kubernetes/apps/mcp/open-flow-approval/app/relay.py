@@ -31,6 +31,7 @@ PRIVILEGED_MCP = {
     "proxmox-mcp": ("Proxmox", "http://proxmox-mcp-upstream.mcp.svc.cluster.local:8000/mcp"),
     "unifi-mcp": ("UniFi", "http://unifi-mcp-upstream.mcp.svc.cluster.local:3000/mcp"),
     "n8n-mcp": ("n8n", "http://n8n-mcp-upstream.mcp.svc.cluster.local:3000/mcp"),
+    "redfish-mcp": ("Redfish", "http://redfish-mcp-upstream.mcp.svc.cluster.local:8000/mcp"),
 }
 OPERATIONS = {
     "homelab_list_vaults_empty": {
@@ -843,17 +844,20 @@ def main():
 
     from privileged_mcp import PrivilegedMcp, PrivilegedMcpHandler
 
-    for scope, port in (("proxmox-mcp", 8082), ("unifi-mcp", 8083), ("n8n-mcp", 8084)):
+    credentials = {"redfish-mcp": os.environ.get("REDFISH_MCP_TOKEN")}
+    listeners = []
+    for scope, port in (("proxmox-mcp", 8082), ("unifi-mcp", 8083), ("n8n-mcp", 8084), ("redfish-mcp", 8085)):
         gate_server = ThreadingHTTPServer(("0.0.0.0", port), PrivilegedMcpHandler)
         access = privileged_windows.get(scope)
         gate_server.gates = {}
-        if access is not None:
-            gate = PrivilegedMcp(scope, PRIVILEGED_MCP[scope][1], access, RequestError)
+        if access is not None and (scope not in credentials or credentials[scope]):
+            gate = PrivilegedMcp(scope, PRIVILEGED_MCP[scope][1], access, RequestError, token=credentials.get(scope))
             gate_server.gates = {scope + suffix: gate for suffix in ("", ".mcp", ".mcp.svc", ".mcp.svc.cluster.local")}
             threading.Thread(target=timed_loop, args=(access,), daemon=True).start()
+            listeners.append(PRIVILEGED_MCP[scope][0])
         threading.Thread(target=gate_server.serve_forever, daemon=True).start()
-    if len(privileged_windows) == len(PRIVILEGED_MCP):
-        print("Privileged Proxmox, UniFi, and n8n MCP listeners ready", flush=True)
+    if listeners:
+        print(f"Privileged MCP listeners ready for {', '.join(listeners)}", flush=True)
     server.serve_forever()
 
 

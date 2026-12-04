@@ -7,6 +7,15 @@ spec:
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: open-connector
+  egressDeny:
+    # Access to the hardware management addresses goes through the Redfish relay.
+    - toCIDRSet:
+        - cidr: 10.20.66.98/32
+        - cidr: 10.20.66.101/32
+        - cidr: 10.20.66.102/32
+        - cidr: 10.20.66.103/32
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
   ingress:
     # The internal Envoy listener serves the dashboard and MCP routes.
     - fromEndpoints:
@@ -41,6 +50,7 @@ spec:
             - {port: "8082", protocol: TCP}
             - {port: "8083", protocol: TCP}
             - {port: "8084", protocol: TCP}
+            - {port: "8085", protocol: TCP}
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: kube-system
