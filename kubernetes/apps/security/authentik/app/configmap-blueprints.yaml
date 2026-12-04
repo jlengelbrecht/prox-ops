@@ -379,27 +379,6 @@ data:
       scope_openid: !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
       scope_entitlements: !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
     entries:
-      # MCP Timed Access - Forward Auth
-      - model: authentik_providers_proxy.proxyprovider
-        id: proxy-mcp-timed-access
-        identifiers:
-          name: MCP Timed Access
-        attrs:
-          name: MCP Timed Access
-          mode: forward_single
-          external_host: https://mcp-approvals.homelab0.org
-          authorization_flow: !Context authorization_flow
-          invalidation_flow: !Context invalidation_flow
-          property_mappings:
-            - !Context scope_proxy
-            - !Context scope_email
-            - !Context scope_profile
-            - !Context scope_openid
-            - !Context scope_entitlements
-          access_token_validity: hours=1
-          refresh_token_validity: days=1
-          intercept_header_auth: false
-          internal_host_ssl_validation: true
       # n8n - Forward Auth
       - model: authentik_providers_proxy.proxyprovider
         id: proxy-n8n
@@ -629,7 +608,6 @@ data:
           providers: !If
             - !Find [authentik_providers_proxy.proxyprovider, [name, "LightRAG"]]
             - - !Find [authentik_providers_proxy.proxyprovider, [name, "n8n"]]
-              - !Find [authentik_providers_proxy.proxyprovider, [name, "MCP Timed Access"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wizarr"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "GlycemicGPT"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "LightRAG"]]
@@ -639,7 +617,6 @@ data:
               - !Find [authentik_providers_proxy.proxyprovider, [name, "VoiceStudio"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "netboot.xyz"]]
             - - !Find [authentik_providers_proxy.proxyprovider, [name, "n8n"]]
-              - !Find [authentik_providers_proxy.proxyprovider, [name, "MCP Timed Access"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wizarr"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "GlycemicGPT"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Hindsight"]]
@@ -719,26 +696,6 @@ data:
           policy: !KeyOf policy-langfuse-access
           enabled: true
       # Forward Auth Applications
-      - model: authentik_core.application
-        id: app-mcp-timed-access
-        identifiers:
-          slug: mcp-timed-access
-        attrs:
-          name: MCP Timed Access
-          slug: mcp-timed-access
-          group: AI
-          policy_engine_mode: all
-          provider: !Find [authentik_providers_proxy.proxyprovider, [name, "MCP Timed Access"]]
-      - model: authentik_policies_expression.expressionpolicy
-        id: policy-mcp-timed-access-human
-        identifiers:
-          name: mcp-timed-access-human
-        attrs:
-          expression: |
-            return request.user.type in ("internal", "external") and ak_is_group_member(request.user, name="authentik Admins")
-      - model: authentik_policies.policybinding
-        identifiers: {target: !KeyOf app-mcp-timed-access, order: 0}
-        attrs: {policy: !KeyOf policy-mcp-timed-access-human, enabled: true}
       - model: authentik_core.application
         id: app-n8n
         identifiers:
@@ -1181,9 +1138,6 @@ data:
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, n8n]], order: 90}
-        attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
-      - model: authentik_policies.policybinding
-        identifiers: {target: !KeyOf app-mcp-timed-access, order: 90}
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, wizarr]], order: 90}

@@ -25,7 +25,6 @@ resources:
   - ./referencegrant-infra-proxies.yaml
   - ./referencegrant-media.yaml
   - ./referencegrant-tools.yaml
-  - ./referencegrant-mcp-approvals.yaml
   - ./referencegrant-health.yaml
   - ./referencegrant-notes.yaml
   - ./referencegrant-network.yaml

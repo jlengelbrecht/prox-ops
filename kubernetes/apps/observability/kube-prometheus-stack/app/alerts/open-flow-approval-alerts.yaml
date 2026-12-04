@@ -37,23 +37,3 @@ spec:
           annotations:
             summary: "Open Flow approval relay has no healthy scrape target"
             description: "Check the relay deployment, health probe and ServiceMonitor for namespace mcp."
-    - name: mcp-timed-access
-      interval: 15s
-      rules:
-        - alert: McpTimedAccessPending
-          expr: mcp_timed_access_pending{namespace="mcp",job="open-flow-approval"} == 1
-          labels:
-            severity: warning
-            component: open-flow-approval
-          annotations:
-            summary: "Omarchy requests five-minute MCP access to {{ $labels.scope }}"
-            description: "Review request {{ $labels.request_id }} at https://mcp-approvals.homelab0.org/review/{{ $labels.request_id }}."
-        - alert: McpTimedAccessNotificationUnavailable
-          expr: mcp_timed_access_unannounced{namespace="mcp",job="open-flow-approval"} == 1
-          for: 45s
-          labels:
-            severity: warning
-            component: open-flow-approval
-          annotations:
-            summary: "n8n did not acknowledge a timed MCP access request"
-            description: "Check the n8n notification workflow. Review request {{ $labels.request_id }} at https://mcp-approvals.homelab0.org/review/{{ $labels.request_id }}."
