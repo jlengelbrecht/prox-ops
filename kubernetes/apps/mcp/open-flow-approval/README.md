@@ -57,7 +57,7 @@ not invoke 1Password or extend the lease.
    `Authorization: Bearer <WEBHOOK_TOKEN>`. Publish the workflow. The relay
    calls n8n's internal Kubernetes Service. The existing n8n gateway returns
    404 for that production webhook and its test path.
-2. Provision `open-flow-discord-approval` in Automation with `WEBHOOK_TOKEN`,
+2. Provision `n8n-discord-mcp-approval` in Automation with `WEBHOOK_TOKEN`,
    `BOT_TOKEN`, `BOT_ID`, `CHANNEL_ID`, and `APPROVER_ID`. The last ID
    identifies the human who can vote on a grant. Wait for the ExternalSecret
    and relay rollout. The two Workbench tools remain available when Discord
