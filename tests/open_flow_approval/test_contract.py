@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import runpy
 import unittest
 import yaml
@@ -8,6 +9,21 @@ APP = ROOT / 'kubernetes/apps/mcp/open-flow-approval'
 
 
 class ContractTests(unittest.TestCase):
+    def test_expired_workbench_api_calls_do_not_start_oidc_flows(self):
+        policy = yaml.safe_load((APP.parent / 'open-flow/app/securitypolicy.yaml').read_text())
+        matcher, = policy['spec']['oidc']['denyRedirect']['headers']
+        self.assertEqual((matcher['name'], matcher['type']), (':path', 'RegularExpression'))
+        api_paths = ('/v1', '/v1/flows/notifications', '/v1/flows/flow_1/notifications?source=live',
+                     '/v1/runs/run_1', '/auth/session', '/auth/session?refresh=true')
+        for path in api_paths:
+            with self.subTest(path=path):
+                self.assertIsNotNone(re.fullmatch(matcher['value'], path))
+        browser_paths = ('/', '/flows/flow_1/runs?source=live', '/settings',
+                         '/oauth2/callback?state=fixture', '/oauth2/logout', '/v10', '/auth/sessions')
+        for path in browser_paths:
+            with self.subTest(path=path):
+                self.assertIsNone(re.fullmatch(matcher['value'], path))
+
     def test_native_template_has_only_human_approval(self):
         template = yaml.safe_load((APP / 'workflow-template.yaml').read_text())
         self.assertEqual(template['runtime']['max_wait_seconds'], 600)
