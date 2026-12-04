@@ -70,3 +70,13 @@ spec:
   selector: {app.kubernetes.io/name: n8n-mcp}
   ports:
     - {name: http, port: 3000, targetPort: http}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: n8n-mcp-upstream
+spec:
+  selector: {app.kubernetes.io/name: n8n-mcp}
+  ports:
+    - {name: http, port: 3000, targetPort: http}

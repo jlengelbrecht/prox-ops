@@ -19,6 +19,19 @@ spec:
         - ports: [{port: "8080", protocol: TCP}]
           rules:
             http: [{method: GET, path: /metrics}]
+    - fromEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
+      toPorts:
+        - ports:
+            - {port: "8082", protocol: TCP}
+            - {port: "8083", protocol: TCP}
+            - {port: "8084", protocol: TCP}
+    # The prior n8n MCP routes use the same gated Service.
+    - fromEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: agentgateway}
+        - matchLabels: {io.kubernetes.pod.namespace: ai, app.kubernetes.io/name: litellm}
+      toPorts:
+        - ports: [{port: "8084", protocol: TCP}]
   egress:
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
@@ -30,6 +43,9 @@ spec:
               - matchName: open-connector.mcp.svc.cluster.local
               - matchName: n8n.tools.svc.cluster.local
               - matchName: discord.com
+              - matchName: proxmox-mcp-upstream.mcp.svc.cluster.local
+              - matchName: unifi-mcp-upstream.mcp.svc.cluster.local
+              - matchName: n8n-mcp-upstream.mcp.svc.cluster.local
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
       toPorts:
@@ -47,3 +63,12 @@ spec:
     - toFQDNs: [{matchName: discord.com}]
       toPorts:
         - ports: [{port: "443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: proxmox-mcp}
+      toPorts:
+        - ports: [{port: "8000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: unifi-mcp}
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: n8n-mcp}
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]

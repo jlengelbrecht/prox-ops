@@ -10,6 +10,7 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels: {app.kubernetes.io/name: open-connector}
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow-approval}
       toPorts:
         - ports: [{port: "8000", protocol: TCP}]
   egress:

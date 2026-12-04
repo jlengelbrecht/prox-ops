@@ -11,3 +11,4 @@ configMapGenerator:
   - name: open-flow-approval-code
     files:
       - relay.py
+      - privileged_mcp.py

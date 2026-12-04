@@ -40,7 +40,7 @@ spec:
             - {name: UNIFI_META_TOOLS_ENABLED, value: "false"}
             - {name: UNIFI_ENABLED_TOOLS, value: "unifi_list_devices,unifi_get_device_details,unifi_list_clients,unifi_list_networks"}
             # DNS-rebinding protection: the in-cluster Service names callers use.
-            - {name: UNIFI_MCP_ALLOWED_HOSTS, value: "localhost,127.0.0.1,unifi-mcp,unifi-mcp.mcp.svc,unifi-mcp.mcp.svc.cluster.local"}
+            - {name: UNIFI_MCP_ALLOWED_HOSTS, value: "localhost,127.0.0.1,unifi-mcp-upstream.mcp.svc.cluster.local,unifi-mcp,unifi-mcp.mcp.svc,unifi-mcp.mcp.svc.cluster.local"}
             - {name: HOME, value: /tmp}
           envFrom:
             - secretRef: {name: unifi-mcp-http}
@@ -71,6 +71,16 @@ metadata:
   name: unifi-mcp
   namespace: mcp
   labels: {app.kubernetes.io/name: unifi-mcp}
+spec:
+  selector: {app.kubernetes.io/name: unifi-mcp}
+  ports:
+    - {name: http, port: 3000, targetPort: http}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unifi-mcp-upstream
 spec:
   selector: {app.kubernetes.io/name: unifi-mcp}
   ports:

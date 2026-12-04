@@ -85,3 +85,45 @@ For rollback, use the same IDs and snapshot with `--timed-restore` before
 rolling back the relay. Resync the catalog afterwards if the timed tools were
 removed. Keep the retained SQLite volume. For rotation, update the n8n Header
 Auth credential and matching Automation field in the same maintenance window.
+
+## Privileged MCP connections
+
+The Proxmox, UniFi, and n8n Kubernetes MCP Services use the connection approval
+relay. The existing MCP endpoint and upstream credentials stay configured in
+Open Connector. Each initial tool call returns an approval receipt and queues
+one Discord request. Use the connection's `homelab_approval_status` action with
+`approval_receipt_token` to await a decision. Once approved, include that receipt
+in calls on the same connection for up to five minutes. The wrapper removes the
+receipt before forwarding a call. Existing Open Connector grants and upstream
+permissions still govern which tools an agent can use.
+
+### Rollout
+
+1. Update the **Build fixed approval poll** node in the existing n8n workflow
+   using [the checked-in template](n8n/discord-approval.json). Keep the existing
+   workflow ID, header authentication, Discord credentials, and channel.
+   Publish the updated workflow before redirecting Services. The webhook still
+   accepts the existing AI-Access vault request.
+2. Reconcile the staging change first. It starts the relay listeners and adds
+   the private upstream aliases and network permissions. Verify the relay
+   Deployment, its Discord ExternalSecret, and the listener readiness message
+   in its logs.
+3. Reconcile the separate activation change that redirects the existing
+   Proxmox, UniFi and n8n Services to the relay and removes the old direct
+   routes. The existing n8n paths from Agentgateway and LiteLLM then reach the
+   same approval wrapper.
+4. Sync the existing three custom MCP registrations in Open Connector using
+   their existing connection IDs. This discovers the optional
+   `approval_receipt_token` input and `homelab_approval_status` action. On
+   runtime keys with explicit action allowlists, add only the status action
+   for each privileged connection the key already uses. Leave its existing
+   provider permissions in place.
+5. Qualify each connection through the Omarchy key. Request a read, verify it
+   returns pending before the Discord decision, and use one approved receipt
+   on two existing read actions on the same connection. Check expiry and record
+   the status of a declined request. A receipt for one MCP never grants use of
+   another MCP. Use read-only actions for qualification.
+
+For rollback, restore the former Service selectors and network policies as a
+single GitOps change and resync the three catalogs to their original shapes.
+The n8n workflow still supports the original vault-name request.
