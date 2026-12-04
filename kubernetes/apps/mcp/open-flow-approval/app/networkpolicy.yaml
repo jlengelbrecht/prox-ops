@@ -8,6 +8,16 @@ spec:
     matchLabels: {app.kubernetes.io/name: open-flow-approval}
   ingress:
     - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: network
+            gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+          rules:
+            http:
+              - {method: GET, path: "/review/[a-f0-9-]{36}"}
+              - {method: POST, path: "/review/[a-f0-9-]{36}"}
+    - fromEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
       toPorts:
         - ports: [{port: "8080", protocol: TCP}]
@@ -28,6 +38,12 @@ spec:
             dns:
               - matchName: open-flow.mcp.svc.cluster.local
               - matchName: open-connector.mcp.svc.cluster.local
+              - matchName: n8n.tools.svc.cluster.local
+    # n8n enforces the single webhook path on ingress.
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: tools, app.kubernetes.io/name: n8n}
+      toPorts:
+        - ports: [{port: "5678", protocol: TCP}]
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
       toPorts:

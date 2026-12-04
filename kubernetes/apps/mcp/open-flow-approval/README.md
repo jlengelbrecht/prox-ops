@@ -35,3 +35,18 @@ After `open-flow` and `open-flow-approval` are ready at the new revision, use `P
 Before rolling back these two deployments, resolve or cancel any outstanding named-vault requests and confirm their Workbench runs closed. After rollback, resync the same connection to restore the old operation enum. Keep the Omarchy grant pointed at the relay throughout the code rollback.
 
 Back up SQLite and its WAL/SHM consistently with writers stopped or the SQLite backup API. Restore matching application and data together. Store backups and local policy snapshots with restricted access. Keep approval inputs free of secrets.
+
+## Timed 1Password pilot
+
+The timed pilot uses the same Open Connector connection and Omarchy runtime key. The `mcp-timed-access` item in the Automation vault holds only `TIMED_ACCESS_NOTIFICATION_TOKEN`. The GitOps installer uses the existing cluster n8n API credential to create and publish the notification workflow with dedicated Header Auth. It verifies the production webhook with a synthetic notification acknowledgement. n8n receives request metadata and alerts route through Prometheus and Alertmanager. Review decisions come from a human Authentik administrator on the dedicated internal review origin and are tied to the signed-in identity.
+
+After the relay, Authentik and installer are ready, use `cutover.py --check-timed-clients --token-id <exact-omarchy-id> --relay-id <exact-relay-id>` to verify the relay connection is exclusive to Omarchy, then resync its existing catalog. Confirm that the original actions remain available and that the three timed actions are granted only to the Omarchy token. Preserve the direct Homelab denial and Lumose access.
+
+1. Call `approval_relay.request_timed_access` with scope `homelab_vault_metadata` and a fresh UUIDv4. Keep the receipt private. Confirm the read is denied and the Discord alert links to the matching request.
+2. Use the alert link to approve as a human administrator. Poll `approval_relay.timed_access_status` with the request ID and receipt. Expect `approved` and a fixed `expires_at`.
+3. Call `approval_relay.read_approved_vault_metadata` twice with the same receipt during the five-minute window. Each call should return only the `AI-Access` vault name. Check that the direct Homelab operation is still denied.
+4. Wait until `expires_at` and verify subsequent reads are denied. In separate requests, verify rejection and the ten-minute approval timeout. Check the executor audit for no provider call on rejected, expired or timed-out requests.
+
+Treat the production pilot as qualified only after these checks pass. Qualify the Proxmox and UniFi read scopes separately before changing their existing grants.
+
+When rotating the notification credential, rerun the installer by changing its GitOps Job pod-template revision after External Secrets has applied the replacement. Confirm the installer succeeds with the new value and the relay can announce a request before completing the rotation. The workflow installer and its ExternalSecret reconcile independently of the existing relay.

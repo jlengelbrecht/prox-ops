@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-flow-approval
   annotations:
-    secret.reloader.stakater.com/reload: open-flow-approval-secrets
+    secret.reloader.stakater.com/reload: open-flow-approval-secrets,mcp-timed-access
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -60,6 +60,9 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: CONNECTOR_TOKEN}}
             - name: RECEIPT_KEY
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: RECEIPT_KEY}}
+            - name: TIMED_ACCESS_NOTIFICATION_TOKEN
+              valueFrom:
+                secretKeyRef: {name: mcp-timed-access, key: TIMED_ACCESS_NOTIFICATION_TOKEN, optional: true}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

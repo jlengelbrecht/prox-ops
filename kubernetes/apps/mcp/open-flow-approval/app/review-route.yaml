@@ -1,0 +1,54 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp-timed-access-review
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: mcp-approvals.homelab0.org
+spec:
+  parentRefs:
+    - {name: envoy-internal, namespace: network, sectionName: https}
+  hostnames: [mcp-approvals.homelab0.org]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /review}
+          method: GET
+        - path: {type: PathPrefix, value: /review}
+          method: POST
+      backendRefs:
+        - {name: open-flow-approval, port: 8080}
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - {name: Strict-Transport-Security, value: "max-age=31536000"}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp-timed-access-authentik
+spec:
+  parentRefs:
+    - {name: envoy-internal, namespace: network, sectionName: https}
+  hostnames: [mcp-approvals.homelab0.org]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /outpost.goauthentik.io}
+      backendRefs:
+        - {name: authentik-server, namespace: security, port: 80}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: mcp-timed-access-auth
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: mcp-timed-access-review}
+  extAuth:
+    failOpen: false
+    headersToExtAuth: [accept, cookie, x-forwarded-proto, x-forwarded-host, x-forwarded-for, x-forwarded-uri, x-forwarded-method]
+    http:
+      backendRefs:
+        - {name: authentik-server, namespace: security, port: 80}
+      path: /outpost.goauthentik.io/auth/envoy
+      headersToBackend: [X-authentik-uid, X-authentik-groups, X-authentik-meta-app]

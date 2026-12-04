@@ -7,6 +7,7 @@ resources:
   - pvc.yaml
   - externalsecret.yaml
   - networkpolicy.yaml
+  - review-route.yaml
 configMapGenerator:
   - name: open-flow-approval-code
     files:

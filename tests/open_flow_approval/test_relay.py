@@ -1,10 +1,12 @@
 import importlib.util
+import http.client
 import json
 import os
 import sqlite3
 from pathlib import Path
 import tempfile
 import threading
+import urllib.parse
 import unittest
 import uuid
 from io import BytesIO
@@ -23,6 +25,155 @@ class Clock:
 
     def __call__(self):
         return self.now
+
+
+class TimedAccessTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = str(Path(directory) / "approvals.db")
+        self.clock = Clock()
+        self.store, self.timed, self.service = self.open_store()
+
+    def open_store(self):
+        store = relay.Store(self.path, self.clock, connection_id="fixture-homelab",
+                            receipt_key="fixture-test-key")
+        timed = relay.TimedAccess(store, notification_url="https://n8n.invalid",
+                                  notification_token="fixture-notification")
+        service = relay.Relay(store, "https://flow.invalid", "fixture-flow",
+                              "https://connector.invalid", "fixture-connector")
+        return store, timed, service
+
+    def submit(self):
+        return self.timed.submit("omarchy", relay.TIMED_SCOPE, str(uuid.uuid4()))
+
+    def receive(self, request):
+        return self.timed.status("omarchy", request["request_id"], request["receipt_token"])
+
+    def decide(self, request, decision="approved"):
+        request_id = request["request_id"]
+        return self.timed.decide("human-uid", request_id, self.timed.csrf("human-uid", request_id), decision)
+
+    def read(self, request):
+        return self.service.read_within_window(
+            self.timed, "omarchy", request["request_id"], request["receipt_token"])
+
+    def test_multiple_reads_only_inside_window_and_after_restart(self):
+        request = self.submit()
+        provider = {"success": True, "data": {"vaults": [{"name": "AI-Access", "id": "a" * 26,
+                                                          "other_field": "redacted"}]}}
+        with patch.object(relay, "post_json", return_value=provider) as upstream:
+            with self.assertRaisesRegex(relay.RequestError, "not open"):
+                self.read(request)
+            upstream.assert_not_called()
+            self.clock.now += 599
+            approved = self.decide(request)
+            self.assertEqual(approved["expires_at"], self.clock.now + 300)
+            self.assertEqual(self.read(request), {"vaults": [{"name": "AI-Access"}]})
+            self.store, self.timed, self.service = self.open_store()
+            self.clock.now = approved["expires_at"] - 1
+            self.assertEqual(self.read(request), {"vaults": [{"name": "AI-Access"}]})
+            self.assertEqual(upstream.call_count, 2)
+            self.assertEqual(upstream.call_args.kwargs["timeout"], 1)
+            self.assertEqual(upstream.call_args.kwargs["connection_id"], "fixture-homelab")
+            self.assertNotEqual(*(call.kwargs["idempotency_key"] for call in upstream.call_args_list))
+            self.clock.now = approved["expires_at"]
+            self.assertEqual(self.receive(request)["decision"], "expired")
+            with self.assertRaises(relay.RequestError):
+                self.read(request)
+            self.assertEqual(upstream.call_count, 2)
+
+    def test_timeout_reject_bad_receipt_and_replay_fail_closed(self):
+        request = self.submit()
+        request_id = request["request_id"]
+        with self.assertRaises(relay.RequestError):
+            self.timed.decide("not-the-human", request_id, self.timed.csrf("human-uid", request_id), "approved")
+        with self.assertRaises(relay.RequestError):
+            self.timed.status("other-agent", request_id, request["receipt_token"])
+        with self.assertRaises(relay.RequestError):
+            self.timed.status("omarchy", request_id, "wrong-token")
+        with self.assertRaises(relay.RequestError):
+            self.timed.submit("omarchy", "other-tool", str(uuid.uuid4()))
+        self.decide(request, "rejected")
+        self.assertEqual(self.receive(request)["decision"], "rejected")
+        with self.assertRaises(relay.RequestError):
+            self.decide(request)
+        next_request = self.submit()
+        self.clock.now += 600
+        self.assertEqual(self.receive(next_request)["decision"], "timed_out")
+        with self.assertRaises(relay.RequestError):
+            self.decide(next_request)
+
+    def test_notification_accepts_only_matching_ack_and_sends_no_receipt(self):
+        request = self.submit()
+        with patch.object(relay, "post_json", return_value={"notify_request_id": "wrong"}) as webhook:
+            self.timed.announce()
+            self.assertNotIn(request["receipt_token"], json.dumps(webhook.call_args.args[2]))
+        self.assertIn('mcp_timed_access_unannounced{', self.timed.metrics())
+        with patch.object(relay, "post_json", return_value={"notify_request_id": request["request_id"]}) as webhook:
+            self.timed.announce()
+            self.timed.announce()
+            webhook.assert_called_once()
+        self.assertIn('mcp_timed_access_pending{', self.timed.metrics())
+        self.decide(request)
+        self.assertNotIn(request["request_id"], self.timed.metrics())
+
+    def test_human_review_requires_trusted_uid_and_same_origin_post(self):
+        server = relay.ThreadingHTTPServer(("127.0.0.1", 0), relay.Handler)
+        server.relay, server.timed = self.service, self.timed
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+        self.addCleanup(client.close)
+        self.enterContext(patch.dict(os.environ, {"MCP_TOKEN": "fixture-relay-bearer"}))
+
+        def send(method, path, headers, body=None):
+            client.request(method, path, body, headers)
+            response = client.getresponse()
+            return response.status, response.read()
+
+        def rpc(name, args):
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": name, "arguments": args}})
+            response, payload = send("POST", "/mcp", {"Authorization": "Bearer fixture-relay-bearer"}, body)
+            payload = json.loads(payload)
+            return response, payload["result"]["structuredContent"] if response == 200 else payload
+
+        status, request = rpc("request_timed_access", {"scope": relay.TIMED_SCOPE,
+                                                        "idempotency_token": str(uuid.uuid4())})
+        self.assertEqual(status, 200)
+        request_id = request["request_id"]
+        receipt = {key: request[key] for key in ("request_id", "receipt_token")}
+        path = relay.REVIEW_PATH + request_id
+        self.assertEqual(rpc("read_approved_vault_metadata", receipt)[0], 400)
+
+        self.assertEqual(send("GET", path, {})[0], 403)
+        self.assertEqual(send("GET", path, {"X-authentik-uid": "agent"})[0], 403)
+        headers = {"X-authentik-uid": "human-uid", "X-authentik-groups": "authentik Admins",
+                   "X-authentik-meta-app": "mcp-timed-access"}
+        status, page = send("GET", path, headers)
+        self.assertEqual(status, 200)
+        csrf = self.timed.csrf("human-uid", request_id)
+        self.assertIn(csrf.encode(), page)
+        body = urllib.parse.urlencode({"csrf": csrf, "decision": "approved"})
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        headers["Origin"] = "https://n8n.invalid"
+        self.assertEqual(send("POST", path, headers, body)[0], 403)
+        self.assertEqual(self.receive(request)["decision"], "pending")
+        headers["Origin"] = relay.REVIEW_ORIGIN
+        self.assertEqual(send("POST", path, headers, body)[0], 200)
+        self.assertEqual(rpc("timed_access_status", receipt)[1]["decision"], "approved")
+        self.assertEqual(send("POST", path, headers, body)[0], 400)
+        provider = {"success": True, "data": {"vaults": [{"name": "AI-Access", "id": "a" * 26}]}}
+        with patch.object(relay, "post_json", return_value=provider) as upstream:
+            for _ in range(2):
+                self.assertEqual(rpc("read_approved_vault_metadata", receipt), (200, {"vaults": [{"name": "AI-Access"}]}))
+            self.clock.now += 300
+            self.assertEqual(rpc("timed_access_status", receipt)[1]["decision"], "expired")
+            self.assertEqual(rpc("read_approved_vault_metadata", receipt)[0], 400)
+            self.assertEqual(upstream.call_count, 2)
 
 
 class ApprovalStateTests(unittest.TestCase):
