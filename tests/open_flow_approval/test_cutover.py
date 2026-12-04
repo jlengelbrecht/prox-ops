@@ -38,6 +38,36 @@ class CutoverTests(unittest.TestCase):
         self.record.update(body)
         return copy.deepcopy(self.record)
 
+    def test_timed_cutover_only_changes_omarchy_action_grant_and_can_restore(self):
+        self.record["allowedConnections"] = ["relay-id", "lumose-id", "existing-id"]
+        self.record["blockedActions"] += list(MODULE["TIMED_ACTIONS"])
+        self.catalog["actions"] += [{"id": action} for action in MODULE["TIMED_ACTIONS"]]
+        before = copy.deepcopy(self.record)
+        manage = MODULE["timed_grant"]
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "timed.json"
+            self.record["blockedActions"].remove(MODULE["TIMED_ACTIONS"][0])
+            with self.assertRaises(MODULE["CutoverError"]):
+                manage(self.api, "timed-precheck", self.ids, None)
+            self.record["blockedActions"] = list(before["blockedActions"])
+            manage(self.api, "timed-precheck", self.ids, None)
+            manage(self.api, "timed-preview", self.ids, snapshot)
+            self.assertEqual(self.writes, [])
+            self.other["allowedConnections"] = ["relay-id"]
+            self.other["allowedActions"] = [MODULE["TIMED_ACTIONS"][0]]
+            with self.assertRaises(MODULE["CutoverError"]):
+                manage(self.api, "timed-apply", self.ids, snapshot)
+            self.other["allowedConnections"] = ["different-id"]
+            manage(self.api, "timed-apply", self.ids, snapshot)
+            self.assertEqual(self.record["blockedActions"], ["one_password.get_item"])
+            self.assertEqual(self.record["allowedActions"], ["one_password.*", *MODULE["TIMED_ACTIONS"]])
+            self.assertEqual(self.record["allowedConnections"], before["allowedConnections"])
+            self.assertEqual(self.record["allowedProxies"], before["allowedProxies"])
+            self.assertEqual(self.record["allowedTriggers"], before["allowedTriggers"])
+            self.other["allowedConnections"] = ["relay-id"]
+            manage(self.api, "timed-restore", self.ids, snapshot)
+            self.assertEqual(self.record, before)
+
     def test_exact_policy_preview_apply_and_restore(self):
         before = copy.deepcopy(self.record)
         with tempfile.TemporaryDirectory() as directory:

@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-flow-approval
   annotations:
-    secret.reloader.stakater.com/reload: open-flow-approval-secrets
+    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -60,6 +60,16 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: CONNECTOR_TOKEN}}
             - name: RECEIPT_KEY
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: RECEIPT_KEY}}
+            - name: DISCORD_APPROVAL_WEBHOOK_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: WEBHOOK_TOKEN, optional: true}}
+            - name: DISCORD_APPROVAL_BOT_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: BOT_TOKEN, optional: true}}
+            - name: DISCORD_APPROVAL_CHANNEL_ID
+              valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: CHANNEL_ID, optional: true}}
+            - name: DISCORD_APPROVAL_BOT_ID
+              valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: BOT_ID, optional: true}}
+            - name: DISCORD_APPROVAL_APPROVER_ID
+              valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: APPROVER_ID, optional: true}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -21,6 +21,16 @@ spec:
   hostnames:
     - "n8n.homelab0.org"
   rules:
+    # The approval poll is submitted to the cluster Service by the relay.
+    - matches:
+        - path: {type: PathPrefix, value: /webhook/mcp-discord-approval-v1}
+        - path: {type: PathPrefix, value: /webhook-test/mcp-discord-approval-v1}
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: n8n-deny-private-approval
     # Production webhooks - external services trigger workflows
     - matches:
         - path:
@@ -89,3 +99,16 @@ spec:
                 value: "DENY"
               - name: Referrer-Policy
                 value: "no-referrer"
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: n8n-deny-private-approval
+  namespace: tools
+spec:
+  directResponse:
+    statusCode: 404
+    contentType: text/plain
+    body:
+      type: Inline
+      inline: "Not found"
