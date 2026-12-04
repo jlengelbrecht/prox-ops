@@ -54,6 +54,7 @@ spec:
   dependsOn:
     - name: mcp-servers
     - name: n8n
+      namespace: tools
     - name: external-secrets-operator
   interval: 30m
   retryInterval: 1m
