@@ -153,14 +153,18 @@ class TimedAccessTests(unittest.TestCase):
         self.assertEqual(send("GET", path, {"X-authentik-uid": "agent"})[0], 403)
         headers = {"X-authentik-uid": "human-uid", "X-authentik-groups": "authentik Admins",
                    "X-authentik-meta-app": "mcp-timed-access"}
-        status, page = send("GET", path, headers)
-        self.assertEqual(status, 200)
+        client.request("GET", path, headers=headers)
+        response = client.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("Referrer-Policy"), "strict-origin")
+        page = response.read()
         csrf = self.timed.csrf("human-uid", request_id)
         self.assertIn(csrf.encode(), page)
         body = urllib.parse.urlencode({"csrf": csrf, "decision": "approved"})
         headers["Content-Type"] = "application/x-www-form-urlencoded"
-        headers["Origin"] = "https://n8n.invalid"
-        self.assertEqual(send("POST", path, headers, body)[0], 403)
+        for denied_origin in ("https://n8n.invalid", "null"):
+            headers["Origin"] = denied_origin
+            self.assertEqual(send("POST", path, headers, body)[0], 403)
         self.assertEqual(self.receive(request)["decision"], "pending")
         headers["Origin"] = relay.REVIEW_ORIGIN
         self.assertEqual(send("POST", path, headers, body)[0], 200)

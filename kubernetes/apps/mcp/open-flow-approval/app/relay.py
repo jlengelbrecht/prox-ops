@@ -588,14 +588,14 @@ class Handler(BaseHTTPRequestHandler):
         # Never log request bodies, receipts, tokens, or provider results.
         pass
 
-    def answer(self, code, body, content_type="application/json"):
+    def answer(self, code, body, content_type="application/json", *, referrer_policy="no-referrer"):
         raw = body.encode() if isinstance(body, str) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", referrer_policy)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(raw)
@@ -662,7 +662,9 @@ class Handler(BaseHTTPRequestHandler):
             page += (f'<form method="post"><input type="hidden" name="csrf" value="{timed.csrf(uid, request_id)}">'
                      '<button name="decision" value="approved">Approve</button> '
                      '<button name="decision" value="rejected">Reject</button></form>')
-        return self.answer(200, page + "</html>", "text/html; charset=utf-8")
+        # Same-origin form submissions need a non-null Origin. Strict origin
+        # keeps the request ID out of the browser's Referer header.
+        return self.answer(200, page + "</html>", "text/html; charset=utf-8", referrer_policy="strict-origin")
 
     def timed_call(self, name, args):
         timed = self.server.timed
