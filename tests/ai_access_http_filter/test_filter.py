@@ -207,7 +207,7 @@ class FilterContract(unittest.TestCase):
             'toEndpoints': [gateway],
             'toPorts': [{
                 'ports': [{'port': '10443', 'protocol': 'TCP'}],
-                'serverNames': ['hindsight-api.homelab0.org'],
+                'serverNames': ['hindsight-api.homelab0.org', 'obsidian-mcp.homelab0.org'],
             }],
         }])
 
