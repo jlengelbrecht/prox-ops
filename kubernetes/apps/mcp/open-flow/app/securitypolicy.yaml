@@ -16,6 +16,13 @@ spec:
     clientSecret:
       name: open-flow-oidc
     redirectURL: https://open-flow.homelab0.org/oauth2/callback
+    # Expired Workbench notification streams retry in the background. Start
+    # OIDC from page navigation so these retries cannot accumulate flow cookies.
+    denyRedirect:
+      headers:
+        - name: ":path"
+          type: RegularExpression
+          value: '^/(v1(/[^?]*)?|auth/session)([?].*)?$'
     logoutPath: /oauth2/logout
     scopes: [openid]
     forwardAccessToken: false
