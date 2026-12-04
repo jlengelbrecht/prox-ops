@@ -629,7 +629,7 @@ data:
           providers: !If
             - !Find [authentik_providers_proxy.proxyprovider, [name, "LightRAG"]]
             - - !Find [authentik_providers_proxy.proxyprovider, [name, "n8n"]]
-              - !KeyOf proxy-mcp-timed-access
+              - !Find [authentik_providers_proxy.proxyprovider, [name, "MCP Timed Access"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wizarr"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "GlycemicGPT"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "LightRAG"]]
@@ -639,7 +639,7 @@ data:
               - !Find [authentik_providers_proxy.proxyprovider, [name, "VoiceStudio"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "netboot.xyz"]]
             - - !Find [authentik_providers_proxy.proxyprovider, [name, "n8n"]]
-              - !KeyOf proxy-mcp-timed-access
+              - !Find [authentik_providers_proxy.proxyprovider, [name, "MCP Timed Access"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wizarr"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "GlycemicGPT"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Hindsight"]]

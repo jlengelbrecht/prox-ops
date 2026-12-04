@@ -77,6 +77,14 @@ class ContractTests(unittest.TestCase):
         self.assertIn('group_by: [alertname, namespace, request_id]', routes)
         self.assertIn('receiver: discord', routes)
 
+    def test_timed_review_provider_is_resolved_across_blueprints(self):
+        path = ROOT / 'kubernetes/apps/security/authentik/app/configmap-blueprints.yaml'
+        blueprints = yaml.safe_load(path.read_text())['data']
+        self.assertIn('id: proxy-mcp-timed-access', blueprints['providers-proxy.yaml'])
+        lookup = '!Find [authentik_providers_proxy.proxyprovider, [name, "MCP Timed Access"]]'
+        self.assertEqual(blueprints['outposts.yaml'].count(lookup), 2)
+        self.assertNotIn('!KeyOf proxy-mcp-timed-access', blueprints['outposts.yaml'])
+
 
 if __name__ == '__main__':
     unittest.main()

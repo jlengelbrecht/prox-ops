@@ -15,8 +15,10 @@ spec:
         - ports: [{port: "8080", protocol: TCP}]
           rules:
             http:
-              - {method: GET, path: "/review/[a-f0-9-]{36}"}
-              - {method: POST, path: "/review/[a-f0-9-]{36}"}
+              # The Python handler validates the exact canonical UUID. Keep
+              # the proxy expression below Envoy's RE2 program-size limit.
+              - {method: GET, path: "/review/[a-f0-9-]+"}
+              - {method: POST, path: "/review/[a-f0-9-]+"}
     - fromEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
       toPorts:

@@ -17,9 +17,9 @@ WEBHOOK_PATH = "/webhook/mcp-timed-access"
 
 
 class ApiError(RuntimeError):
-    def __init__(self, method, code):
+    def __init__(self, method, path, code, response_format):
         self.code = code
-        super().__init__(f"n8n {method} returned HTTP {code}")
+        super().__init__(f"n8n {method} {path} returned HTTP {code} ({response_format})")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -45,7 +45,8 @@ def client(api_key, notification_token):
                 raw = response.read(4_194_305)
         except urllib.error.HTTPError as error:
             # Server responses can include credential configuration. Report status only.
-            raise ApiError(method, error.code) from None
+            response_format = "JSON" if error.headers.get_content_type() == "application/json" else "non-JSON"
+            raise ApiError(method, path.partition("?")[0], error.code, response_format) from None
         if len(raw) > 4_194_304:
             raise RuntimeError("n8n response exceeded size limit")
         return json.loads(raw) if raw else {}
