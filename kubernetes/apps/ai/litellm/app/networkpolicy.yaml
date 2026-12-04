@@ -110,21 +110,15 @@ spec:
               protocol: TCP
             - port: "10443"
               protocol: TCP
-    # Allow egress to the n8n MCP server (mcp/mcp-servers)
-    - toEndpoints:
-        - matchLabels:
-            io.kubernetes.pod.namespace: mcp
-            app.kubernetes.io/name: n8n-mcp
-      toPorts:
-        - ports:
-            - port: "3000"
-              protocol: TCP
+    # The existing n8n MCP address now targets its approval wrapper.
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: mcp
             app.kubernetes.io/name: open-flow-approval
       toPorts:
-        - ports: [{port: "8084", protocol: TCP}]
+        - ports:
+            - port: "8084"
+              protocol: TCP
     # STORY-059: Allow egress to SearXNG for web search
     - toEndpoints:
         - matchLabels:

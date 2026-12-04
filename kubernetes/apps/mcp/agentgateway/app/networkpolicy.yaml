@@ -23,11 +23,6 @@ spec:
         - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
     - toEndpoints:
         - matchLabels:
-            app.kubernetes.io/name: n8n-mcp
-      toPorts:
-        - ports: [{port: "3000", protocol: TCP}]
-    - toEndpoints:
-        - matchLabels:
             io.kubernetes.pod.namespace: mcp
             app.kubernetes.io/name: open-flow-approval
       toPorts:

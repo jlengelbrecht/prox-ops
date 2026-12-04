@@ -74,7 +74,7 @@ spec:
             - {name: MCP_HOST, value: "0.0.0.0"}
             - {name: MCP_PORT, value: "8000"}
             - {name: MCP_DNS_REBINDING_PROTECTION, value: "true"}
-            - {name: MCP_ALLOWED_HOSTS, value: "proxmox-mcp-upstream.mcp.svc.cluster.local:8000,proxmox-mcp:8000,proxmox-mcp.mcp.svc.cluster.local:8000"}
+            - {name: MCP_ALLOWED_HOSTS, value: "proxmox-mcp-upstream.mcp.svc.cluster.local:8000"}
             - {name: MCP_CODE_MODE, value: "false"}
             - {name: MCP_TOOL_ALLOWLIST, value: "get_cluster_status,get_nodes,get_node_status,get_vms"}
           ports:
@@ -118,9 +118,9 @@ kind: Service
 metadata:
   name: proxmox-mcp
 spec:
-  selector: {app.kubernetes.io/name: proxmox-mcp}
+  selector: {app.kubernetes.io/name: open-flow-approval}
   ports:
-    - {name: http, port: 8000, targetPort: http}
+    - {name: http, port: 8000, targetPort: gated-proxmox}
 
 ---
 apiVersion: v1
