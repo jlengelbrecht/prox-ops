@@ -54,14 +54,14 @@ def client(api_key, notification_token):
     return request
 
 
-def find_named(request, collection, name):
+def find_workflow(request, name):
     rows = []
     cursor = None
     for _ in range(30):
         query = {"limit": 100}
         if cursor:
             query["cursor"] = cursor
-        result = request("GET", f"/api/v1/{collection}?" + urllib.parse.urlencode(query))
+        result = request("GET", "/api/v1/workflows?" + urllib.parse.urlencode(query))
         rows.extend(item for item in result["data"] if item.get("name") == name)
         cursor = result.get("nextCursor")
         if not cursor:
@@ -69,7 +69,7 @@ def find_named(request, collection, name):
     else:
         raise RuntimeError("n8n pagination exceeded limit")
     if len(rows) > 1:
-        raise RuntimeError(f"More than one matching {collection} entry")
+        raise RuntimeError("More than one matching workflow")
     return rows[0] if rows else None
 
 
@@ -83,22 +83,29 @@ def identifier(item):
 def install(request, workflow, notification_token):
     workflows = "/api/v1/workflows"
     credentials = "/api/v1/credentials"
-    existing = find_named(request, "workflows", workflow["name"])
+    existing = find_workflow(request, workflow["name"])
     webhook_id = workflow["nodes"][0]["webhookId"]
     if existing:
         detail = request("GET", workflows + "/" + identifier(existing))
         if not any(node.get("webhookId") == webhook_id for node in detail["nodes"]):
             raise RuntimeError("Checking the n8n workflow identity failed")
-    credential = find_named(request, "credentials", CREDENTIAL_NAME)
     payload = {"name": CREDENTIAL_NAME, "type": CREDENTIAL_TYPE,
                "data": {"name": "Authorization", "value": "Bearer " + notification_token}}
-    if credential is None:
+    credential_path = credentials + "/" + CREDENTIAL_ID
+    try:
         credential = request("POST", credentials, {**payload, "id": CREDENTIAL_ID})
-    else:
-        if credential["type"] != CREDENTIAL_TYPE or identifier(credential) != CREDENTIAL_ID:
-            raise RuntimeError("Existing notification credential does not match the installer")
-        request("PATCH", credentials + "/" + identifier(credential), payload)
-    workflow["nodes"][0]["credentials"][CREDENTIAL_TYPE]["id"] = identifier(credential)
+        created_credential = True
+    except ApiError as error:
+        if error.code != 409:
+            raise
+        credential = request("GET", credential_path)
+        created_credential = False
+    if (credential["name"] != CREDENTIAL_NAME or credential["type"] != CREDENTIAL_TYPE
+            or identifier(credential) != CREDENTIAL_ID):
+        raise RuntimeError("Notification credential does not match the installer")
+    if not created_credential:
+        request("PATCH", credential_path, payload)
+    workflow["nodes"][0]["credentials"][CREDENTIAL_TYPE]["id"] = CREDENTIAL_ID
     if existing:
         path = workflows + "/" + identifier(existing)
         request("PUT", path, workflow)
