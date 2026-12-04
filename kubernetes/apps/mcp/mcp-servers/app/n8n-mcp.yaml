@@ -32,6 +32,8 @@ spec:
             - {name: MCP_MODE, value: http}
             - {name: PORT, value: "3000"}
             - {name: N8N_API_URL, value: "http://n8n.tools.svc.cluster.local:80"}
+            # The API Service resolves to a private IP. Cilium limits egress to DNS and n8n.
+            - {name: WEBHOOK_SECURITY_MODE, value: permissive}
             - {name: LOG_LEVEL, value: error}
             - {name: N8N_MCP_TELEMETRY_DISABLED, value: "true"}
           envFrom:
