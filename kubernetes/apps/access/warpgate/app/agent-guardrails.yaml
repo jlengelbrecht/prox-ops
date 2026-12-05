@@ -5,9 +5,10 @@
 # suspend or resume Flux objects, because any other edit applies with Flux's own
 # rights. Cluster-scoped objects are limited to node updates, for cordoning.
 # The namespace list holds what guards secrets, plus operators whose
-# service accounts can read Secrets cluster-wide. observability, database and
-# network have some too, and stay open for repair work. This doesn't stop a
-# privileged pod elsewhere reaching its node. It relies on agent-write having no
+# service accounts can read Secrets cluster-wide, plus the Open Connector and
+# Envoy Gateway namespaces. Observability and database stay open for repair
+# work. This doesn't stop a privileged pod elsewhere reaching its node. It
+# relies on agent-write having no
 # access to admissionregistration.k8s.io, fluxcd.controlplane.io or nodes/proxy.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -34,6 +35,10 @@ spec:
       expression: request.resource.group.endsWith(".toolkit.fluxcd.io")
     - name: annotations
       expression: 'has(object.metadata.annotations) ? object.metadata.annotations : {}'
+    - name: protectedGatewayNames
+      expression: >-
+        ["open-connector.homelab0.org", "open-connector-mcp.homelab0.org",
+         "open-connector", "open-connector-mcp", "internal.homelab0.org", "internal"]
     - name: oldAnnotations
       expression: 'has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
     - name: labels
@@ -55,9 +60,28 @@ spec:
       message: agent sessions can only update nodes among cluster-scoped objects
     - expression: >-
         !(variables.requestNamespace in ["access", "cert-manager", "crossplane-system",
-        "external-secrets", "knative-serving", "kserve", "kube-system", "openbao",
+        "external-secrets", "knative-serving", "kserve", "kube-system", "mcp", "network", "openbao",
         "rook-ceph", "system-upgrade", "volsync-system"])
       message: agent sessions can't change this namespace
+    # Gateway listeners are shared across namespaces. Reserve the Connector
+    # hostnames and the internal gateway's DNS target outside the protected namespaces too.
+    - expression: >-
+        !(request.operation in ["CREATE", "UPDATE"]) ||
+        (
+          (request.resource.group != "gateway.networking.k8s.io" ||
+           !(request.resource.resource in ["httproutes", "grpcroutes", "tlsroutes"]) ||
+           !has(object.spec.hostnames) ||
+           object.spec.hostnames.all(host, !(host.lowerAscii() in variables.protectedGatewayNames))) &&
+          ["external-dns.alpha.kubernetes.io/hostname", "external-dns.kubernetes.io/hostname",
+           "external-dns.alpha.kubernetes.io/internal-hostname", "external-dns.kubernetes.io/internal-hostname",
+           "coredns.io/hostname"].all(
+            key, !(key in variables.annotations) ||
+              variables.annotations[key].split(",").all(
+                host, !(host.replace(" ", "").trim().lowerAscii() in variables.protectedGatewayNames) &&
+                      !variables.protectedGatewayNames.exists(
+                        name, host.replace(" ", "").trim().lowerAscii() == name + ".")))
+        )
+      message: agent sessions can't claim protected gateway hostnames
     # security holds the identity provider. The one exception applies blueprints
     # from Git, which a session can't otherwise do: exact command, worker only.
     - expression: >-

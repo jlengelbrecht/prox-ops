@@ -30,6 +30,14 @@
       "roles": [
         "agent-admin"
       ]
+    },
+    "agent-open-connector": {
+      "create_description": "Shared Open Connector Kubernetes MCP identity",
+      "roles": [
+        "agent-read",
+        "agent-admin"
+      ],
+      "certificate_enrollment": true
     }
   }
 }
