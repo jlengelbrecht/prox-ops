@@ -4,7 +4,11 @@ Open Connector routes agent tool calls to the upstream Containers Kubernetes MCP
 
 ## Provisioning
 
-Warpgate config-sync creates `agent-open-connector` with access roles for `k8s-read` and `k8s-admin`. It grants no Warpgate administrator role. Supply the enrollment public key through `PUBLIC_KEY_PEM` in the Automation item `warpgate-open-connector-enrollment` so it is loaded by External Secrets. When the user's `certificate_enrollment` is enabled, the job claims the public key in the `access/warpgate-certificate-enrollments` ConfigMap before asking Warpgate to sign it. The ConfigMap holds the public certificate and prevents reissuing it for the same key after revocation. Collect the certificate into the 1Password item `warpgate-open-connector-client` as `CLIENT_CERT_PEM` alongside the matching `CLIENT_KEY_PEM`, then move the client item to Automation.
+Warpgate config-sync creates `agent-open-connector` with access roles for `k8s-read` and `k8s-admin`. It grants no Warpgate administrator role. Supply the enrollment public key through `PUBLIC_KEY_PEM` in the Automation item `warpgate-open-connector-enrollment` so it is loaded by External Secrets. When the user's `certificate_enrollment` is enabled, the job claims the public key in the `access/warpgate-certificate-enrollments` ConfigMap before asking Warpgate to sign it. The ConfigMap holds the public certificate and prevents reissuing it for the same key after revocation.
+
+Verify the signed certificate matches the private key. Store the standard base64 encoding of each PEM file as a single-line field in the 1Password item `warpgate-open-connector-client`. Use `CLIENT_CERT_PEM_B64` for the certificate and `CLIENT_KEY_PEM_B64` for the key. Confirm both fields decode to the verified PEM bytes before moving the item to Automation. External Secrets decodes the fields into the `tls.crt` and `tls.key` files mounted by the MCP.
+
+When upgrading an existing item, add both fields alongside the original fields and verify the item is in Automation before deploying the updated ExternalSecret. Preserve the original fields through rollout verification and the rollback window.
 
 The MCP mounts the credential from the `access` namespace and connects directly to the Kubernetes listener on the Warpgate Service. Separate read and admin contexts use the same client certificate. Warpgate records the account, target, Kubernetes activity, and the adapter's source IP. The shared account and adapter IP can reuse a remembered approval under the configured Warpgate policy.
 
