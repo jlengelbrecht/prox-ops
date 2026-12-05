@@ -16,7 +16,7 @@ Rotate the certificate before expiry. Replace the public key in the enrollment i
 
 ## Activation
 
-Register `warpgate_kubernetes_mcp` in Open Connector at `http://warpgate-kubernetes-mcp.access:9090/mcp`. Use header authentication with `X-Open-Connector-Connection` and configure a named connection `default` with `omarchy-warpgate` as the header value. The value identifies the connection. Open Connector authorizes its use against the key policy.
+Register `warpgate_kubernetes_mcp` in Open Connector at `http://warpgate-kubernetes-mcp:9090/mcp`. A Service alias in the Open Connector namespace resolves this name to the adapter Service in `access`. Use header authentication with `X-Open-Connector-Connection` and configure a named connection `default` with `omarchy-warpgate` as the header value. The value identifies the connection. Open Connector authorizes its use against the key policy.
 
 Before registration, check that each unrelated active runtime key, including OAuth-backed credentials, excludes `warpgate_kubernetes_mcp.*` or has a nonempty connection allowlist that excludes the new connection. Keep the provider unregistered if another credential could inherit access.
 
