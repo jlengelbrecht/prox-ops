@@ -18,6 +18,8 @@ spec:
       namespace: access
     - name: external-secrets-operator
       namespace: flux-system
+    - name: cluster-secret-store
+      namespace: flux-system
     - name: volsync
       namespace: volsync-system
   interval: 1h

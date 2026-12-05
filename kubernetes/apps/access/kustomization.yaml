@@ -7,3 +7,4 @@ resources:
   - ./namespace.yaml
   - ./certificates/ks.yaml
   - ./warpgate/ks.yaml
+  - ./warpgate-kubernetes-mcp/ks.yaml

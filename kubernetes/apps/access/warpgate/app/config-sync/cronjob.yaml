@@ -26,7 +26,7 @@ spec:
             app.kubernetes.io/name: warpgate-config-sync
         spec:
           restartPolicy: Never
-          automountServiceAccountToken: false
+          serviceAccountName: warpgate-config-sync
           enableServiceLinks: false
           securityContext:
             runAsNonRoot: true
@@ -60,10 +60,17 @@ spec:
                 - name: config
                   mountPath: /config
                   readOnly: true
+                - name: enrollment
+                  mountPath: /run/warpgate-enrollment
+                  readOnly: true
           volumes:
             - name: config
               configMap:
                 name: warpgate-config-sync
+            - name: enrollment
+              secret:
+                secretName: warpgate-open-connector-enrollment
+                optional: true
 ---
 # Only Warpgate's HTTPS listener, plus DNS.
 apiVersion: cilium.io/v2
@@ -94,3 +101,6 @@ spec:
         - ports:
             - port: "8888"
               protocol: TCP
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
