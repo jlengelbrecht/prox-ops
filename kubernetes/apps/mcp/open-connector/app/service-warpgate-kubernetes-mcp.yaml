@@ -1,0 +1,8 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: warpgate-kubernetes-mcp
+spec:
+  type: ExternalName
+  externalName: warpgate-kubernetes-mcp.access.svc.cluster.local

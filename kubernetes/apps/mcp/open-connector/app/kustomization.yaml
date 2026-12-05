@@ -11,3 +11,4 @@ resources:
   - ./networkpolicy.yaml
   - ./pvc.yaml
   - ./service.yaml
+  - ./service-warpgate-kubernetes-mcp.yaml
