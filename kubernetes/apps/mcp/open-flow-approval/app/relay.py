@@ -31,7 +31,7 @@ PRIVILEGED_MCP = {
     "proxmox-mcp": ("Proxmox", "http://proxmox-mcp-upstream.mcp.svc.cluster.local:8000/mcp"),
     "unifi-mcp": ("UniFi", "http://unifi-mcp-upstream.mcp.svc.cluster.local:3000/mcp"),
     "n8n-mcp": ("n8n", "http://n8n-mcp-upstream.mcp.svc.cluster.local:3000/mcp"),
-    "redfish-mcp": ("Redfish", "http://redfish-mcp-upstream.mcp.svc.cluster.local:8000/mcp"),
+    "redfish-mcp": ("Dell iDRAC Redfish", "http://redfish-mcp-upstream.mcp.svc.cluster.local:8000/mcp"),
 }
 OPERATIONS = {
     "homelab_list_vaults_empty": {
