@@ -13,6 +13,7 @@ resources:
   - ./agent-guardrails.yaml
   - ./admin-token.yaml
   - ./config-sync/cronjob.yaml
+  - ./config-sync/certificate-enrollments.yaml
   - ./externalsecret.yaml
   - ./pvc.yaml
   - ./helmrelease.yaml

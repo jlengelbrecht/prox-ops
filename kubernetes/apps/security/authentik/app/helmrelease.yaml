@@ -9,7 +9,7 @@ spec:
     spec:
       chart: authentik
       # renovate: datasource=helm registryUrl=https://charts.goauthentik.io
-      version: 2026.8.5
+      version: 2026.11.0
       sourceRef:
         kind: HelmRepository
         name: authentik
@@ -194,6 +194,7 @@ spec:
         - authentik-agentgateway
         - authentik-open-connector
         - authentik-open-flow
+        - authentik-warpgate-workload
 
     server:
       replicas: 1

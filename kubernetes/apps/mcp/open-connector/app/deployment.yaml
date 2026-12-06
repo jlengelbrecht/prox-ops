@@ -68,7 +68,7 @@ spec:
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_DCR, value: "false"}
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_CIMD, value: "false"}
             # The native provider rejects .local URLs. The pod DNS search path resolves the short Service name.
-            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: "onepassword-connect,onepassword-connect-lumose,hindsight-api.homelab0.org,obsidian-mcp.homelab0.org,unifi-mcp,n8n-mcp,proxmox-mcp,redfish-mcp,open-flow-approval"}
+            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: "onepassword-connect,onepassword-connect-lumose,hindsight-api.homelab0.org,obsidian-mcp.homelab0.org,unifi-mcp,n8n-mcp,proxmox-mcp,redfish-mcp,open-flow-approval,flux-read-mcp,warpgate-kubernetes-mcp"}
             - {name: NODE_EXTRA_CA_CERTS, value: /run/onepassword-connect/tls.crt}
             - name: OOMOL_CONNECT_ENCRYPTION_KEY
               valueFrom:

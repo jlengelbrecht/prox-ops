@@ -1,0 +1,39 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authentik-warpgate-workload
+  namespace: security
+data:
+  warpgate-workload.yaml: |
+    version: 1
+    metadata:
+      name: Warpgate workload credentials
+    entries:
+      - model: authentik_core.user
+        id: open-connector-workload
+        state: created
+        identifiers:
+          username: agent-open-connector
+        attrs:
+          username: agent-open-connector
+          name: Open Connector Kubernetes workload
+          email: agent-open-connector@invalid.homelab0.org
+          type: service_account
+          path: agents/harnesses
+          is_active: true
+          groups:
+            - !Find [authentik_core.group, [name, warpgate-agents-read]]
+          attributes:
+            goauthentik.io/user/can-change-username: false
+            goauthentik.io/user/can-change-email: false
+      # Authentik generates the key. Keep credential values out of the
+      # blueprint, including from its validation and task logs.
+      - model: authentik_core.token
+        state: created
+        identifiers:
+          identifier: warpgate-open-connector-workload
+        attrs:
+          user: !KeyOf open-connector-workload
+          intent: app_password
+          expiring: false

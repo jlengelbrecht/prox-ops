@@ -1,0 +1,9 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: warpgate-kubernetes-mcp
+spec:
+  selector: {app.kubernetes.io/name: warpgate-kubernetes-mcp}
+  ports:
+    - {name: mcp, port: 9090, targetPort: mcp}

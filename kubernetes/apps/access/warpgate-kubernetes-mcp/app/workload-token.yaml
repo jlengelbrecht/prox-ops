@@ -1,0 +1,58 @@
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: warpgate-kubernetes-mcp-workload
+spec:
+  refreshInterval: 5m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: warpgate-kubernetes-mcp-workload
+    creationPolicy: Owner
+    template:
+      metadata:
+        labels:
+          external-secrets.io/type: webhook
+      mergePolicy: Merge
+  data:
+    - secretKey: APP_PASSWORD
+      remoteRef: {key: warpgate-open-connector-workload, property: APP_PASSWORD}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Webhook
+metadata:
+  name: warpgate-kubernetes-mcp-token
+spec:
+  url: https://authentik.homelab0.org/application/o/token/
+  method: POST
+  timeout: 10s
+  headers:
+    Content-Type: application/x-www-form-urlencoded
+  body: >-
+    grant_type=client_credentials&client_id=warpgate-agents&username=agent-open-connector&scope=openid%20email%20profile%20groups&password={{ .auth.APP_PASSWORD | urlquery }}
+  result: {}
+  secrets:
+    - name: auth
+      secretRef:
+        name: warpgate-kubernetes-mcp-workload
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: warpgate-kubernetes-mcp-token
+spec:
+  refreshInterval: 1m
+  target:
+    name: warpgate-kubernetes-mcp-token
+    creationPolicy: Owner
+    template:
+      data:
+        token: '{{ .id_token }}'
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Webhook
+          name: warpgate-kubernetes-mcp-token
