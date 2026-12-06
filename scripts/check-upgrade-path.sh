@@ -11,6 +11,7 @@
 #   - the Kubernetes release is at least MIN_K8S_AGE_DAYS old; the kubelet
 #     image comes from ghcr.io, which carries no release date, so Renovate's
 #     minimumReleaseAge cannot soak it
+#   - the installer manifests Topf declares for the target Talos version are available
 #   - the kubelet image tuppr will pull exists
 #
 # Usage: scripts/check-upgrade-path.sh <base-ref> [repo-root]
@@ -77,6 +78,75 @@ if (
   env -u GH_TOKEN "$compat/talos-compat" "v${from_talos}" "v${to_talos}" "$to_k8s" || error "Talos compatibility check failed (see above)"
 else
   error "Could not build scripts/talos-compat against github.com/siderolabs/talos/pkg/machinery v${to_talos}"
+fi
+
+# Topf resolves the installer flavor per node. Probe the distinct registry
+# references concurrently so a slow Image Factory build does not use the
+# entire CI timeout. Tuppr still checks real layer pulls from the nodes.
+check_talos_installers() {
+  local installers installer pid
+  local -a pids=()
+
+  installers=$(yq -o=json '.' talos/topf.yaml | jq -er '
+    . as $cluster
+    | [.nodes[] | . as $node
+       | ($node.factory // $cluster.factory // "factory.talos.dev") as $factory
+       | ($node.platform // $cluster.platform // "metal") as $platform
+       | ($node.schematicId // $cluster.schematicId) as $schematic
+       | ($node.talosVersion // $cluster.talosVersion) as $version
+       | (if $node.secureboot == true or $cluster.secureboot == true then "-secureboot" else "" end) as $suffix
+       | if (($factory | test("^[A-Za-z0-9.-]+(:[0-9]+)?$")) and
+             ($platform | test("^[a-z0-9-]+$")) and
+             (($schematic // "") | test("^[0-9a-f]{64}$")) and
+             ($version | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$")))
+         then "\($factory)/\($platform)-installer\($suffix)/\($schematic):v\($version | ltrimstr("v"))"
+         else error("Invalid installer configuration for " + $node.host)
+         end]
+    | unique | if length > 0 then .[] else error("No Talos installers found") end
+  ') || { error "Could not resolve installer images from talos/topf.yaml"; return; }
+
+  while IFS= read -r installer; do
+    probe_talos_installer "$installer" &
+    pids+=("$!")
+  done <<<"$installers"
+
+  for pid in "${pids[@]}"; do
+    wait "$pid" || error "Talos installer registry preflight failed (see image above)"
+  done
+}
+
+probe_talos_installer() {
+  local ref=$1 host image tag base_url manifest digest
+  local accept='application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json'
+  local -a fetch=(curl --fail --silent --show-error --location --proto "=https"
+    --proto-redir "=https" --connect-timeout 10
+    --max-time 100 --retry 1 --retry-all-errors --retry-max-time 150 -H "Accept: $accept")
+  host=${ref%%/*}
+  image=${ref#*/}
+  tag=${image##*:}
+  base_url="https://$host/v2/${image%:*}/manifests"
+  if ! manifest=$("${fetch[@]}" "$base_url/$tag"); then
+    echo "Unavailable Talos installer manifest: $ref" >&2
+    return 1
+  fi
+  if jq -e '.manifests | type == "array"' <<<"$manifest" >/dev/null; then
+    if ! digest=$(jq -er '
+      [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest]
+      | first | strings | select(test("^sha256:[0-9a-f]{64}$"))
+    ' <<<"$manifest") || ! manifest=$("${fetch[@]}" "$base_url/$digest"); then
+      echo "Unavailable linux/amd64 Talos installer manifest: $ref" >&2
+      return 1
+    fi
+  fi
+  if ! jq -e '.schemaVersion == 2 and (.layers | type == "array" and length > 0)' <<<"$manifest" >/dev/null; then
+    echo "Invalid Talos installer manifest: $ref" >&2
+    return 1
+  fi
+  echo "Talos installer manifest is available: $ref"
+}
+
+if [[ "$from_talos" != "$to_talos" ]]; then
+  check_talos_installers
 fi
 
 if [[ "$from_k8s" != "$to_k8s" ]]; then
