@@ -59,6 +59,16 @@ API. Homepage never calls the editor; netboot.xyz has no Homepage widget.
   Secure Boot files when it refetches a release). They are not in Git, so
   record any you rely on here or in the runbook.
 
+## Temporary AMD cutover fallback
+
+If the Image Factory download times out, choose **Talos v1.14.5 AMD - LAN
+fallback** in the Custom URL Menu. On startup netboot.xyz stages the pinned
+kernel and initramfs in `/assets/talos-amd-1.14.5-cutover` and publishes the
+directory after both checksums pass. The Image Factory entry stays available
+during staging. The LAN entry also boots without a machine config.
+Remove the fallback in Git after commissioning and clean up the asset
+directory separately, since the PVC retains its contents.
+
 ## Storage
 
 | Volume | Claim | Size | Holds |

@@ -646,6 +646,15 @@ class ManifestContract(unittest.TestCase):
         self.assertNotIn('talos.config', menu)
         self.assertIn('set custom_url tftp://${next-server}/custom', self.data['local-vars.ipxe'])
 
+        lan_path = 'http://${next-server}:8080/assets/talos-amd-1.14.5-cutover'
+        self.assertIn(f':talos-amd-lan\nchain --autofree {lan_path}/boot.ipxe || goto failed', menu)
+        fallback = self.data['amd-cutover.ipxe']
+        self.assertIn('iseq ${talos_version} v1.14.5 || exit 1', fallback)
+        self.assertIn(f'set talos_lan {lan_path}', fallback)
+        self.assertIn('kernel ${talos_lan}/kernel-amd64 talos.platform=metal ', fallback)
+        self.assertIn('initrd ${talos_lan}/initramfs-amd64.xz || exit 1', fallback)
+        self.assertNotIn('talos.config', fallback)
+
 
 def pe_image(sections=((512, 512), (1024, 1000))):
     """Smallest PE layout pe() reads: DOS stub, COFF header, section table, section data."""
