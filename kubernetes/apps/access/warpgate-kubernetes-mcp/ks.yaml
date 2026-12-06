@@ -8,6 +8,8 @@ spec:
   dependsOn:
     - name: cluster-secret-store
       namespace: flux-system
+    - name: authentik
+      namespace: flux-system
     - name: warpgate
       namespace: access
   targetNamespace: access
