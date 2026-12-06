@@ -37,7 +37,7 @@
         "agent-read",
         "agent-admin"
       ],
-      "certificate_enrollment": true
+      "workload_sso": true
     }
   }
 }

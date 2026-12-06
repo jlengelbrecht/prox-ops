@@ -3,8 +3,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: warpgate-kubernetes-mcp
-  annotations:
-    secret.reloader.stakater.com/reload: warpgate-kubernetes-mcp
 spec:
   replicas: 1
   selector:
@@ -48,7 +46,8 @@ spec:
             name: warpgate-kubernetes-mcp-config
         - name: credentials
           secret:
-            secretName: warpgate-kubernetes-mcp
+            # Mount the directory so client-go sees refreshed tokens.
+            secretName: warpgate-kubernetes-mcp-token
             defaultMode: 0440
         - name: tmp
           emptyDir: {}

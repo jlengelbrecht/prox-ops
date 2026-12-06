@@ -60,17 +60,10 @@ spec:
                 - name: config
                   mountPath: /config
                   readOnly: true
-                - name: enrollment
-                  mountPath: /run/warpgate-enrollment
-                  readOnly: true
           volumes:
             - name: config
               configMap:
                 name: warpgate-config-sync
-            - name: enrollment
-              secret:
-                secretName: warpgate-open-connector-enrollment
-                optional: true
 ---
 # Only Warpgate's HTTPS listener, plus DNS.
 apiVersion: cilium.io/v2
