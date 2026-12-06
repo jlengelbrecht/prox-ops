@@ -106,6 +106,19 @@ class PrivilegedMcpTests(unittest.TestCase):
         self.assertNotIn("outputSchema", catalog[0])
         self.assertEqual(catalog[1]["inputSchema"]["required"], [gateway.RECEIPT_FIELD])
 
+    def test_redfish_gate_requires_its_connector_credential(self):
+        scope = "redfish-mcp"
+        access = relay.TimedAccess(self.store, self.access.poll, scope=scope)
+        gate = gateway.PrivilegedMcp(scope, relay.PRIVILEGED_MCP[scope][1], access,
+                                     relay.RequestError, token="fixture-redfish-bearer")
+        for header in ("", CREDENTIAL):
+            with self.subTest(header=header), self.assertRaises(gateway.GateError):
+                gate.authorize(header)
+        gate.authorize("Bearer fixture-redfish-bearer")
+        request = self.call("list_endpoints", gate=gate, auth="Bearer fixture-redfish-bearer")
+        self.assertEqual(request["scope"], scope)
+        self.assertEqual(request["decision"], "pending")
+
     def test_legacy_vault_request_receipt_remains_usable(self):
         vault = relay.TimedAccess(self.store, self.access.poll)
         data = vault.submit(relay.TIMED_SCOPE, str(uuid.uuid4()))

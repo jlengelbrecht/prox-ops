@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-flow-approval
   annotations:
-    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval
+    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval,redfish-mcp-transport
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -50,6 +50,7 @@ spec:
             - {name: gated-proxmox, containerPort: 8082}
             - {name: gated-unifi, containerPort: 8083}
             - {name: gated-n8n, containerPort: 8084}
+            - {name: gated-redfish, containerPort: 8085}
           env:
             - {name: DB_PATH, value: /data/approvals.sqlite3}
             - name: HOMELAB_CONNECTION_ID
@@ -64,6 +65,8 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: CONNECTOR_TOKEN}}
             - name: RECEIPT_KEY
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: RECEIPT_KEY}}
+            - name: REDFISH_MCP_TOKEN
+              valueFrom: {secretKeyRef: {name: redfish-mcp-transport, key: MCP_TOKEN, optional: true}}
             - name: DISCORD_APPROVAL_WEBHOOK_TOKEN
               valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: WEBHOOK_TOKEN, optional: true}}
             - name: DISCORD_APPROVAL_BOT_TOKEN

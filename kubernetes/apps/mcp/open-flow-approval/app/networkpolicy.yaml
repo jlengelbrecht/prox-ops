@@ -26,6 +26,7 @@ spec:
             - {port: "8082", protocol: TCP}
             - {port: "8083", protocol: TCP}
             - {port: "8084", protocol: TCP}
+            - {port: "8085", protocol: TCP}
     # The prior n8n MCP routes use the same gated Service.
     - fromEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: agentgateway}
@@ -46,6 +47,7 @@ spec:
               - matchName: proxmox-mcp-upstream.mcp.svc.cluster.local
               - matchName: unifi-mcp-upstream.mcp.svc.cluster.local
               - matchName: n8n-mcp-upstream.mcp.svc.cluster.local
+              - matchName: redfish-mcp-upstream.mcp.svc.cluster.local
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
       toPorts:
@@ -65,6 +67,7 @@ spec:
         - ports: [{port: "443", protocol: TCP}]
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: proxmox-mcp}
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: redfish-mcp}
       toPorts:
         - ports: [{port: "8000", protocol: TCP}]
     - toEndpoints:
