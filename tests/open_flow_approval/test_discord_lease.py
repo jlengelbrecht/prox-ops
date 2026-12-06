@@ -109,6 +109,23 @@ class DiscordLeaseTests(unittest.TestCase):
                 self.read()
             self.assertEqual(connector.call_count, 2)
 
+    def test_legacy_poll_still_requires_exact_request_text(self):
+        self.announce()
+        question = self.message["poll"]["question"]
+        self.assertTrue(question["text"].startswith("Allow reading the AI-Access vault name "))
+        legacy = "Omarchy: allow " + question["text"].removeprefix("Allow ")
+        self.votes[8] = [{"id": APPROVER_ID}]
+        with patch.object(self.poll, "discord", side_effect=self.discord):
+            question["text"] = legacy.replace(self.id, str(uuid.uuid4()))
+            self.timed.reconcile()
+            self.assertEqual(self.status()["decision"], "pending")
+            self.assertEqual(self.close_count, 0)
+            self.advance()
+            question["text"] = legacy
+            self.timed.reconcile()
+        self.assertEqual(self.status()["decision"], "approved")
+        self.assertEqual(self.close_count, 1)
+
     def test_wrong_voter_untrusted_poll_and_webhook_verdict_do_not_grant(self):
         with patch.object(relay, "post_json", return_value={"decision": "approved"}):
             self.timed.reconcile()

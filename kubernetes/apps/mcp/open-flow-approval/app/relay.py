@@ -401,7 +401,7 @@ class DiscordPoll:
             action = "reading the AI-Access vault name"
         else:
             action = f"access to the {PRIVILEGED_MCP[scope][0]} MCP connection"
-        return f"Omarchy: allow {action} for 5 minutes? Request {row['id']}. Vote before {deadline}."
+        return f"Allow {action} for 5 minutes? Request {row['id']}. Vote before {deadline}."
 
     def discord(self, method, path):
         req = urllib.request.Request(
@@ -428,7 +428,10 @@ class DiscordPoll:
             raise ValueError("unexpected approval message")
         poll = message["poll"]
         answers = poll["answers"]
-        if (poll["question"]["text"] != self.question(row) or poll.get("allow_multiselect") is not False
+        question = self.question(row)
+        # Polls posted before the workflow update can still be awaiting a vote.
+        legacy_question = f"Omarchy: allow {question.removeprefix('Allow ')}"
+        if (poll["question"]["text"] not in (question, legacy_question) or poll.get("allow_multiselect") is not False
                 or len(answers) != 2):
             raise ValueError("unexpected approval question")
         choices = {answer["poll_media"]["text"]: answer["answer_id"] for answer in answers}
