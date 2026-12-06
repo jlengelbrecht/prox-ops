@@ -112,7 +112,7 @@ check_compatibility() {
   local before=$1 after=$2 target="$compat/$2"
   if [[ ! -x $target/talos-compat ]]; then
     if ! (
-      unset GH_TOKEN
+      unset GH_TOKEN GITHUB_TOKEN
       mkdir -p "$target" &&
         cp -r scripts/talos-compat/. "$target" &&
         cd "$target" &&
@@ -123,7 +123,7 @@ check_compatibility() {
       return
     fi
   fi
-  env -u GH_TOKEN "$target/talos-compat" "v${before}" "v${after}" "$to_k8s" ||
+  env -u GH_TOKEN -u GITHUB_TOKEN "$target/talos-compat" "v${before}" "v${after}" "$to_k8s" ||
     error "Talos ${before} -> ${after} is incompatible with Kubernetes ${to_k8s} (see above)"
 }
 
