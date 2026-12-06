@@ -78,7 +78,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: buckets
-              image: amazon/aws-cli:2.39.7@sha256:bba262340b0bc7cbf3a8a48612531263b56f4b280c4f036a07816af1b271bda0
+              image: amazon/aws-cli:2.43.0@sha256:6e08ed820312fb8d9046b999a92a20c542def4c7731db8117f79537795d4020c
               command: ["/bin/bash", "/scripts/buckets.sh"]
               env:
                 - name: S3_ENDPOINT
