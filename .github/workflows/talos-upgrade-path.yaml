@@ -2,7 +2,7 @@
 # Talos and Kubernetes patch updates auto-merge, and tuppr rolls out whatever is
 # merged. This check fails a PR whose version change is unsafe: a downgrade, a
 # skipped Kubernetes minor, a combination Talos does not support, a Kubernetes
-# release younger than three days, or a missing kubelet image. See
+# release younger than three days, or an unavailable installer or kubelet image. See
 # scripts/check-upgrade-path.sh. It runs on every PR, without a paths filter, so
 # it can be a required check; PRs that change no version pass in seconds.
 name: Talos Upgrade Path
@@ -27,6 +27,15 @@ jobs:
           # against. Comparing with that parent rather than the moving base
           # branch keeps a re-run of this job consistent with its head.
           fetch-depth: 2
+
+      - name: Set up yq
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          install: true
+          install_args: "aqua:mikefarah/yq"
+          mise_toml: |
+            [tools]
+            "aqua:mikefarah/yq" = "4.54.3"
 
       - name: Check upgrade path
         env:
