@@ -185,11 +185,11 @@ data:
     exit
 
     :talos-amd-lan
-    chain --autofree http://${next-server}:8080/assets/talos-amd-1.14.5-cutover/boot.ipxe || goto failed
+    chain --autofree http://${next-server}:8080/talos-amd-1.14.5-cutover/boot.ipxe || goto failed
   amd-cutover.ipxe: |
     #!ipxe
     iseq ${talos_version} v1.14.5 || exit 1
-    set talos_lan http://${next-server}:8080/assets/talos-amd-1.14.5-cutover
+    set talos_lan http://${next-server}:8080/talos-amd-1.14.5-cutover
     imgfree
     kernel ${talos_lan}/kernel-amd64 talos.platform=metal console=tty0 slab_nomerge pti=on consoleblank=0 printk.devkmsg=on selinux=1 module.sig_enforce=1 proc_mem.force_override=never net.ifnames=0 || exit 1
     initrd ${talos_lan}/initramfs-amd64.xz || exit 1
