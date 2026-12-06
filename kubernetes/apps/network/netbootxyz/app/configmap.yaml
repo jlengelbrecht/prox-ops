@@ -72,8 +72,61 @@ data:
       && install -m 0444 -o nbxyz -g nbxyz /netboot/local-vars.ipxe "${menus}/local-vars.ipxe" \
       || exit 1
 
+    # Gate the retained cache before nginx can serve it. Refetch in the background.
+    /bin/bash /netboot/stage-amd-cutover.sh --verify-retained || exit 1
+    /bin/bash /netboot/stage-amd-cutover.sh &
     echo "[netboot] starting supervisord (programs run as nbxyz)"
     exec supervisord -c /etc/supervisor.conf
+  stage-amd-cutover.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    base=https://pxe.factory.talos.dev/image/536b92328799fed89ad41d8ecb85ed3de23ab99ba7eded5ab6b6ef1197dc6b17/v1.14.5
+    target=/assets/talos-amd-1.14.5-cutover
+
+    verify() {
+      (cd "$1" && sha256sum -c >/dev/null <<'SHA256'
+    02c08d4c5ee771ed94e2602ce1721aa24fc0d95f2244ec75a29e0456e8ca8985  kernel-amd64
+    dbe9b5f019a2c70ca8fb1712110edd8c1187b61ab09f76d9a5e2e2f90460be19  initramfs-amd64.xz
+    SHA256
+      ) && cmp -s /netboot/amd-cutover.ipxe "$1/boot.ipxe"
+    }
+
+    if [[ ${1:-} == --verify-retained ]]; then
+      if [[ -e $target ]] && ! verify "$target"; then
+        # mktemp creates a root-only directory that nginx cannot traverse.
+        quarantine=$(mktemp -d /assets/.rejected-talos-amd-cutover.XXXXXXXX)
+        mv -T -- "$target" "$quarantine/assets"
+        echo '[netboot] quarantined invalid retained AMD cutover assets' >&2
+      fi
+      exit 0
+    fi
+
+    stage=
+    cleanup() {
+      if [[ -n $stage ]]; then
+        rm -f -- "$stage/kernel-amd64" "$stage/initramfs-amd64.xz" "$stage/boot.ipxe"
+        rmdir -- "$stage"
+      fi
+    }
+    trap cleanup EXIT
+
+    if [[ -e $target ]]; then
+      verify "$target" || { echo '[netboot] existing AMD cutover assets failed checksum verification' >&2; exit 1; }
+      exit 0
+    fi
+
+    stage=$(mktemp -d /assets/.talos-amd-cutover.XXXXXXXX)
+    for asset in kernel-amd64 initramfs-amd64.xz; do
+      curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 \
+        --max-time 180 --retry 2 --retry-max-time 180 -o "$stage/$asset" "$base/$asset"
+    done
+    install -m 0444 /netboot/amd-cutover.ipxe "$stage/boot.ipxe"
+    verify "$stage" || { echo '[netboot] downloaded AMD cutover assets failed verification' >&2; exit 1; }
+    chmod 0755 "$stage"
+    chmod 0644 "$stage/kernel-amd64" "$stage/initramfs-amd64.xz"
+    mv -T -- "$stage" "$target"
+    stage=
+    echo '[netboot] Talos v1.14.5 AMD cutover assets ready'
   ready.sh: |
     #!/bin/bash
     # Ready only when the served files are the complete pinned release, our
@@ -110,6 +163,7 @@ data:
     menu Homelab
     item --gap Talos Linux
     item talos-amd Talos ${talos_version} AMD (no machine config)
+    item talos-amd-lan Talos v1.14.5 AMD - LAN fallback (no machine config)
     item --gap
     item back Back to the netboot.xyz menu
     choose --default back selected || goto back
@@ -129,3 +183,14 @@ data:
 
     :back
     exit
+
+    :talos-amd-lan
+    chain --autofree http://${next-server}:8080/assets/talos-amd-1.14.5-cutover/boot.ipxe || goto failed
+  amd-cutover.ipxe: |
+    #!ipxe
+    iseq ${talos_version} v1.14.5 || exit 1
+    set talos_lan http://${next-server}:8080/assets/talos-amd-1.14.5-cutover
+    imgfree
+    kernel ${talos_lan}/kernel-amd64 talos.platform=metal console=tty0 slab_nomerge pti=on consoleblank=0 printk.devkmsg=on selinux=1 module.sig_enforce=1 proc_mem.force_override=never net.ifnames=0 || exit 1
+    initrd ${talos_lan}/initramfs-amd64.xz || exit 1
+    boot || exit 1

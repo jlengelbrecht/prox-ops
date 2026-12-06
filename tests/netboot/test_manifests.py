@@ -1,6 +1,7 @@
 """Safety and exposure contract for the netboot.xyz PXE server manifests."""
 
 import copy
+import hashlib
 import pathlib
 import re
 import struct
@@ -645,6 +646,46 @@ class ManifestContract(unittest.TestCase):
                                     'prompt', 'exit'})
         self.assertNotIn('talos.config', menu)
         self.assertIn('set custom_url tftp://${next-server}/custom', self.data['local-vars.ipxe'])
+
+        lan_path = 'http://${next-server}:8080/assets/talos-amd-1.14.5-cutover'
+        self.assertIn(f':talos-amd-lan\nchain --autofree {lan_path}/boot.ipxe || goto failed', menu)
+        fallback = self.data['amd-cutover.ipxe']
+        self.assertIn('iseq ${talos_version} v1.14.5 || exit 1', fallback)
+        self.assertIn(f'set talos_lan {lan_path}', fallback)
+        self.assertIn('kernel ${talos_lan}/kernel-amd64 talos.platform=metal ', fallback)
+        self.assertIn('initrd ${talos_lan}/initramfs-amd64.xz || exit 1', fallback)
+        self.assertNotIn('talos.config', fallback)
+
+    def test_rejected_retained_cutover_assets_are_removed_before_serving(self):
+        entrypoint = self.data['entrypoint.sh']
+        gate = '/bin/bash /netboot/stage-amd-cutover.sh --verify-retained || exit 1'
+        self.assertIn(gate, entrypoint)
+        self.assertLess(entrypoint.index(gate), entrypoint.index('exec supervisord'))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            target = root / 'talos-amd-1.14.5-cutover'
+            target.mkdir()
+            boot = root / 'boot.ipxe'
+            boot.write_text(self.data['amd-cutover.ipxe'])
+            (target / 'boot.ipxe').write_bytes(boot.read_bytes())
+            script = self.data['stage-amd-cutover.sh'].replace('/assets/', f'{root}/')
+            script = script.replace('/netboot/amd-cutover.ipxe', str(boot))
+            for filename in ('kernel-amd64', 'initramfs-amd64.xz'):
+                fixture = filename.encode()
+                (target / filename).write_bytes(fixture)
+                script = re.sub(r'^[0-9a-f]{64}(?=  ' + re.escape(filename) + '$)',
+                                hashlib.sha256(fixture).hexdigest(), script, flags=re.M)
+
+            command = ['bash', '-c', script, 'stage', '--verify-retained']
+            subprocess.run(command, check=True, capture_output=True)
+            self.assertTrue((target / 'boot.ipxe').is_file())
+            (target / 'initramfs-amd64.xz').write_bytes(b'broken')
+            subprocess.run(command, check=True, capture_output=True)
+            self.assertFalse(target.exists())
+            quarantine, = root.glob('.rejected-talos-amd-cutover.*')
+            self.assertEqual(quarantine.stat().st_mode & 0o777, 0o700)
+            self.assertTrue((quarantine / 'assets/boot.ipxe').is_file())
 
 
 def pe_image(sections=((512, 512), (1024, 1000))):
