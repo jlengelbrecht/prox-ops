@@ -1,0 +1,44 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: qwen4-trial-storage
+spec:
+  interval: 1h
+  path: ./kubernetes/apps/ai/qwen4-strata-trial/storage
+  prune: false
+  sourceRef: {kind: GitRepository, name: flux-system, namespace: flux-system}
+  targetNamespace: ai
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: qwen4-strata-download
+spec:
+  dependsOn:
+    - name: qwen4-trial-storage
+  interval: 1h
+  path: ./kubernetes/apps/ai/qwen4-strata-trial/download
+  prune: true
+  sourceRef: {kind: GitRepository, name: flux-system, namespace: flux-system}
+  targetNamespace: ai
+  timeout: 245m
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: qwen4-strata-benchmark
+spec:
+  dependsOn:
+    - name: qwen4-strata-download
+    - name: amd-gpu-device-plugin
+      namespace: kube-system
+  interval: 1h
+  path: ./kubernetes/apps/ai/qwen4-strata-trial/benchmark
+  prune: true
+  sourceRef: {kind: GitRepository, name: flux-system, namespace: flux-system}
+  targetNamespace: ai
+  timeout: 47m
+  wait: true
