@@ -2,7 +2,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: qwen4-strata-download-v1
+  name: qwen4-strata-download-v2
 spec:
   activeDeadlineSeconds: 14400
   backoffLimit: 2
