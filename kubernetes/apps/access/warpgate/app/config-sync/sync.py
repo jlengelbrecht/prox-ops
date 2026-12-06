@@ -1,10 +1,9 @@
 """Apply state.json to Warpgate through its admin API.
 
-Additive: creates and updates what the state lists, deletes nothing. Weakening
-the agent write path by any route, including the admin UI, fails the job and
-raises an alert, even when this run repairs it.
+Creates and updates what the state lists. The Open Connector SSO migration
+revokes only its certificate recorded by the previous enrollment. Weakening
+the agent write path fails the job, even when this run repairs it.
 """
-import base64
 import hashlib
 import http.client
 import json
@@ -20,8 +19,8 @@ BASE = "/@warpgate/admin/api"
 ADMIN_TARGET, ADMIN_ROLE, MAX_GRACE = "k8s-admin", "agent-admin", 3600
 SOURCE_TARGET = "k8s-read"
 BROKER_USER = "agent-open-connector"
+BROKER_SSO = {"provider": "authentik-agents", "email": "agent-open-connector@invalid.homelab0.org"}
 ENROLLMENTS = "/api/v1/namespaces/access/configmaps/warpgate-certificate-enrollments"
-ENROLLMENT_PUBLIC_KEY = Path("/run/warpgate-enrollment/public-key.pem")
 SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 TOKEN = os.environ["WARPGATE_ADMIN_TOKEN"]
 CTX = ssl.create_default_context()
@@ -109,50 +108,50 @@ def tampered():
     return found
 
 
-def certificate_enrollments(method, record=None):
+def certificate_enrollments():
     context = ssl.create_default_context(cafile=SERVICE_ACCOUNT / "ca.crt")
     headers = {
         "Authorization": "Bearer " + (SERVICE_ACCOUNT / "token").read_text().strip(),
-        "Content-Type": "application/json",
     }
     with closing(http.client.HTTPSConnection("kubernetes.default.svc", context=context, timeout=20)) as connection:
-        body = None if record is None else json.dumps(record)
-        connection.request(method, ENROLLMENTS, body, headers)
+        connection.request("GET", ENROLLMENTS, headers=headers)
         response = connection.getresponse()
-        require(response.status == 200, f"{method} certificate enrollments: HTTP {response.status}")
-        return json.loads(response.read())
+        require(response.status == 200, f"read certificate enrollments: HTTP {response.status}")
+        return json.loads(response.read()).get("data", {})
 
 
-def enroll_broker_certificate(user_id):
-    try:
-        public_key = ENROLLMENT_PUBLIC_KEY.read_text()
-    except FileNotFoundError:
-        print("waiting for the Open Connector enrollment public key")
-        return
-    key_lines = public_key.strip().splitlines()
-    require(len(key_lines) > 2
-            and key_lines[0] == "-----BEGIN PUBLIC KEY-----"
-            and key_lines[-1] == "-----END PUBLIC KEY-----",
-            "Open Connector enrollment requires a public key PEM")
-    key_der = base64.b64decode("".join(key_lines[1:-1]), validate=True)
-    require(bool(key_der), "Open Connector enrollment public key is empty")
-    fingerprint = hashlib.sha256(key_der).hexdigest()
-    label = "open-connector-" + fingerprint[:12]
-    record = certificate_enrollments("GET")
-    certificates = record.setdefault("data", {})
-    if fingerprint in certificates:
-        require(certificates[fingerprint] != "pending",
-                "Open Connector certificate issuance did not finish; enroll a fresh key")
-        return
-    # Claim the key first. A transport failure or a later revocation must
-    # never result in signing a second certificate for the same key.
-    certificates[fingerprint] = "pending"
-    record = certificate_enrollments("PUT", record)
-    path = f"/users/{user_id}/credentials/certificates"
-    issued = api("POST", path, {"label": label, "public_key_pem": public_key})
-    record["data"][fingerprint] = issued["certificate_pem"]
-    certificate_enrollments("PUT", record)
-    print(f"published public certificate {label}")
+def verify_broker_sso(credentials):
+    require(len(credentials) == 1 and all(credentials[0].get(key) == value for key, value in BROKER_SSO.items()),
+            "Open Connector holds an unexpected SSO credential")
+
+
+def sync_broker_sso(user_id):
+    # Warpgate applies its existing SSO MFA exemption to the user. Link the
+    # workload identity only after checking that no other login method can use it.
+    credentials = f"/users/{user_id}/credentials"
+    for method in ("passwords", "public-keys", "otp"):
+        require(not api("GET", f"{credentials}/{method}"), f"Open Connector holds an unexpected {method} credential")
+    links = api("GET", f"{credentials}/sso")
+    if links:
+        verify_broker_sso(links)
+
+    cert_path = f"{credentials}/certificates"
+    certs = api("GET", cert_path)
+    if certs:
+        require(not links, "Open Connector holds certificates alongside its SSO credential")
+        enrolled = {(f"open-connector-{key[:12]}", hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest())
+                    for key, pem in certificate_enrollments().items() if pem != "pending"}
+        require(all((cert["label"], cert["fingerprint"]) in enrolled for cert in certs),
+                "Open Connector holds a certificate absent from its enrollment ledger")
+        for cert in certs:
+            api("DELETE", f"{cert_path}/{cert['id']}")
+        require(not api("GET", cert_path), "Open Connector still holds a certificate")
+        print("revoked the previous Open Connector client certificate")
+
+    if not links:
+        api("POST", f"{credentials}/sso", BROKER_SSO)
+        verify_broker_sso(api("GET", f"{credentials}/sso"))
+        print("linked the Open Connector Authentik identity")
 
 
 def sync(state):
@@ -195,15 +194,17 @@ def sync(state):
             if role not in have:
                 api("POST", f"/users/{uid}/roles/{roles[role]['id']}", {})
                 print(f"added role {role} to user {name}")
-        if want.get("certificate_enrollment"):
-            require(name == BROKER_USER and description is not None, "certificate enrollment is limited to the managed Open Connector user")
-            # Before issuing a credential, ensure the two access roles have
+        if want.get("workload_sso"):
+            require(name == BROKER_USER and description is not None, "workload SSO is limited to the managed Open Connector user")
+            require(current.get("mfa_policy_exempt_sso_users") is True, "existing SSO MFA exemption is disabled")
+            # Before linking a credential, ensure the two access roles have
             # exactly the expected targets and writes still require approval.
             require(set(want["roles"]) == {"agent-read", ADMIN_ROLE}, "Open Connector user must hold only the agent access roles")
             verify()
             reads = {t["name"] for t in api("GET", f"/role/{roles['agent-read']['id']}/targets")}
             require(reads == {SOURCE_TARGET}, "agent-read must hold only k8s-read")
-            enroll_broker_certificate(uid)
+            require(targets[SOURCE_TARGET]["require_approval"] is False, "k8s-read must allow unattended reads")
+            sync_broker_sso(uid)
 
 
 def verify():

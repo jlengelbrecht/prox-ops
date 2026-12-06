@@ -14,21 +14,21 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: warpgate-certificate-enrollment-writer
+  name: warpgate-certificate-revocation-reader
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: ["warpgate-certificate-enrollments"]
-    verbs: ["get", "update"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: warpgate-certificate-enrollment-writer
+  name: warpgate-certificate-revocation-reader
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: warpgate-certificate-enrollment-writer
+  name: warpgate-certificate-revocation-reader
 subjects:
   - kind: ServiceAccount
     name: warpgate-config-sync
