@@ -64,10 +64,11 @@ API. Homepage never calls the editor; netboot.xyz has no Homepage widget.
 If the Image Factory download times out, choose **Talos v1.14.5 AMD - LAN
 fallback** in the Custom URL Menu. On startup netboot.xyz stages the pinned
 kernel and initramfs in `/assets/talos-amd-1.14.5-cutover` and publishes the
-directory after both checksums pass. The Image Factory entry stays available
-during staging. The LAN entry also boots without a machine config.
-Remove the fallback in Git after commissioning and clean up the asset
-directory separately, since the PVC retains its contents.
+directory after both checksums pass. Before serving files, startup verifies
+any retained copy and moves a rejected copy into a root-only quarantine.
+The Image Factory entry stays available during staging. The LAN entry also
+boots without a machine config. Remove the fallback in Git after commissioning
+and clean up its asset and quarantine directories, since the PVC retains them.
 
 ## Storage
 

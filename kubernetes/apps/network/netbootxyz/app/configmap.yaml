@@ -72,7 +72,8 @@ data:
       && install -m 0444 -o nbxyz -g nbxyz /netboot/local-vars.ipxe "${menus}/local-vars.ipxe" \
       || exit 1
 
-    # Optional cutover cache: a failed fetch must leave normal PXE serving.
+    # Gate the retained cache before nginx can serve it. Refetch in the background.
+    /bin/bash /netboot/stage-amd-cutover.sh --verify-retained || exit 1
     /bin/bash /netboot/stage-amd-cutover.sh &
     echo "[netboot] starting supervisord (programs run as nbxyz)"
     exec supervisord -c /etc/supervisor.conf
@@ -89,6 +90,16 @@ data:
     SHA256
       ) && cmp -s /netboot/amd-cutover.ipxe "$1/boot.ipxe"
     }
+
+    if [[ ${1:-} == --verify-retained ]]; then
+      if [[ -e $target ]] && ! verify "$target"; then
+        # mktemp creates a root-only directory that nginx cannot traverse.
+        quarantine=$(mktemp -d /assets/.rejected-talos-amd-cutover.XXXXXXXX)
+        mv -T -- "$target" "$quarantine/assets"
+        echo '[netboot] quarantined invalid retained AMD cutover assets' >&2
+      fi
+      exit 0
+    fi
 
     stage=
     cleanup() {
