@@ -1,0 +1,6 @@
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+provisioning:
+  diskSelector:
+    match: disk.serial == "S7KHNJ0WB04149X"
+  wipe: false

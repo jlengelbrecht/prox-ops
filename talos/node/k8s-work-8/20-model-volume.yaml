@@ -1,0 +1,10 @@
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: ai-models
+provisioning:
+  diskSelector:
+    match: '!system_disk && disk.serial == "S7KHNJ0WB04199D"'
+  minSize: 900GiB
+  grow: true
+filesystem:
+  type: xfs
