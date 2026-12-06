@@ -116,6 +116,14 @@ nodes:
       zone: odin
       iotAddr: 10.20.62.10/23
       dmzAddr: 10.20.81.10/24
+  - host: k8s-work-8 # Bare-metal AMD worker
+    ip: 10.20.67.11
+    role: worker
+    schematicId: 536b92328799fed89ad41d8ecb85ed3de23ab99ba7eded5ab6b6ef1197dc6b17
+    secureboot: true
+    data:
+      macAddr: "34:97:f6:32:96:ab"
+      zone: amd-baremetal
   - host: k8s-work-10 # Thor
     ip: 10.20.67.13
     role: worker
