@@ -18,6 +18,7 @@ resources:
   - ./runtimeclass/nvidia-runtimeclass.yaml
   - ./priorityclasses/priorityclasses.yaml
   - ./priorityclasses/admission-policy.yaml
+  - ./amd-gpu-device-plugin/ks.yaml
   - ./nvidia-device-plugin/ks.yaml
   - ./nvidia-dcgm-exporter/ks.yaml
   - ./multus/ks.yaml

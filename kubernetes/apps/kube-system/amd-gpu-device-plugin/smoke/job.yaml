@@ -1,0 +1,111 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: amd-gpu-hip-smoke-v1
+  labels:
+    app.kubernetes.io/name: amd-gpu-hip-smoke
+spec:
+  # Retain the completed Job so Flux does not rerun it on reconciliation.
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: amd-gpu-hip-smoke
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: k8s-work-8
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hip
+          image: docker.io/rocm/dev-ubuntu-24.04:7.2.1@sha256:fe29799baf7b8db986a707110c15579dc0fb6e39d48973fbb82dfc33a0c7e179
+          imagePullPolicy: IfNotPresent
+          workingDir: /tmp
+          env:
+            - name: HOME
+              value: /tmp
+          command: ["/bin/bash", "-euc"]
+          args:
+            - |
+              cat > smoke.hip <<'HIP'
+              #include <hip/hip_runtime.h>
+              #include <cstdio>
+              #include <cstdlib>
+              #include <cstring>
+
+              static void require(hipError_t status, const char *operation) {
+                if (status != hipSuccess) {
+                  std::fprintf(stderr, "%s: %s\n", operation, hipGetErrorString(status));
+                  std::exit(EXIT_FAILURE);
+                }
+              }
+
+              __global__ void square(int input, int *output) {
+                *output = input * input;
+              }
+
+              int main() {
+                int count = 0;
+                require(hipGetDeviceCount(&count), "hipGetDeviceCount");
+                if (count != 1) {
+                  std::fprintf(stderr, "Expected one GPU, found %d\n", count);
+                  return EXIT_FAILURE;
+                }
+
+                hipDeviceProp_t properties{};
+                require(hipGetDeviceProperties(&properties, 0), "hipGetDeviceProperties");
+                if (std::strncmp(properties.gcnArchName, "gfx1100", 7) != 0 ||
+                    (properties.gcnArchName[7] != '\0' && properties.gcnArchName[7] != ':')) {
+                  std::fprintf(stderr, "Expected gfx1100, found %s\n", properties.gcnArchName);
+                  return EXIT_FAILURE;
+                }
+
+                int *device_output = nullptr;
+                int output = 0;
+                require(hipMalloc(&device_output, sizeof(output)), "hipMalloc");
+                hipLaunchKernelGGL(square, dim3(1), dim3(1), 0, 0, 7, device_output);
+                require(hipGetLastError(), "kernel launch");
+                require(hipDeviceSynchronize(), "hipDeviceSynchronize");
+                require(hipMemcpy(&output, device_output, sizeof(output), hipMemcpyDeviceToHost), "hipMemcpy");
+                require(hipFree(device_output), "hipFree");
+
+                if (output != 49) {
+                  std::fprintf(stderr, "Expected 49, got %d\n", output);
+                  return EXIT_FAILURE;
+                }
+
+                std::printf("PASS HIP kernel on %s (%s) returned %d\n",
+                            properties.name, properties.gcnArchName, output);
+                return EXIT_SUCCESS;
+              }
+              HIP
+              /opt/rocm/bin/hipcc --offload-arch=gfx1100 smoke.hip -o smoke
+              ./smoke
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+              amd.com/gpu: "1"
+            limits:
+              cpu: "2"
+              memory: 2Gi
+              amd.com/gpu: "1"
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: 256Mi
