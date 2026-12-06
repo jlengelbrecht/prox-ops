@@ -1,0 +1,4 @@
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+labels:
+  tuppr.home-operations.com/enabled: "true"
