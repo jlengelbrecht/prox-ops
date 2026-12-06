@@ -194,6 +194,7 @@ spec:
         - authentik-agentgateway
         - authentik-open-connector
         - authentik-open-flow
+        - authentik-warpgate-workload
 
     server:
       replicas: 1

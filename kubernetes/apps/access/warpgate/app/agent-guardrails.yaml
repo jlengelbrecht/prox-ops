@@ -38,7 +38,8 @@ spec:
     - name: protectedGatewayNames
       expression: >-
         ["open-connector.homelab0.org", "open-connector-mcp.homelab0.org",
-         "open-connector", "open-connector-mcp", "internal.homelab0.org", "internal"]
+         "open-connector", "open-connector-mcp", "internal.homelab0.org", "internal",
+         "authentik.homelab0.org", "*.homelab0.org", "authentik"]
     - name: oldAnnotations
       expression: 'has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
     - name: labels
@@ -63,8 +64,8 @@ spec:
         "external-secrets", "knative-serving", "kserve", "kube-system", "mcp", "network", "openbao",
         "rook-ceph", "system-upgrade", "volsync-system"])
       message: agent sessions can't change this namespace
-    # Gateway listeners are shared across namespaces. Reserve the Connector
-    # hostnames and the internal gateway's DNS target outside the protected namespaces too.
+    # Gateway listeners are shared across namespaces. Reserve Open Connector,
+    # the Authentik host used for workload tokens and the gateway DNS target.
     - expression: >-
         !(request.operation in ["CREATE", "UPDATE"]) ||
         (

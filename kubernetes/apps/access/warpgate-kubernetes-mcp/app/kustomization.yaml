@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - ./deployment.yaml
   - ./externalsecret.yaml
+  - ./workload-token.yaml
   - ./networkpolicy.yaml
   - ./service.yaml
 configMapGenerator:

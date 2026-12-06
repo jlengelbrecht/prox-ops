@@ -6,6 +6,7 @@ resources:
   - ./externalsecret.yaml
   - ./externalsecret-entra.yaml
   - ./externalsecret-warpgate.yaml
+  - ./configmap-warpgate-workload.yaml
   - ./externalsecret-openbao.yaml
   - ./externalsecret-grafana.yaml
   - ./externalsecret-discord.yaml
