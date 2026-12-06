@@ -1,0 +1,10 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./job.yaml
+  - ./networkpolicy.yaml
+configMapGenerator:
+  - name: qwen4-strata-benchmark-v1
+    files:
+      - ./benchmark.py

@@ -1,0 +1,95 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: qwen4-strata-download-v1
+spec:
+  activeDeadlineSeconds: 14400
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: qwen4-strata-download
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: k8s-work-8
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: download
+          image: docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+          command: ["/bin/sh", "-eu", "-c"]
+          args:
+            - |
+              umask 022
+              model_url=https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/e41f3637798568c4e0f7844bf14c217bbbe0f69e
+              mkdir -p /models/qwen4-strata/Strata-data/models/qwen4-35b-a3b
+              cd /models/qwen4-strata/Strata-data/models/qwen4-35b-a3b
+              mkdir -p tokenizer
+
+              check() {
+                printf '%s  %s\n' "$1" "$2" | sha256sum -c -
+              }
+
+              fetch_shard() {
+                file=$1
+                digest=$2
+                size=$3
+                partial="$file.partial"
+                if [ -f "$file" ] && check "$digest" "$file"; then
+                  return
+                fi
+
+                if [ -f "$partial" ] && [ "$(stat -c %s "$partial")" -ge "$size" ]; then
+                  if check "$digest" "$partial"; then
+                    mv -f "$partial" "$file"
+                    return
+                  fi
+                  rm -f "$partial"
+                fi
+
+                echo "Downloading $file"
+                curl --fail --silent --show-error --location \
+                  --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+                  --max-time 5400 --speed-limit 1024 --speed-time 120 \
+                  --retry 3 --retry-max-time 5400 --continue-at - \
+                  --output "$partial" "$model_url/$file?download=true"
+                if ! check "$digest" "$partial"; then
+                  rm -f "$partial"
+                  return 1
+                fi
+                mv -f "$partial" "$file"
+              }
+
+              while read -r file digest size; do
+                fetch_shard "$file" "$digest" "$size"
+              done <<'FILES'
+              Qwen4-35B-A3B-Balanced.strata 8f2ee55fe78b42653909e2d21caa8a120e7e9cf055b4af30506b2beca1340be7 22636199936
+              Qwen4-35B-A3B-Ultra.strata 63c6473c4e561457590e9b209ad6b0366011a60fdec12f6d74781e2bb2205438 28078309376
+              Qwen4-35B-A3B-PLE-Q4.gguf 2d98fe1c307fa80497dfc5e10ac47afddee0154a210f420431fe51831cda2c60 11520226288
+              tokenizer/tokenizer.json acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e 13305274
+              tokenizer/tokenizer_config.json 316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9 8645
+              tokenizer/chat_template.jinja 33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0 11897
+              tokenizer/generation_config.json fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc 201
+              tokenizer/tiktoken.model 0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315 4827458
+              FILES
+          resources:
+            requests: {cpu: 250m, memory: 32Mi}
+            limits: {cpu: "2", memory: 512Mi}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: qwen4-local-models
