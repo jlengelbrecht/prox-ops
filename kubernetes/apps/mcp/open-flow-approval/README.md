@@ -148,9 +148,11 @@ expires after five minutes and carries no LiteLLM credential.
    from the checked-in template, and publish it. Keep the workflow ID,
    webhook authentication, channel, and bot credentials. Wait for the
    GitOps deployment and the optional ExternalSecret to be ready.
-3. Resync the existing `approval_relay` registration and grant only
-   `approval_relay.qwen4_key_handoff` to the intended Omarchy runtime.
-   Preserve the direct AI-Access denial and leave other grants in place.
+3. Before resyncing the existing `approval_relay` registration, check other
+   runtime policies for wildcard or unrestricted grants that could admit
+   the new action. Keep those runtimes outside the new action. After sync,
+   grant only `approval_relay.qwen4_key_handoff` to the intended Omarchy
+   runtime. Preserve the direct AI-Access denial and the other grants.
 4. Use `phase: request` with a fresh `idempotency_token` UUID. Poll
    `phase: status` using its `request_id` and `receipt_token`. After the
    Discord vote, call `phase: redeem` with those same receipt fields.
