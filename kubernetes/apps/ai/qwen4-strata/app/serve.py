@@ -32,6 +32,15 @@ def ready():
         return False
 
 
+def launch_is_running(output):
+    # Strata prints a JSON object first, then human-readable launch summaries.
+    status, _ = json.JSONDecoder().raw_decode(output.lstrip())
+    return any(
+        launch["profile"] == f"launch-{MODEL_ID}" and launch["state"] in {"ready", "starting"}
+        for launch in status["running"]
+    )
+
+
 def serve():
     if PACK not in ("balanced", "ultra"):
         raise SystemExit("Unsupported Qwen4 pack.")
@@ -72,7 +81,7 @@ def serve():
                 [STRATA, "launch", "--status", "--output", "json"],
                 capture_output=True, text=True, timeout=15, check=True,
             )
-            if json.loads(status.stdout)["state"] != "ready":
+            if not launch_is_running(status.stdout):
                 raise SystemExit("Strata server exited.")
             for _ in range(10):
                 if stopping:
