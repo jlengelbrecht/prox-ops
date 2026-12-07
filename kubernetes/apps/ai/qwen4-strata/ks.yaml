@@ -13,7 +13,7 @@ spec:
     - name: amd-gpu-device-plugin
       namespace: kube-system
     - name: kserve
-      namespace: flux-system
+      namespace: ai
     - name: external-secrets-operator
       namespace: flux-system
   sourceRef:
