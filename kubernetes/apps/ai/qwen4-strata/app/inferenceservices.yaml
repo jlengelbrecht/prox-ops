@@ -1,0 +1,165 @@
+---
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qwen4-balanced
+  labels:
+    networking.knative.dev/visibility: cluster-local
+spec:
+  predictor:
+    # Both predictors request the same single allocatable GPU. Once the warm
+    # predictor scales to zero, Kubernetes can schedule the other one.
+    minReplicas: 0
+    maxReplicas: 1
+    containerConcurrency: 1
+    # Includes cold start and the measured ~23 minute near-1M prefill.
+    timeout: 3600
+    annotations:
+      autoscaling.knative.dev/initial-scale: "0"
+      autoscaling.knative.dev/window: "60s"
+      autoscaling.knative.dev/scale-to-zero-pod-retention-period: "60s"
+      serving.knative.dev/progress-deadline: "20m"
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    nodeSelector:
+      kubernetes.io/hostname: k8s-work-8
+    securityContext:
+      seccompProfile:
+        type: RuntimeDefault
+    containers:
+      - name: kserve-container
+        image: ghcr.io/niko1221/strata:0.2.28-rocm-gfx110x@sha256:039726a88d1b733503743cd6d15ee0cebcffa6180c5edaa1748aef875bb05eb7
+        command: ["/usr/bin/tini", "--", "/opt/strata/terminal/python/bin/python3", "-I", "/run/qwen4/serve.py"]
+        env:
+          - name: QWEN4_PACK
+            value: balanced
+          - name: HOME
+            value: /data/home
+          - name: XDG_STATE_HOME
+            value: /data/state
+          - name: STRATA_LAUNCH_PRESET_DIR
+            value: /data/presets
+          - name: STRATA_LAUNCH_KEY
+            valueFrom:
+              secretKeyRef:
+                name: qwen4-strata-backend
+                key: password
+        ports:
+          - {name: http1, containerPort: 8080}
+        readinessProbe:
+          exec:
+            command: ["/opt/strata/terminal/python/bin/python3", "-I", "/run/qwen4/serve.py", "--ready"]
+          periodSeconds: 10
+          timeoutSeconds: 5
+        resources:
+          requests: {cpu: "8", memory: 32Gi, amd.com/gpu: "1"}
+          limits: {cpu: "24", memory: 80Gi, amd.com/gpu: "1"}
+        securityContext:
+          runAsUser: 0
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+            add: [IPC_LOCK]
+        volumeMounts:
+          - name: models
+            mountPath: /models
+            subPath: qwen4-strata/Strata-data/models/qwen4-35b-a3b
+            readOnly: true
+          - name: state
+            mountPath: /data
+          - name: launcher
+            mountPath: /run/qwen4
+            readOnly: true
+    volumes:
+      - name: models
+        persistentVolumeClaim:
+          claimName: qwen4-local-models
+          readOnly: true
+      - name: state
+        emptyDir:
+          medium: Memory
+          sizeLimit: 512Mi
+      - name: launcher
+        configMap:
+          name: qwen4-strata-server
+---
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qwen4-ultra
+  labels:
+    networking.knative.dev/visibility: cluster-local
+spec:
+  predictor:
+    minReplicas: 0
+    maxReplicas: 1
+    containerConcurrency: 1
+    timeout: 3600
+    annotations:
+      autoscaling.knative.dev/initial-scale: "0"
+      autoscaling.knative.dev/window: "60s"
+      autoscaling.knative.dev/scale-to-zero-pod-retention-period: "60s"
+      serving.knative.dev/progress-deadline: "20m"
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    nodeSelector:
+      kubernetes.io/hostname: k8s-work-8
+    securityContext:
+      seccompProfile:
+        type: RuntimeDefault
+    containers:
+      - name: kserve-container
+        image: ghcr.io/niko1221/strata:0.2.28-rocm-gfx110x@sha256:039726a88d1b733503743cd6d15ee0cebcffa6180c5edaa1748aef875bb05eb7
+        command: ["/usr/bin/tini", "--", "/opt/strata/terminal/python/bin/python3", "-I", "/run/qwen4/serve.py"]
+        env:
+          - name: QWEN4_PACK
+            value: ultra
+          - name: HOME
+            value: /data/home
+          - name: XDG_STATE_HOME
+            value: /data/state
+          - name: STRATA_LAUNCH_PRESET_DIR
+            value: /data/presets
+          - name: STRATA_LAUNCH_KEY
+            valueFrom:
+              secretKeyRef:
+                name: qwen4-strata-backend
+                key: password
+        ports:
+          - {name: http1, containerPort: 8080}
+        readinessProbe:
+          exec:
+            command: ["/opt/strata/terminal/python/bin/python3", "-I", "/run/qwen4/serve.py", "--ready"]
+          periodSeconds: 10
+          timeoutSeconds: 5
+        resources:
+          requests: {cpu: "8", memory: 32Gi, amd.com/gpu: "1"}
+          limits: {cpu: "24", memory: 80Gi, amd.com/gpu: "1"}
+        securityContext:
+          runAsUser: 0
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+            add: [IPC_LOCK]
+        volumeMounts:
+          - name: models
+            mountPath: /models
+            subPath: qwen4-strata/Strata-data/models/qwen4-35b-a3b
+            readOnly: true
+          - name: state
+            mountPath: /data
+          - name: launcher
+            mountPath: /run/qwen4
+            readOnly: true
+    volumes:
+      - name: models
+        persistentVolumeClaim:
+          claimName: qwen4-local-models
+          readOnly: true
+      - name: state
+        emptyDir:
+          medium: Memory
+          sizeLimit: 512Mi
+      - name: launcher
+        configMap:
+          name: qwen4-strata-server

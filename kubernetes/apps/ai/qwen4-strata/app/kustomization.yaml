@@ -1,0 +1,13 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./backend-key.yaml
+  - ./inferenceservices.yaml
+  - ./networkpolicy.yaml
+configMapGenerator:
+  - name: qwen4-strata-server
+    files:
+      - ./serve.py
+configurations:
+  - ./kustomizeconfig.yaml

@@ -109,7 +109,7 @@ spec:
       security.homelab/network: "Internal + external API via envoy-internal"
       security.homelab/purpose: "OpenAI-compatible API gateway for Ollama"
       # Restart pods when any ExternalSecret-backed secret is updated
-      secret.reloader.stakater.com/reload: "litellm-masterkey,litellm-oidc,litellm-openai,litellm-n8n-mcp,firecrawl-secrets,litellm-valkey,litellm-lakera,litellm-langfuse,litellm-deepseek"
+      secret.reloader.stakater.com/reload: "litellm-masterkey,litellm-oidc,litellm-openai,litellm-n8n-mcp,firecrawl-secrets,litellm-valkey,litellm-lakera,litellm-langfuse,litellm-deepseek,qwen4-strata-backend"
       # config.yaml is mounted via subPath (see proxyConfigMap below), so it does NOT
       # auto-propagate or auto-restart on ConfigMap changes by default. Reloader watches
       # the litellm-config ConfigMap and restarts the pod whenever it changes.
@@ -277,6 +277,11 @@ spec:
           secretKeyRef:
             name: litellm-deepseek
             key: API_KEY
+      - name: QWEN4_STRATA_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: qwen4-strata-backend
+            key: password
       - name: LANGFUSE_OTEL_HOST
         value: "http://langfuse-web.ai.svc.cluster.local:3000"
       # EPIC-022: Lakera AI API key for UI-managed guardrails
