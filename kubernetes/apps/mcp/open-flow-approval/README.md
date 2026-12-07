@@ -128,41 +128,38 @@ For rollback, restore the former Service selectors and network policies as a
 single GitOps change and resync the three catalogs to their original shapes.
 The n8n workflow still supports the original vault-name request.
 
-## Qwen4 test key handoff
+## AI-Access vault reads through Discord
 
-The optional `approval_relay.qwen4_key_handoff` action uses the same Discord
-poll and designated voter. The poll authorizes a single read of
-`AI-Access/litellm-qwen4-test`; callers supply neither a vault nor an item ID.
-The relay checks the configured UUIDs, item title and concealed `api-key`
-field. It claims the receipt in SQLite before making the provider request.
-A lost, failed or expired redemption requires a fresh vote. The receipt
-expires after five minutes and carries no LiteLLM credential.
+The optional `approval_relay.ai_access_read` action reuses the Discord poll and
+designated voter. An approved receipt authorizes read-only access to items and
+attachments in the bound AI-Access vault for five minutes. Each read checks the
+receipt and expiry. Callers supply item and file IDs, and the relay supplies
+the vault ID. A single provider response is limited to 1 MiB.
 
-1. In Automation, provision `qwen4-discord-key-handoff` with `VAULT_ID` and
-   `ITEM_ID` for the exact existing item, and `CONNECT_TOKEN` for a dedicated
-   read-only 1Password Connect credential scoped to AI-Access. Keep the
-   LiteLLM virtual key in AI-Access with only `qwen4-balanced` and `qwen4-ultra`
-   allowed and its own short expiry. The optional settings enable this tool
-   without changing the existing direct Homelab connection denial.
-2. Update only **Build fixed approval poll** in the deployed n8n approval flow
+1. In Automation, provision `ai-access-discord-read` with the exact AI-Access
+   `VAULT_ID` and a dedicated read-only 1Password Connect `CONNECT_TOKEN`
+   restricted to that vault. The optional settings enable the relay action
+   while retaining the existing direct Homelab connection denial.
+2. Update **Build fixed approval poll** in the deployed n8n approval flow
    from the checked-in template, and publish it. Keep the workflow ID,
    webhook authentication, channel, and bot credentials. Wait for the
    GitOps deployment and the optional ExternalSecret to be ready.
 3. Before resyncing the existing `approval_relay` registration, check other
    runtime policies for wildcard or unrestricted grants that could admit
    the new action. Keep those runtimes outside the new action. After sync,
-   grant only `approval_relay.qwen4_key_handoff` to the intended Omarchy
+   grant only `approval_relay.ai_access_read` to the intended Omarchy
    runtime. Preserve the direct AI-Access denial and the other grants.
-4. Use `phase: request` with a fresh `idempotency_token` UUID. Poll
-   `phase: status` using its `request_id` and `receipt_token`. After the
-   Discord vote, call `phase: redeem` with those same receipt fields.
-   Consume `litellm_token` only in the local client process. The structured
-   token field is redacted by Open Connector v1.11's audit summarizer.
-   Keep it out of stdout, logs, prompts, and command arguments.
-5. Test rejection, expiration, and replay denial with a disposable key.
-   Then test both aliases sequentially. The Discord deadline limits the
-   handoff; the LiteLLM key's expiry governs how long it can be used.
+4. Use `phase: request` with a fresh `idempotency_token` UUID, then poll
+   `phase: status` using the returned `request_id` and `receipt_token`.
+   After the Discord vote, use those receipt fields with `phase: list_items`,
+   `phase: get_item` plus an `item_id`, or `phase: get_file` plus an
+   `item_id` and `file_id`. Consume the structured `vault_read_secret`
+   result only in the local client process. Open Connector v1.11 redacts
+   that field in audits. Keep the values out of stdout, logs, prompts, and
+   command arguments.
+5. Test that reads work on different items under the same approved lease.
+   Verify pending, rejected, expired, and cross-scope receipts cannot read.
 
-To disable the tool, revoke its action grant and remove the consented item
-binding and dedicated Connect credential. Resync the relay catalog after
-the configuration is removed.
+To disable the tool, revoke its action grant and remove the dedicated
+AI-Access read credential. Resync the relay catalog after the configuration
+is removed.

@@ -223,7 +223,7 @@ class DiscordLeaseTests(unittest.TestCase):
         self.assertTrue(ACTIONS.isdisjoint(tools))
 
 
-class Qwen4HandoffTests(unittest.TestCase):
+class VaultReadTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -232,13 +232,13 @@ class Qwen4HandoffTests(unittest.TestCase):
                                  connection_id="fixture", receipt_key="fixture")
         self.poll = relay.DiscordPoll(webhook_token="fixture", bot_token="fixture",
                                      channel_id=CHANNEL_ID, bot_id=BOT_ID, approver_id=APPROVER_ID)
-        self.release = relay.Qwen4KeyHandoff(self.store, self.poll, vault_id="a" * 26,
-                                            item_id="b" * 26, connect_token="fixture", context=object())
-        request = self.release.call({"phase": "request", "idempotency_token": str(uuid.uuid4())})
-        self.args = {"phase": "redeem", "request_id": request["request_id"],
-                     "receipt_token": request["receipt_token"]}
-        self.item = {"id": "b" * 26, "vault": {"id": "a" * 26}, "title": "litellm-qwen4-test",
-                     "fields": [{"label": "api-key", "type": "CONCEALED", "value": "sk-fixture-only-000"}]}
+        self.access = relay.VaultReadAccess(self.store, self.poll, vault_id="a" * 26,
+                                            connect_token="fixture", context=object())
+        request = self.access.call({"phase": "request", "idempotency_token": str(uuid.uuid4())})
+        self.args = {"request_id": request["request_id"], "receipt_token": request["receipt_token"]}
+        self.item_id = "b" * 26
+        self.item = {"id": self.item_id, "vault": {"id": "a" * 26}, "title": "example",
+                     "fields": [{"label": "credential", "type": "CONCEALED", "value": "synthetic"}]}
 
     def decide(self, decision, expiry):
         with self.store.connect() as db:
@@ -251,39 +251,54 @@ class Qwen4HandoffTests(unittest.TestCase):
                                      ("approved", self.clock() - 1)):
                 self.decide(decision, expiry)
                 with self.assertRaises(relay.RequestError):
-                    self.release.call(self.args)
+                    self.access.call({**self.args, "phase": "list_items"})
             self.decide("approved", self.clock() + 60)
             with self.assertRaises(relay.RequestError):
-                self.release.call({**self.args, "receipt_token": "other"})
+                self.access.call({**self.args, "phase": "list_items", "receipt_token": "other"})
             get.assert_not_called()
 
-    def test_one_exact_read_and_no_replay(self):
+    def test_approved_receipt_reads_more_than_one_item(self):
         self.decide("approved", self.clock() + 60)
-        with patch.object(relay, "request_json", return_value=self.item) as get:
-            self.assertEqual(self.release.call(self.args), {"litellm_token": "sk-fixture-only-000"})
-            self.assertEqual(
-                get.call_args.args[0].full_url,
-                f"https://onepassword-connect:8443/v1/vaults/{'a' * 26}/items/{'b' * 26}",
-            )
-            with self.assertRaisesRegex(relay.RequestError, "already redeemed"):
-                self.release.call(self.args)
-            get.assert_called_once()
-        with self.store.connect() as db:
-            self.assertEqual(set(db.execute("SELECT * FROM discord_key_redemptions").fetchone().keys()),
-                             {"id", "expires_at"})
+        other = {**self.item, "id": "c" * 26, "title": "another"}
+        with patch.object(relay, "request_json", side_effect=[[self.item, other], self.item, other]) as get:
+            self.assertEqual(self.access.call({**self.args, "phase": "list_items"}),
+                             {"vault_read_secret": {"items": [self.item, other]}})
+            for item in (self.item, other):
+                self.assertEqual(self.access.call({**self.args, "phase": "get_item", "item_id": item["id"]}),
+                                 {"vault_read_secret": {"item": item}})
+                self.assertEqual(get.call_args.args[0].full_url,
+                                 f"https://onepassword-connect:8443/v1/vaults/{'a' * 26}/items/{item['id']}")
 
-    def test_provider_mismatch_and_ambiguous_fields_fail_closed(self):
+    def test_cross_vault_overrides_and_path_injection_are_denied(self):
         self.decide("approved", self.clock() + 60)
-        self.item["fields"] *= 2
-        with patch.object(relay, "request_json", return_value=self.item) as get:
-            with self.assertRaisesRegex(relay.RequestError, "concealed"):
-                self.release.call(self.args)
-            with self.assertRaisesRegex(relay.RequestError, "already redeemed"):
-                self.release.call(self.args)
-            get.assert_called_once()
+        with patch.object(relay, "request_json") as get:
+            for params in ({"vault_id": "c" * 26}, {"item_id": "../items"},
+                           {"item_id": self.item_id, "method": "POST"}):
+                with self.assertRaises(relay.RequestError):
+                    self.access.call({**self.args, "phase": "get_item", **params})
+            get.assert_not_called()
+            get.return_value = {**self.item, "vault": {"id": "c" * 26}}
+            with self.assertRaisesRegex(relay.RequestError, "identity"):
+                self.access.call({**self.args, "phase": "get_item", "item_id": self.item_id})
 
-    def test_vote_names_exact_item_and_scope(self):
+    def test_attachment_is_protected_and_read_requires_unexpired_receipt(self):
+        self.decide("approved", self.clock() + 60)
+        args = {**self.args, "phase": "get_file", "item_id": self.item_id, "file_id": "d" * 26}
+        with patch.object(relay, "request_body", return_value=b"fixture") as fetch:
+            self.assertEqual(self.access.call(args), {"vault_read_secret": {"file_base64": "Zml4dHVyZQ=="}})
+            self.assertTrue(fetch.call_args.args[0].full_url.endswith(f"/files/{'d' * 26}/content"))
+            self.decide("approved", self.clock() - 1)
+            with self.assertRaises(relay.RequestError):
+                self.access.call(args)
+            fetch.assert_called_once()
+
+    def test_vote_and_receipt_are_vault_scoped(self):
+        metadata = relay.TimedAccess(self.store, self.poll)
+        grant = metadata.submit(relay.TIMED_SCOPE, str(uuid.uuid4()))
+        with self.assertRaises(relay.RequestError):
+            self.access.call({"phase": "list_items", "request_id": grant["request_id"],
+                              "receipt_token": grant["receipt_token"]})
         message = self.poll.question({"id": self.args["request_id"], "deadline": self.clock(),
-                                      "scope": relay.QWEN4_SCOPE})
-        self.assertTrue(message.startswith("Allow one read of the AI-Access litellm-qwen4-test key for 5 minutes?"))
-        self.assertEqual(relay.qwen4_tool()["name"], "qwen4_key_handoff")
+                                      "scope": relay.VAULT_READ_SCOPE})
+        self.assertTrue(message.startswith("Allow read-only access to items in the AI-Access vault for 5 minutes?"))
+        self.assertEqual(relay.vault_read_tool()["name"], "ai_access_read")

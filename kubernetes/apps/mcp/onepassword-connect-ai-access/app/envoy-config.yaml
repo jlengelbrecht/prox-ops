@@ -4,12 +4,12 @@ metadata:
   name: onepassword-connect-ai-access-envoy-config
 data:
   envoy.yaml: |
-    # The item route contains two fixed-length IDs and compiles to 126 RE2 instructions.
+    # Item and attachment routes use fixed-length Connect IDs.
     layered_runtime:
       layers:
         - name: static
           static_layer:
-            re2.max_program_size.error_level: 150
+            re2.max_program_size.error_level: 220
     static_resources:
       listeners:
         - name: ai_access
@@ -87,6 +87,12 @@ data:
                               decorator: {operation: onepassword.get_item, propagate: false}
                               match:
                                 safe_regex: {regex: '/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}'}
+                                headers: [{name: ":method", string_match: {exact: GET}}]
+                              route: {cluster: connect}
+                            - name: get_item_file
+                              decorator: {operation: onepassword.get_item_file, propagate: false}
+                              match:
+                                safe_regex: {regex: '/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}/files/[a-z0-9]{26}/content'}
                                 headers: [{name: ":method", string_match: {exact: GET}}]
                               route: {cluster: connect}
                             - name: denied

@@ -1,5 +1,6 @@
 """Small, fail-closed approval relay. Only fixed operations in OPERATIONS are admitted."""
 import argparse
+import base64
 import hashlib
 import copy
 import hmac
@@ -23,10 +24,8 @@ FILTER_NAME = "__approval_probe_no_such_vault__"
 AI_ACCESS_VAULT = "AI-Access"
 TIMED_OPERATION = "homelab_list_ai_access_vault"
 TIMED_SCOPE = "homelab_vault_metadata"
-QWEN4_SCOPE = "homelab_qwen4_key"
-QWEN4_TOOL = "qwen4_key_handoff"
-QWEN4_ITEM = "litellm-qwen4-test"
-QWEN4_FIELD = "api-key"
+VAULT_READ_SCOPE = "homelab_ai_access_read"
+VAULT_READ_TOOL = "ai_access_read"
 ACCESS_SECONDS = 300
 POLL_CHECK_SECONDS = 10
 POLL_POST_RETRY_SECONDS = 60
@@ -382,6 +381,11 @@ def post_json(url, token, payload, *, idempotency_key, connection_id=None, timeo
 
 
 def request_json(req, timeout, *, context=None):
+    raw = request_body(req, timeout, context=context)
+    return json.loads(raw) if raw else {}
+
+
+def request_body(req, timeout, *, context=None):
     opener = urllib.request.build_opener(
         NoRedirect(), urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context)
     )
@@ -391,7 +395,7 @@ def request_json(req, timeout, *, context=None):
         raw = response.read(1_048_577)
         if len(raw) > 1_048_576:
             raise RuntimeError("upstream response too large")
-        return json.loads(raw) if raw else {}
+        return raw
 
 
 class DiscordPoll:
@@ -407,8 +411,8 @@ class DiscordPoll:
         scope = row.get("scope", TIMED_SCOPE)
         if scope == TIMED_SCOPE:
             action = "reading the AI-Access vault name"
-        elif scope == QWEN4_SCOPE:
-            action = f"one read of the AI-Access {QWEN4_ITEM} key"
+        elif scope == VAULT_READ_SCOPE:
+            action = "read-only access to items in the AI-Access vault"
         else:
             action = f"access to the {PRIVILEGED_MCP[scope][0]} MCP connection"
         return f"Allow {action} for 5 minutes? Request {row['id']}. Vote before {deadline}."
@@ -590,72 +594,81 @@ class TimedAccess:
             return
 
 
-class Qwen4KeyHandoff:
-    def __init__(self, store, poll, *, vault_id, item_id, connect_token, context):
-        if not all(isinstance(value, str) and re.fullmatch(r"[a-z0-9]{26}", value)
-                   for value in (vault_id, item_id)):
-            raise ValueError("invalid Qwen4 item binding")
-        self.store, self.vault_id, self.item_id = store, vault_id, item_id
+def connect_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-z0-9]{26}", value) is not None
+
+
+class VaultReadAccess:
+    def __init__(self, store, poll, *, vault_id, connect_token, context):
+        if not connect_id(vault_id):
+            raise ValueError("invalid AI-Access vault binding")
+        self.store, self.vault_id = store, vault_id
         self.connect_token, self.context = connect_token, context
-        self.window = TimedAccess(store, poll, scope=QWEN4_SCOPE, operation={
-            "vault_id": vault_id, "item_id": item_id, "title": QWEN4_ITEM, "field": QWEN4_FIELD,
+        self.window = TimedAccess(store, poll, scope=VAULT_READ_SCOPE, operation={
+            "vault_id": vault_id, "operations": ["list_items", "get_item", "get_file"],
         })
-        with store.connect() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS discord_key_redemptions "
-                       "(id TEXT PRIMARY KEY, expires_at REAL NOT NULL)")
 
     def call(self, args):
         phase = args.get("phase")
+        receipt = {"phase", "request_id", "receipt_token"}
         if phase == "request" and set(args) == {"phase", "idempotency_token"}:
-            return self.window.submit(QWEN4_SCOPE, args["idempotency_token"])
-        if phase in ("status", "redeem") and set(args) == {"phase", "request_id", "receipt_token"}:
-            access = self.window.status(args["request_id"], args["receipt_token"])
-            if phase == "status":
-                return access
-            return self.redeem(access)
-        raise RequestError("invalid Qwen4 key handoff arguments")
+            return self.window.submit(VAULT_READ_SCOPE, args["idempotency_token"])
+        if phase == "status" and set(args) == receipt:
+            return self.window.status(args["request_id"], args["receipt_token"])
+        if phase == "list_items" and set(args) == receipt:
+            path = "items"
+        elif phase == "get_item" and set(args) == receipt | {"item_id"} and connect_id(args["item_id"]):
+            path = "items/" + args["item_id"]
+        elif (phase == "get_file" and set(args) == receipt | {"item_id", "file_id"}
+              and connect_id(args["item_id"]) and connect_id(args["file_id"])):
+            path = f"items/{args['item_id']}/files/{args['file_id']}/content"
+        else:
+            raise RequestError("invalid AI-Access read arguments")
 
-    def redeem(self, access):
-        now = self.store.clock()
-        if access["decision"] != "approved" or access["expires_at"] <= now:
-            raise RequestError("Qwen4 key approval is not active")
-        with self.store.connect() as db:
-            db.execute("DELETE FROM discord_key_redemptions WHERE expires_at<=?", (now,))
-            claim = db.execute("INSERT OR IGNORE INTO discord_key_redemptions VALUES (?, ?)",
-                               (access["request_id"], access["expires_at"]))
-            if claim.rowcount != 1:
-                raise RequestError("Qwen4 key approval was already redeemed")
-
-        url = f"https://onepassword-connect:8443/v1/vaults/{self.vault_id}/items/{self.item_id}"
-        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.connect_token}"})
-        remaining = access["expires_at"] - self.store.clock()
+        approval = self.window.status(args["request_id"], args["receipt_token"])
+        if approval["decision"] != "approved":
+            raise RequestError("AI-Access approval is not active")
+        remaining = approval["expires_at"] - self.store.clock()
         if remaining <= 0:
-            raise RequestError("Qwen4 key approval expired")
-        item = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
-        if self.store.clock() >= access["expires_at"]:
-            raise RequestError("Qwen4 key approval expired")
-        if (item.get("id") != self.item_id or item.get("title") != QWEN4_ITEM
-                or item.get("vault", {}).get("id") != self.vault_id):
-            raise RequestError("Qwen4 item failed identity verification")
-        fields = [field for field in item["fields"]
-                  if field.get("label") == QWEN4_FIELD and field.get("type") == "CONCEALED"]
-        token = fields[0].get("value") if len(fields) == 1 else None
-        if not isinstance(token, str) or not re.fullmatch(r"sk-[A-Za-z0-9_-]{12,192}", token):
-            raise RequestError("Qwen4 item has no usable concealed API key")
-        # Open Connector v1.11 redacts token-named fields in its audit summary.
-        return {"litellm_token": token}
+            raise RequestError("AI-Access approval expired")
+        request = urllib.request.Request(
+            f"https://onepassword-connect:8443/v1/vaults/{self.vault_id}/{path}",
+            headers={"Authorization": f"Bearer {self.connect_token}"},
+        )
+        if phase == "get_file":
+            raw = request_body(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+            protected = {"file_base64": base64.b64encode(raw).decode("ascii")}
+        else:
+            result = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+            if phase == "list_items":
+                if not isinstance(result, list) or any(
+                    item.get("vault", {}).get("id") != self.vault_id for item in result
+                ):
+                    raise RequestError("AI-Access item list failed identity verification")
+                protected = {"items": result}
+            else:
+                if (result.get("id") != args["item_id"]
+                        or result.get("vault", {}).get("id") != self.vault_id):
+                    raise RequestError("AI-Access item failed identity verification")
+                protected = {"item": result}
+        if self.store.clock() >= approval["expires_at"]:
+            raise RequestError("AI-Access approval expired")
+        # Open Connector v1.11 redacts the entire secret-named field in its audit summary.
+        return {"vault_read_secret": protected}
 
 
-def qwen4_tool():
+def vault_read_tool():
     return {
-        "name": QWEN4_TOOL,
-        "description": "Request Discord approval, check it, or redeem one read of the scoped Qwen4 test key.",
+        "name": VAULT_READ_TOOL,
+        "description": "Request Discord approval, check the lease, or read items and attachments in AI-Access.",
         "inputSchema": {
             "type": "object", "properties": {
-                "phase": {"type": "string", "enum": ["request", "status", "redeem"]},
+                "phase": {"type": "string", "enum": ["request", "status", "list_items", "get_item", "get_file"]},
                 "idempotency_token": {"type": "string", "format": "uuid"},
                 "request_id": {"type": "string", "format": "uuid"},
                 "receipt_token": {"type": "string"},
+                "item_id": {"type": "string", "pattern": "^[a-z0-9]{26}$"},
+                "file_id": {"type": "string", "pattern": "^[a-z0-9]{26}$"},
             },
             "required": ["phase"], "additionalProperties": False,
         },
@@ -663,10 +676,10 @@ def qwen4_tool():
 
 
 class Relay:
-    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None, qwen4=None):
+    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None, vault_read=None):
         self.store, self.flow_url, self.flow_token = store, flow_url, flow_token
         self.connector_url, self.connector_token = connector_url, connector_token
-        self.timed, self.qwen4 = timed, qwen4
+        self.timed, self.vault_read = timed, vault_read
 
     def read_within_window(self, request_id, receipt):
         access = self.timed.status(request_id, receipt)
@@ -798,10 +811,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def timed_call(self, name, args):
         relay = self.server.relay
-        if name == QWEN4_TOOL:
-            if relay.qwen4 is None:
-                raise RequestError("Qwen4 key handoff is unavailable")
-            return relay.qwen4.call(args)
+        if name == VAULT_READ_TOOL:
+            if relay.vault_read is None:
+                raise RequestError("AI-Access vault reads are unavailable")
+            return relay.vault_read.call(args)
         if relay.timed is None:
             raise RequestError("timed approval unavailable")
         if name == "request_timed_access" and set(args) == {"scope", "idempotency_token"}:
@@ -837,8 +850,8 @@ class Handler(BaseHTTPRequestHandler):
                              "required": ["request_id", "receipt_token"], "additionalProperties": False}}]}
                     if self.server.relay.timed is not None:
                         result["tools"].extend(timed_tools())
-                    if self.server.relay.qwen4 is not None:
-                        result["tools"].append(qwen4_tool())
+                    if self.server.relay.vault_read is not None:
+                        result["tools"].append(vault_read_tool())
                 elif method == "tools/call":
                     params = body.get("params", {})
                     args = params.get("arguments", {})
@@ -895,7 +908,7 @@ def main():
     }
     config = {key: os.environ.get(variable) for key, variable in fields.items()}
     timed = None
-    qwen4 = None
+    vault_read = None
     privileged_windows = {}
     if all(config.values()):
         try:
@@ -906,16 +919,16 @@ def main():
             print("Discord timed access disabled by invalid configuration", flush=True)
     elif any(config.values()):
         print("Discord timed access disabled by incomplete configuration", flush=True)
-    qwen4_config = {name: os.environ.get("QWEN4_" + name.upper())
-                    for name in ("vault_id", "item_id", "connect_token")}
-    if timed is not None and all(qwen4_config.values()):
+    vault_read_config = {name: os.environ.get("AI_ACCESS_" + name.upper())
+                    for name in ("vault_id", "connect_token")}
+    if timed is not None and all(vault_read_config.values()):
         try:
-            context = ssl.create_default_context(cafile="/run/qwen4-connect/tls.crt")
-            qwen4 = Qwen4KeyHandoff(store, discord, context=context, **qwen4_config)
+            context = ssl.create_default_context(cafile="/run/ai-access-connect/tls.crt")
+            vault_read = VaultReadAccess(store, discord, context=context, **vault_read_config)
         except (OSError, ValueError):
-            print("Qwen4 key handoff disabled by invalid configuration", flush=True)
+            print("AI-Access vault reads disabled by invalid configuration", flush=True)
     relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ["APPROVAL_BROKER_TOKEN"],
-                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed, qwen4=qwen4)
+                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed, vault_read=vault_read)
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
     server.relay = relay
     server.last_reconcile = time.monotonic()
@@ -943,8 +956,8 @@ def main():
     if timed is not None:
         threading.Thread(target=timed_loop, args=(timed,), daemon=True).start()
 
-    if qwen4 is not None:
-        threading.Thread(target=timed_loop, args=(qwen4.window,), daemon=True).start()
+    if vault_read is not None:
+        threading.Thread(target=timed_loop, args=(vault_read.window,), daemon=True).start()
 
     from privileged_mcp import PrivilegedMcp, PrivilegedMcpHandler
 
