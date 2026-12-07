@@ -32,7 +32,7 @@ wdp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(wdp)
 
 # The shipped fieldIsVisible, verbatim from the minified Plugins chunk.
-VISIBLE_FN = ("function N(e,t){return!e.when||Object.entries(e.when).every(([e,n])=>"
+VISIBLE_FN = ("function K(e,t){return!e.when||Object.entries(e.when).every(([e,n])=>"
               "{let r=t[e];return String(r??``)===String(n)})}")
 SITE = "let t=" + wdp.OLD + "}))"
 
@@ -51,18 +51,18 @@ def build_dist(root: Path, *, plugins=None, entry=None, sessions=None, index=Non
     (src / "fonts").mkdir()
     files = {
         "index.html": index if index is not None else
-        '<script type="module" crossorigin src="/assets/index-0-lwe-sG.js"></script>'
+        '<script type="module" crossorigin src="/assets/index-CGgiTKfq.js"></script>'
         '<link rel="stylesheet" href="/assets/index-Cabc1234.css">',
-        "assets/index-0-lwe-sG.js": entry if entry is not None else
-        'import"./vendor-B7eZBWFZ.js";const m=["assets/PluginsPage-tfekLiaM.js",'
-        '"assets/SessionsPage-CRM4U72X.js"];const P=()=>import(`./PluginsPage-tfekLiaM.js`);'
-        'const S=()=>import(`./SessionsPage-CRM4U72X.js`);export{P,S};',
-        "assets/PluginsPage-tfekLiaM.js": plugins if plugins is not None else
-        'import{a}from"./vendor-B7eZBWFZ.js";' + VISIBLE_FN + "function save(W,H){return Object.fromEntries("
-        "Object.entries(W).filter(([e])=>{" + SITE + "}function setup(W,H){return Object.fromEntries("
-        "Object.entries(W).filter(([e])=>{" + SITE + "}export{save,setup};",
-        "assets/SessionsPage-CRM4U72X.js": sessions if sessions is not None else
-        'import{P}from"./index-0-lwe-sG.js";export const s=P;',
+        "assets/index-CGgiTKfq.js": entry if entry is not None else
+        'import"./vendor-B7eZBWFZ.js";const m=["assets/PluginsPage-DbQ7TUoH.js",'
+        '"assets/SessionsPage-DxeemZ1G.js"];const P=()=>import(`./PluginsPage-DbQ7TUoH.js`);'
+        'const S=()=>import(`./SessionsPage-DxeemZ1G.js`);export{P,S};',
+        "assets/PluginsPage-DbQ7TUoH.js": plugins if plugins is not None else
+        'import{a}from"./vendor-B7eZBWFZ.js";' + VISIBLE_FN + "function save(pe,de){return Object.fromEntries("
+        "Object.entries(pe).filter(([e])=>{" + SITE + "}function setup(pe,de){return Object.fromEntries("
+        "Object.entries(pe).filter(([e])=>{" + SITE + "}export{save,setup};",
+        "assets/SessionsPage-DxeemZ1G.js": sessions if sessions is not None else
+        'import{P}from"./index-CGgiTKfq.js";export const s=P;',
         "assets/vendor-B7eZBWFZ.js": "export const a=1;",
         "assets/index-Cabc1234.css": "@font-face{src:url(./inter-AbCdEfGh.woff2)}body{margin:0}",
         "assets/inter-AbCdEfGh.woff2": b"\x00binary\xff",
@@ -84,6 +84,15 @@ def pin(monkeypatch, src: Path, patched_sha=None):
 
 @pytest.fixture
 def dist(tmp_path, monkeypatch):
+    # Use the small synthetic graph independently of the real bundle graph.
+    synthetic_pins = dict.fromkeys((wdp.TARGET, wdp.ENTRY, wdp.SESSIONS, wdp.INDEX_HTML))
+    monkeypatch.setattr(wdp, "PINNED_SHA256", synthetic_pins)
+    monkeypatch.setattr(wdp, "REFS", {
+        wdp.TARGET: {wdp.ENTRY: 2},
+        wdp.ENTRY: {wdp.INDEX_HTML: 1, wdp.SESSIONS: 1},
+        wdp.SESSIONS: {wdp.ENTRY: 2},
+    })
+    monkeypatch.setattr(wdp, "RENAMED", (wdp.TARGET, wdp.ENTRY, wdp.SESSIONS))
     src = build_dist(tmp_path)
     pin(monkeypatch, src)
     root = tmp_path / "web-dist"
@@ -132,8 +141,8 @@ def test_applied_renames_cascade_and_keeps_everything_else(dist, capsys):
             refs = {m.group(1) for m in wdp.ASSET_REF.finditer(body.decode())}
             assert refs <= have, f"{rel} references missing assets {refs - have}"
     entry = after[wdp.renamed(wdp.ENTRY)].decode()
-    assert entry.count("PluginsPage-tfekLiaM.hh1.js") == 2 and entry.count("SessionsPage-CRM4U72X.hh1.js") == 2
-    assert after["index.html"].decode().count("index-0-lwe-sG.hh1.js") == 1
+    assert entry.count("PluginsPage-DbQ7TUoH.hh1.js") == 2 and entry.count("SessionsPage-DxeemZ1G.hh1.js") == 2
+    assert after["index.html"].decode().count("index-CGgiTKfq.hh1.js") == 1
     assert "web_dist patch hh1 applied" in capsys.readouterr().out
     assert tree(src) == before, "the source dist is never written"
 
@@ -156,10 +165,10 @@ def test_wrong_site_count_passes_through(dist, monkeypatch, capsys):
 
 def test_reference_count_mismatch_passes_through(dist, monkeypatch, capsys):
     src, root = dist
-    (src / wdp.ENTRY).write_text((src / wdp.ENTRY).read_text() + '/*"assets/PluginsPage-tfekLiaM.js"*/')
+    (src / wdp.ENTRY).write_text((src / wdp.ENTRY).read_text() + '/*"assets/PluginsPage-DbQ7TUoH.js"*/')
     pin(monkeypatch, src)
     assert run(src, root) == 0
-    assert_passthrough(src, root, "names PluginsPage-tfekLiaM.js 3x, expected 2", capsys)
+    assert_passthrough(src, root, "names PluginsPage-DbQ7TUoH.js 3x, expected 2", capsys)
 
 
 def test_patched_hash_mismatch_passes_through(dist, monkeypatch, capsys):
@@ -235,8 +244,8 @@ const H={fields:[{key:"mode"},
  {key:"llm_provider",when:{mode:"local_embedded"}},
  {key:"llm_base_url",when:{mode:"local_embedded",llm_provider:"openai_compatible"}},
  {key:"bank_id"},{key:"bank_mission"}]};
-const shipped=(W,H)=>Object.fromEntries(Object.entries(W).filter(([e])=>{let t=%s}));
-const patched=(W,H)=>Object.fromEntries(Object.entries(W).filter(([e])=>{let t=%s}));
+const shipped=(pe,de)=>Object.fromEntries(Object.entries(pe).filter(([e])=>{let t=%s}));
+const patched=(pe,de)=>Object.fromEntries(Object.entries(pe).filter(([e])=>{let t=%s}));
 const W={api_url:"http://fixture:8888",api_key:"fixture-key",bank_id:"b",bank_mission:"",
  llm_provider:"openai_compatible",llm_base_url:"http://x/v1",extra_key:"kept"};
 const out={};

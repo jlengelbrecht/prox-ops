@@ -96,7 +96,7 @@ spec:
       # outage: the init container serves the new bundle unchanged and logs a
       # WARNING, and the Hindsight Local External save defect returns.
       # renovate: datasource=docker depName=docker.io/nousresearch/hermes-agent
-      tag: "v2026.9.7@sha256:b3190406963c6b51ac955397ecef45346efaae9563ee305108f8eef0a77e267b"
+      tag: "v0.23.6@sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547"
       pullPolicy: IfNotPresent
 
     # Keep the image entrypoint (entrypoint-dispatch.sh -> s6-overlay /init).
@@ -122,10 +122,10 @@ spec:
     # here restarts the pod (checksum) but does NOT change the persisted file.
     # Keys that must stay deployment-owned are pinned in hermes-managed above.
     config:
-      # Schema version of the pinned release (hermes_cli DEFAULT_CONFIG, v41);
+      # Schema version of the pinned release (hermes_cli DEFAULT_CONFIG, v56);
       # without it a fresh home is reported as outdated by `hermes doctor`.
       # Bump it with the image.
-      _config_version: 41
+      _config_version: 56
       # No model/provider seeded: Josh connects one of his native AI
       # subscriptions through Hermes's own dashboard/TUI after deployment,
       # persisted in the Hermes home. The chart's values.yaml seeds
@@ -164,6 +164,10 @@ spec:
     # except the browser endpoint and the API server key, which are Secret
     # references.
     extraEnv:
+      # s6-overlay 3.2.3 requires an explicit opt-in for the kubelet-owned
+      # /run emptyDir. fsGroup makes it writable by the non-root Hermes user.
+      - name: S6_YES_I_WANT_A_WORLD_WRITABLE_RUN_BECAUSE_KUBERNETES
+        value: "1"
       - name: HERMES_DASHBOARD
         value: "1"
       # External origin of the dashboard: OIDC callback <url>/auth/callback and
@@ -438,7 +442,7 @@ spec:
       - name: web-dist-patch
         # Same pin as image.tag above; the two move together.
         # renovate: datasource=docker depName=docker.io/nousresearch/hermes-agent
-        image: docker.io/nousresearch/hermes-agent:v2026.9.7@sha256:b3190406963c6b51ac955397ecef45346efaae9563ee305108f8eef0a77e267b
+        image: docker.io/nousresearch/hermes-agent:v0.23.6@sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547
         command:
           - python3
           - -B

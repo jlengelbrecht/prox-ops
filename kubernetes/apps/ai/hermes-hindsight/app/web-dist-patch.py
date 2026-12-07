@@ -16,7 +16,7 @@ pin below matches the copied bytes does it apply the correction and rename
 the touched chunks, so browsers holding the old copy (assets are served
 `Cache-Control: immutable` for a year) fetch the new one on an ordinary
 reload: index.html (served no-store) names the entry chunk, the entry chunk
-names the Plugins chunk, and the Sessions chunk imports the entry chunk.
+names the lazy page chunks, and several chunks import the entry again.
 
 Any pin mismatch (an image bump, a different bundle) leaves an unmodified
 copy in place, logs a WARNING and records the reason in a status file kept
@@ -45,45 +45,103 @@ import shutil
 import sys
 from pathlib import Path
 
-# ---- Pins for docker.io/nousresearch/hermes-agent:v2026.9.7 -----------------
-# linux/amd64 manifest sha256:b3190406963c6b51ac955397ecef45346efaae9563ee305108f8eef0a77e267b
-IMAGE_TAG = "v2026.9.7"
+# ---- Pins for docker.io/nousresearch/hermes-agent:v0.23.6 -----------------
+# linux/amd64 manifest sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547
+IMAGE_TAG = "v0.23.6"
 # Suffix added to every renamed chunk; bump it when the correction changes on
 # the same base image so caches refresh again.
 GENERATION = "hh1"
 
 # Chunk carrying the defect (web/src/pages/PluginsPage.tsx onSaveMemoryProvider
 # and currentVisibleMemoryValues, both `memoryConfig?.fields.find(...)`).
-TARGET = "assets/PluginsPage-tfekLiaM.js"
-TARGET_SHA256 = "a92d3b5d57d6aac8eeb8875c9461fcd94a2ed849b7fa5e624f0b50cd56c47359"
+TARGET = "assets/PluginsPage-DbQ7TUoH.js"
+TARGET_SHA256 = "12838a67f0d6fbbab0f802b48213aa541532967453c0e65c6c9fdfd6c64b6260"
 # Minified `const field = memoryConfig?.fields.find(c => c.key === key);
 # return field ? fieldIsVisible(field, memoryValues) : true`, present at the
 # save site and the setup site.
-OLD = "H?.fields.find(t=>t.key===e);return!t||N(t,W)"
+OLD = "de?.fields.find(t=>t.key===e);return!t||K(t,pe)"
 OLD_COUNT = 2
 # `const rows = memoryConfig?.fields.filter(c => c.key === key) ?? [];
 # return rows.length === 0 || rows.some(row => fieldIsVisible(row, memoryValues))`
-NEW = "H?.fields.filter(t=>t.key===e);return!t?.length||t.some(r=>N(r,W))"
-PATCHED_SHA256 = "bf32cfe1c0dfc0f2c131328a13ab0959f205afe16dec54186898ad2656b7f2c5"
+NEW = "de?.fields.filter(t=>t.key===e);return!t?.length||t.some(r=>K(r,pe))"
+PATCHED_SHA256 = "25e0bf1301d76a9a04f8876a5283a45314c379f41b58de09ae7401ecbf6e56cb"
 
 # Rename cascade for cache safety. Every renamed file is pinned by sha256 and
 # every holder must name it exactly the expected number of times.
-ENTRY = "assets/index-0-lwe-sG.js"
-SESSIONS = "assets/SessionsPage-CRM4U72X.js"
+ENTRY = "assets/index-CGgiTKfq.js"
+SESSIONS = "assets/SessionsPage-DxeemZ1G.js"
+PAGE_HEADER = "assets/usePageHeader-6mz-IpKe.js"
 INDEX_HTML = "index.html"
+# Every rewritten chunk gets a new URL, including lazy pages and the shared
+# page-header chunk that import the entry or each other.
 PINNED_SHA256 = {
     TARGET: TARGET_SHA256,
-    ENTRY: "4e1afc349c81295feb2b557a835a1ad7a3a2640bc3dafb9dc8dc0f332a7e2aba",
-    SESSIONS: "6fa74d756b049e09010811de0618c02ed2f223fd104c3c4278fb5dbf933a373f",
-    INDEX_HTML: "ab7902b7b84f4be8d894d0d9bfe0175bf9892e3f279ac754526c62adb33cd3a7",
+    ENTRY: "3b8e93cc0a9aa9c6a0bb811bfb47b64300fe15039f99d240971cd54498fad343",
+    INDEX_HTML: "a11f1954b1122e132004b121addaa8e1af1f3bddbf988d8fff0fd5a7b6aff083",
+    "assets/AnalyticsPage-BBG3cSG7.js": "c64774cd35f3cbbd5b67a26ce294fb814e4493ef0a8dc94de1f49aa3ad0c4404",
+    "assets/ChannelsPage-4iQR4at3.js": "d64e55a442f076713d3b782ca02e12e4d0e2ec38bb90488959a3b1bfc4dcf637",
+    "assets/ChatPage-Cz7xvBJ_.js": "4099cf779ff9f372a67090b2c6f0ae7f1d851dda9c3493abe52d1c913618d264",
+    "assets/ConfigPage-Dch6JhPp.js": "36452069e934f6232a02a5a3d63d33657b547dbb0439ca87d9ea30901846921b",
+    "assets/CronPage-DPS-sBgS.js": "00777d400ff6eba32115aaf79297a040611393efc46c426f5ec8458cd208c0c3",
+    "assets/DocsPage-Bganwej-.js": "4be4befc171f3309c80e179f37a991bad9920f40a8549558c356693367aaa4cf",
+    "assets/EnvPage-B2uWzzr3.js": "46b9d3098e0c09ced2d5e831002a3b8584ad60deaa2b6ccaa9b57402145c9184",
+    "assets/FilesPage-BieEbunP.js": "8bda85a488a5825d06515a6a3931d5adb27029787bc364dbb0f303b7427d27fd",
+    "assets/LogsPage-DyKdWjGA.js": "e3b580eecc7355ea534da58361b9a0b1f4a4a8c5decc60a6adcb00c6812248cb",
+    "assets/McpPage-DhsXucSr.js": "4538adbae59885d7b3bb557b8da59e1116a3a75b63e30a4be7a8c4320730a73c",
+    "assets/ModelsPage-qNuKtpGy.js": "7865cf468b5e1e4d896efa71f4250582dffb02986a8f6d2001a6441484309bb6",
+    "assets/PairingPage-DX-r_Cid.js": "4796fc95b1366574833d005a3e996a042ddb4734a4440601c189163006271e35",
+    "assets/ProfilesPage-DQipX0Ed.js": "9a095c6044c43afd8a92712d0b6f272a25db270492a37ec5d78f186f33fc784e",
+    SESSIONS: "bb0a1a188c71a80425550cf195456a836e1e6aa2feb52d95d88d0a3b638a23aa",
+    "assets/SkillsPage-BFYcvmTf.js": "1d150a9ae58b45403142c634f7b3d4a0fcfecddad22e49f4e845f23ac96473df",
+    "assets/SystemPage-C4uO0OEk.js": "70d035dcdb42156720dab618e9fde009c2eb15a5ec20a0cce2e17fa78a87a8b4",
+    "assets/WebhooksPage-DgV-ijNW.js": "400c4d274a909277ea01bb1ad871a2b2861867bb46797f43ce7247f2434a2451",
+    PAGE_HEADER: "748f8a5d5947a0895b80864912b89cc76435ec7d40182f8a1a99ed1fb033cf01",
 }
-# renamed file -> {holder: expected reference count}
+# Renamed file -> holder -> exact reference count. Each lazy page appears
+# twice in the entry: in the preload map and its dynamic import.
+PAGES = tuple(rel for rel in PINNED_SHA256 if rel not in (ENTRY, PAGE_HEADER, INDEX_HTML))
 REFS = {
-    TARGET: {ENTRY: 2},
-    ENTRY: {INDEX_HTML: 1, SESSIONS: 1},
-    SESSIONS: {ENTRY: 2},
+    ENTRY: {
+        INDEX_HTML: 1,
+        PAGE_HEADER: 1,
+        "assets/AnalyticsPage-BBG3cSG7.js": 1,
+        "assets/ChatPage-Cz7xvBJ_.js": 1,
+        "assets/ConfigPage-Dch6JhPp.js": 1,
+        "assets/CronPage-DPS-sBgS.js": 1,
+        "assets/DocsPage-Bganwej-.js": 1,
+        "assets/EnvPage-B2uWzzr3.js": 1,
+        "assets/FilesPage-BieEbunP.js": 1,
+        "assets/LogsPage-DyKdWjGA.js": 1,
+        "assets/ModelsPage-qNuKtpGy.js": 1,
+        TARGET: 1,
+        "assets/ProfilesPage-DQipX0Ed.js": 1,
+        SESSIONS: 1,
+        "assets/SkillsPage-BFYcvmTf.js": 1,
+        "assets/SystemPage-C4uO0OEk.js": 1,
+    },
+    PAGE_HEADER: {
+        ENTRY: 1,
+        "assets/AnalyticsPage-BBG3cSG7.js": 1,
+        "assets/ChannelsPage-4iQR4at3.js": 1,
+        "assets/ChatPage-Cz7xvBJ_.js": 1,
+        "assets/ConfigPage-Dch6JhPp.js": 1,
+        "assets/CronPage-DPS-sBgS.js": 1,
+        "assets/DocsPage-Bganwej-.js": 1,
+        "assets/EnvPage-B2uWzzr3.js": 1,
+        "assets/FilesPage-BieEbunP.js": 1,
+        "assets/LogsPage-DyKdWjGA.js": 1,
+        "assets/McpPage-DhsXucSr.js": 1,
+        "assets/ModelsPage-qNuKtpGy.js": 1,
+        "assets/PairingPage-DX-r_Cid.js": 1,
+        TARGET: 1,
+        "assets/ProfilesPage-DQipX0Ed.js": 1,
+        SESSIONS: 1,
+        "assets/SkillsPage-BFYcvmTf.js": 1,
+        "assets/WebhooksPage-DgV-ijNW.js": 1,
+    },
+    **{page: {ENTRY: 2} for page in PAGES},
 }
-RENAMED = (TARGET, ENTRY, SESSIONS)
+RENAMED = tuple(REFS)
 TEXT_SUFFIXES = {".js", ".css", ".html"}
 # How the bundle names its own assets: `./chunk.js` imports inside chunks,
 # `assets/chunk.js` in the preload manifest and `/assets/...` in index.html.
@@ -126,8 +184,6 @@ def patch(dist: Path) -> dict:
     if found != OLD_COUNT:
         raise Skip(f"{TARGET} has {found} save-filter sites, expected {OLD_COUNT}")
     text[TARGET] = text[TARGET].replace(OLD, NEW)
-    if sha256(text[TARGET].encode("utf-8")) != PATCHED_SHA256:
-        raise Skip("patched chunk sha256 mismatch")
 
     for old_rel, holders in REFS.items():
         old_name, new_name = Path(old_rel).name, Path(renamed(old_rel)).name
@@ -136,6 +192,9 @@ def patch(dist: Path) -> dict:
             if have != count:
                 raise Skip(f"{holder} names {old_name} {have}x, expected {count}")
             text[holder] = text[holder].replace(old_name, new_name)
+
+    if sha256(text[TARGET].encode("utf-8")) != PATCHED_SHA256:
+        raise Skip("patched chunk sha256 mismatch")
 
     # The served tree as it will look: every text file, with the renamed ones
     # under their new names and the old names gone.
