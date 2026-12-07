@@ -315,6 +315,26 @@ class VaultReadTests(unittest.TestCase):
         self.assertEqual(relay.vault_read_tool()["name"], "ai_access_read")
 
 
+    def test_certificate_line_endings_use_the_same_recipient_binding(self):
+        idem = str(uuid.uuid4())
+        request = {"phase": "request", "idempotency_token": idem}
+        crlf = self.certificate.replace("\n", "\r\n")
+        admitted = self.access.call({**request, "recipient_certificate": crlf})
+        for formatted in (self.certificate, self.certificate.replace("\n", "\r"),
+                          self.certificate.removesuffix("\n")):
+            replay = self.access.call({**request, "recipient_certificate": formatted})
+            self.assertEqual(replay["request_id"], admitted["request_id"])
+            self.assertTrue(replay["retry"])
+        with self.store.connect() as db:
+            db.execute("UPDATE discord_access_windows SET decision='approved', expires_at=? WHERE id=?",
+                       (self.clock() + 60, admitted["request_id"]))
+        with patch.object(relay, "request_json", return_value=self.item), patch.object(
+                relay, "seal_vault_result", return_value={"vault_read_secret": {"cms_base64": "fixture"}}) as seal:
+            self.access.call({"phase": "get_item", "request_id": admitted["request_id"],
+                              "receipt_token": admitted["receipt_token"], "item_id": self.item_id,
+                              "recipient_certificate": self.certificate.removesuffix("\n")})
+        self.assertEqual(seal.call_args.args[1], self.certificate.encode("ascii"))
+
     def test_recipient_cannot_be_substituted_or_rebound(self):
         self.decide("approved", self.clock() + 60)
         altered = self.certificate.replace("Zml4dHVyZQ==", "ZGlmZmVyZW50")

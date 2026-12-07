@@ -602,12 +602,13 @@ def connect_id(value):
 def recipient_certificate(value):
     if not isinstance(value, str) or len(value) > 4096:
         raise RequestError("invalid AI-Access recipient certificate")
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
     if not re.fullmatch(
         r"-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+/=]{1,76}\n)+-----END CERTIFICATE-----\n?",
         value,
     ):
         raise RequestError("invalid AI-Access recipient certificate")
-    return value.encode("ascii")
+    return (value.removesuffix("\n") + "\n").encode("ascii")
 
 
 def seal_vault_result(protected, certificate, timeout):
@@ -647,8 +648,8 @@ class VaultReadAccess:
             )""")
 
     def request_access(self, args):
-        recipient_certificate(args["recipient_certificate"])
-        cert_digest = digest(args["recipient_certificate"])
+        certificate = recipient_certificate(args["recipient_certificate"])
+        cert_digest = hashlib.sha256(certificate).hexdigest()
         with self.store.lock:
             request = self.window.submit(VAULT_READ_SCOPE, args["idempotency_token"])
             with self.store.connect() as db:
@@ -686,7 +687,8 @@ class VaultReadAccess:
         with self.store.connect() as db:
             binding = db.execute("SELECT cert_digest FROM ai_access_recipients WHERE request_id=?",
                                  (args["request_id"],)).fetchone()
-        if binding is None or not hmac.compare_digest(binding["cert_digest"], digest(args["recipient_certificate"])):
+        cert_digest = hashlib.sha256(certificate).hexdigest()
+        if binding is None or not hmac.compare_digest(binding["cert_digest"], cert_digest):
             raise RequestError("AI-Access receipt is bound to a different recipient")
         remaining = approval["expires_at"] - self.store.clock()
         if remaining <= 0:
