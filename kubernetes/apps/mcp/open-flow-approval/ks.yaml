@@ -7,7 +7,7 @@ metadata:
 spec:
   dependsOn:
     - name: open-connector
-    - name: external-secrets-operator
+    - name: open-connector-approval-secrets
   interval: 30m
   retryInterval: 1m
   timeout: 5m

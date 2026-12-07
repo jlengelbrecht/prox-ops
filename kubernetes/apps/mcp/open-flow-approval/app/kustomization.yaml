@@ -5,7 +5,6 @@ resources:
   - deployment.yaml
   - service.yaml
   - pvc.yaml
-  - externalsecret.yaml
   - networkpolicy.yaml
 configMapGenerator:
   - name: open-flow-approval-code

@@ -62,6 +62,20 @@ the `open-connector-ai-access` item in the Automation vault. The preflight
 waits for the Kubernetes Secret and validates the identifier's format without
 printing it.
 
+If the preflight Job fails, check its pod events and the
+`mcp/open-connector-ai-access` ExternalSecret status without reading the value
+into logs. Correct the Automation item or registry access and confirm the
+ExternalSecret is Ready. Submit a GitOps PR that changes the Job's
+`metadata.name` in `ai-access-preflight/job.yaml`, for example from
+`open-connector-pull-82e9a0a0` to `open-connector-pull-82e9a0a0-r2`. Flux
+prunes the failed Job and runs a fresh one with the synced Secret. Correcting
+the item alone does not restart a failed Job. Keep the previous deployment
+running until `open-connector-approval-preflight` reports Ready.
+
+The shared approval ExternalSecrets are reconciled before either consumer.
+Keep their prune protection until the old `open-flow-approval` inventory no
+longer includes them and the rollout rollback window has closed.
+
 Once the candidate is running, check the exact connection ID and review all
 runtime grants before enabling the intended Omarchy runtime on the AI-Access
 connection. Grant the exact native actions needed for this vault. The gateway
