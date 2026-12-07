@@ -40,7 +40,6 @@ spec:
         - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
           rules:
             dns:
-              - matchName: open-flow.mcp.svc.cluster.local
               - matchName: open-connector.mcp.svc.cluster.local
               - matchName: n8n.tools.svc.cluster.local
               - matchName: discord.com
@@ -57,11 +56,6 @@ spec:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, homelab0.org/connect: ai-access}
       toPorts:
         - ports: [{port: "8443", protocol: TCP}]
-    # Open Flow enforces the broker's HTTP paths on ingress.
-    - toEndpoints:
-        - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow}
-      toPorts:
-        - ports: [{port: "8081", protocol: TCP}]
     # n8n restricts the relay to the authenticated approval workflow on ingress.
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: tools, app.kubernetes.io/name: n8n}

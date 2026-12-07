@@ -1,4 +1,21 @@
-# Omarchy 1Password approval pilot
+# Omarchy approval relay
+
+The deployed relay uses the [n8n and Discord approval flow](#timed-access-through-n8n-and-discord).
+It keeps its existing Open Connector registration and receives votes through
+Discord. The Flux relay and its pod configuration can reconcile independently
+of Open Flow.
+
+Before switching the relay, check Workbench for outstanding native approval
+runs and finish or cancel them. After the relay rollout, resync the existing
+`approval_relay` registration and verify the timed tools remain and the native
+`request_approval` and `approval_status` actions have been removed. Verify a
+Discord vote and approved read before retiring the Open Flow deployment.
+Retain its PVC and keep the relay PVC and registration in place.
+
+## Historical Open Flow pilot
+
+The following sections describe the previous Workbench pilot for recovery
+reference. The deployed Discord relay no longer enables these native actions.
 
 The relay admits `homelab_list_vaults_empty` and `homelab_list_ai_access_vault` through Open Connector. After manual approval, each runs one exact-name `one_password.list_vaults` lookup on the existing `homelab-ai-access` connection. The empty probe expects `{"vaults":[]}`. The positive probe expects exactly one valid `AI-Access` vault and returns only `{"vaults":[{"name":"AI-Access"}]}` in the private receipt. The Open Flow run contains only the approval inputs and decision.
 
@@ -38,7 +55,7 @@ Back up SQLite and its WAL/SHM consistently with writers stopped or the SQLite b
 
 ## Timed access through n8n and Discord
 
-The Discord pilot admits only `homelab_vault_metadata`. n8n uses its existing
+The vault metadata probe uses `homelab_vault_metadata`. n8n uses its existing
 Discord credential to post a native Approve/Reject poll in the private approvals
 channel. The relay independently verifies the bot, channel, request, poll
 choices and the configured human reviewer's vote through Discord's API. The

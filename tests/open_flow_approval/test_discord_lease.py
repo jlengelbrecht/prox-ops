@@ -216,6 +216,16 @@ class DiscordLeaseTests(unittest.TestCase):
         base = {"jsonrpc": "2.0", "id": 1}
         tools = {tool["name"] for tool in call({**base, "method": "tools/list"})["tools"]}
         self.assertTrue(ACTIONS <= tools)
+        self.assertTrue({"request_approval", "approval_status"}.isdisjoint(tools))
+        with patch.object(relay, "post_json") as broker:
+            self.service.reconcile()
+            result = call({**base, "method": "tools/call", "params": {
+                "name": "request_approval", "arguments": {
+                    "operation": "homelab_list_ai_access_vault", "idempotency_token": str(uuid.uuid4()),
+                },
+            }})
+            self.assertTrue(result["isError"])
+            broker.assert_not_called()
         result = call({**base, "method": "tools/call", "params": {"name": "read_approved_vault_metadata",
                       "arguments": {"request_id": self.id, "receipt_token": self.receipt, "vault": "other"}}})
         self.assertTrue(result["isError"])

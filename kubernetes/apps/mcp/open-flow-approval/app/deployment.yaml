@@ -25,7 +25,7 @@ spec:
                 matchExpressions:
                   - key: app.kubernetes.io/name
                     operator: In
-                    values: [open-connector, open-flow]
+                    values: [open-connector]
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               podAffinityTerm:
@@ -59,8 +59,6 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: MCP_TOKEN}}
             - name: METRICS_TOKEN
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: METRICS_TOKEN}}
-            - name: APPROVAL_BROKER_TOKEN
-              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: APPROVAL_BROKER_TOKEN}}
             - name: CONNECTOR_TOKEN
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: CONNECTOR_TOKEN}}
             - name: RECEIPT_KEY

@@ -7,7 +7,6 @@ metadata:
 spec:
   dependsOn:
     - name: open-connector
-    - name: open-flow
     - name: external-secrets-operator
   interval: 30m
   retryInterval: 1m

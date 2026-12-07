@@ -817,6 +817,11 @@ class Relay:
             self.store.finish(request_id, "failed")
 
     def reconcile(self):
+        if not self.flow_token:
+            # The health heartbeat still checks the receipt database.
+            with self.store.connect() as db:
+                db.execute("SELECT 1").fetchone()
+            return
         # No execution workers from the preceding cycle are still running.
         self.store.mark_interrupted_claims()
         with ThreadPoolExecutor(max_workers=6) as workers:
@@ -914,7 +919,8 @@ class Handler(BaseHTTPRequestHandler):
                         {"name": "approval_status", "description": "Read your private approval receipt",
                          "inputSchema": {"type": "object", "properties": {
                              "request_id": {"type": "string"}, "receipt_token": {"type": "string"}},
-                             "required": ["request_id", "receipt_token"], "additionalProperties": False}}]}
+                             "required": ["request_id", "receipt_token"], "additionalProperties": False}}]
+                        if self.server.relay.flow_token else []}
                     if self.server.relay.timed is not None:
                         result["tools"].extend(timed_tools())
                     if self.server.relay.vault_read is not None:
@@ -924,9 +930,9 @@ class Handler(BaseHTTPRequestHandler):
                     args = params.get("arguments", {})
                     if not isinstance(args, dict):
                         raise RequestError("invalid arguments")
-                    if params.get("name") == "request_approval":
+                    if self.server.relay.flow_token and params.get("name") == "request_approval":
                         result_value = self.server.relay.store.submit("omarchy", args.get("operation"), args.get("idempotency_token"))
-                    elif params.get("name") == "approval_status":
+                    elif self.server.relay.flow_token and params.get("name") == "approval_status":
                         result_value = self.server.relay.store.get(args.get("request_id"), args.get("receipt_token"))
                     else:
                         try:
@@ -953,7 +959,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--acknowledge-expired")
     args = parser.parse_args()
-    required = ("MCP_TOKEN", "METRICS_TOKEN", "APPROVAL_BROKER_TOKEN", "CONNECTOR_TOKEN", "RECEIPT_KEY")
+    required = ("MCP_TOKEN", "METRICS_TOKEN", "CONNECTOR_TOKEN", "RECEIPT_KEY")
     if any(not os.environ.get(name) for name in required):
         raise SystemExit("missing relay credential")
     connection_id = os.environ.get("HOMELAB_CONNECTION_ID")
@@ -994,7 +1000,7 @@ def main():
             vault_read = VaultReadAccess(store, discord, context=context, **vault_read_config)
         except (OSError, ValueError):
             print("AI-Access vault reads disabled by invalid configuration", flush=True)
-    relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ["APPROVAL_BROKER_TOKEN"],
+    relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ.get("APPROVAL_BROKER_TOKEN"),
                   "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed, vault_read=vault_read)
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
     server.relay = relay
