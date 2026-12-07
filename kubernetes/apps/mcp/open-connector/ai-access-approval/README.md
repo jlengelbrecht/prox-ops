@@ -64,17 +64,28 @@ printing it.
 
 If the preflight Job fails, check its pod events and the
 `mcp/open-connector-ai-access` ExternalSecret status without reading the value
-into logs. Correct the Automation item or registry access and confirm the
-ExternalSecret is Ready. Submit a GitOps PR that changes the Job's
+into logs. After editing the Automation item, record when the edit was saved
+and wait for External Secrets Operator to refresh. The normal interval is
+one hour. To request an earlier refresh through GitOps, change the
+`force-sync` annotation on the ExternalSecret to a fresh quoted timestamp
+in a separate PR. Confirm `.status.refreshTime` is later than the edit and
+the ExternalSecret is Ready before retrying. For a registry failure, correct
+registry access before retrying. Then submit a GitOps PR that changes the Job's
 `metadata.name` in `ai-access-preflight/job.yaml`, for example from
 `open-connector-pull-82e9a0a0` to `open-connector-pull-82e9a0a0-r2`. Flux
 prunes the failed Job and runs a fresh one with the synced Secret. Correcting
 the item alone does not restart a failed Job. Keep the previous deployment
 running until `open-connector-approval-preflight` reports Ready.
 
-The shared approval ExternalSecrets are reconciled before either consumer.
-Keep their prune protection until the old `open-flow-approval` inventory no
-longer includes them and the rollout rollback window has closed.
+Before merging the ownership transfer, merge and reconcile the separate
+prune-protection change in the existing `open-flow-approval/app` path.
+Verify that both live ExternalSecrets in `mcp`, `open-flow-approval-secrets`
+and `open-flow-discord-approval`, have the annotation
+`kustomize.toolkit.fluxcd.io/prune: disabled`. The old Flux Kustomization can
+reconcile the new revision before the parent creates the new Kustomization.
+After the transfer, keep the annotation until the old `open-flow-approval`
+inventory no longer includes the ExternalSecrets and the rollout rollback
+window has closed.
 
 Once the candidate is running, check the exact connection ID and review all
 runtime grants before enabling the intended Omarchy runtime on the AI-Access
