@@ -36,8 +36,17 @@ continues to serve `/webhook/mcp-discord-approval-v1`.
 
 ## Enable the gateway
 
-Use a reviewed GitOps change to pin the qualified candidate digest. Configure
-these settings in the existing deployment.
+Before pinning the digest, verify that the cluster can pull it using the
+same registry access as the deployment. Open Connector uses a Recreate
+strategy, so the current pod stops before the replacement pulls its image.
+For a public package, pull the exact digest from the cluster network using a
+fresh Docker configuration with no credentials. For a private package, stage
+a reviewed `imagePullSecrets` reference in the `mcp` namespace and verify a pull
+with that identity. The publication job's authenticated pull tests its own
+registry access.
+
+After that check passes, pin the digest through GitOps and configure these
+settings in the existing deployment.
 
 | Setting | Source |
 | --- | --- |

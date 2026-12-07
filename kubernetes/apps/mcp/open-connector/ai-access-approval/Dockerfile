@@ -12,7 +12,7 @@ RUN npm ci --ignore-scripts \
     && npm run generate:catalog \
     && npm run build \
     && npm run build --workspace web \
-    && npx vitest run src/server/actions/n8n-vault-approval.test.ts src/server/actions/action-runner.test.ts src/server/proxy/proxy-runner.test.ts
+    && npx vitest run src/core/provider-http-dispatch.test.ts src/server/actions/n8n-vault-approval.test.ts src/server/actions/action-runner.test.ts src/server/proxy/proxy-runner.test.ts
 
 FROM runtime
 COPY --from=build /src/src /app/src

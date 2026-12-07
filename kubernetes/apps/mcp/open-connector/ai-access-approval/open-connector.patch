@@ -59,6 +59,88 @@ index 80a1f19..b5bfc98 100644
 +    "cross-spawn": "7.1.2",
 +    "ws": "8.23.0"
 +  },
+diff --git i/src/core/provider-http-dispatch.test.ts w/src/core/provider-http-dispatch.test.ts
+index 39738d7..b28cb86 100644
+--- i/src/core/provider-http-dispatch.test.ts
++++ w/src/core/provider-http-dispatch.test.ts
+@@ -12 +12,5 @@ import { createGuardedFetch } from "./guarded-fetch.ts";
+-import { dispatchProviderHttpAttempt, withProviderHttpDispatch } from "./provider-http-dispatch.ts";
++import {
++  dispatchProviderHttpAttempt,
++  withProviderDispatchDeadline,
++  withProviderHttpDispatch,
++} from "./provider-http-dispatch.ts";
+@@ -32,0 +37,37 @@ describe("provider HTTP dispatch", () => {
++  it.each(["initial DNS", "DNS revalidation"])(
++    "checks the deadline after %s and before write transport",
++    async (phase) => {
++      const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok"));
++      const onResult = vi.fn();
++      const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
++      let lookups = 0;
++      const fetcher = createGuardedFetch({
++        fetch: transport,
++        dispatchAttempt: dispatchProviderHttpAttempt,
++        lookup: async () => {
++          lookups++;
++          if (lookups === (phase === "initial DNS" ? 1 : 2)) clock.mockReturnValue(1_001);
++          return [{ address: "93.184.216.34", family: 4 }];
++        },
++      });
++      const execute = () => fetcher("https://example.com", { method: "POST", body: "{}" });
++      const admitted =
++        phase === "DNS revalidation"
++          ? () => withProviderHttpDispatch(context, execute, { beforeAttempt: () => ({ allow: true, onResult }) })
++          : execute;
++
++      try {
++        await expect(withProviderDispatchDeadline(1_001, admitted)).rejects.toThrow("dispatch deadline expired");
++        expect(transport).not.toHaveBeenCalled();
++        if (phase === "DNS revalidation") {
++          expect(onResult).toHaveBeenCalledExactlyOnceWith({ kind: "not_dispatched", reason: "dispatch_failed" });
++        }
++        clock.mockReturnValue(1_000);
++        await expect(withProviderDispatchDeadline(1_001, admitted)).resolves.toMatchObject({ status: 200 });
++        expect(transport).toHaveBeenCalledTimes(1);
++      } finally {
++        clock.mockRestore();
++      }
++    },
++  );
++
+diff --git i/src/core/provider-http-dispatch.ts w/src/core/provider-http-dispatch.ts
+index 29192df..4133655 100644
+--- i/src/core/provider-http-dispatch.ts
++++ w/src/core/provider-http-dispatch.ts
+@@ -87,0 +88,18 @@ const scopes = new AsyncLocalStorage<DispatchScope>();
++const dispatchDeadlines = new AsyncLocalStorage<number>();
++
++class ProviderDispatchDeadlineError extends Error {
++  constructor() {
++    super("The provider dispatch deadline expired.");
++  }
++}
++
++/** Bound admission to the approval window without cancelling a request already dispatched. */
++export function withProviderDispatchDeadline<T>(deadline: number | undefined, run: () => T): T {
++  if (deadline === undefined) return run();
++  return dispatchDeadlines.run(Math.min(deadline, dispatchDeadlines.getStore() ?? Infinity), run);
++}
++
++function assertDispatchDeadline(): void {
++  const deadline = dispatchDeadlines.getStore();
++  if (deadline !== undefined && Date.now() >= deadline) throw new ProviderDispatchDeadlineError();
++}
+@@ -162,0 +181 @@ export const dispatchProviderHttpAttempt: GuardedHttpDispatcher = async (target,
++  assertDispatchDeadline();
+@@ -212 +231,6 @@ export const dispatchProviderHttpAttempt: GuardedHttpDispatcher = async (target,
+-  } catch {
++    assertDispatchDeadline();
++  } catch (error) {
++    if (error instanceof ProviderDispatchDeadlineError) {
++      void feedback({ kind: "not_dispatched", reason: "dispatch_failed" });
++      throw error;
++    }
 diff --git i/src/execution-target.ts w/src/execution-target.ts
 index 8ae9070..dc32b3b 100644
 --- i/src/execution-target.ts
@@ -346,16 +428,18 @@ index 7cdf301..979dfd0 100644
 +  });
 +
 diff --git i/src/server/actions/action-runner.ts w/src/server/actions/action-runner.ts
-index 10d62c7..70d87b2 100644
+index 10d62c7..53e0d6b 100644
 --- i/src/server/actions/action-runner.ts
 +++ w/src/server/actions/action-runner.ts
 @@ -13,0 +14 @@ import { ConnectionError } from "../../connection-error.ts";
 +import { recordOrEmpty } from "../../core/cast.ts";
-@@ -25,0 +27 @@ import { bindTransitFilesToScope } from "../files/transit-file-store.ts";
+@@ -16,0 +18 @@ import { executeAction as executeProviderAction, unavailableActionExecutor } fro
++import { withProviderDispatchDeadline } from "../../core/provider-http-dispatch.ts";
+@@ -25,0 +28 @@ import { bindTransitFilesToScope } from "../files/transit-file-store.ts";
 +import { createN8nVaultApproval, sealVaultResult, vaultRecipient } from "./n8n-vault-approval.ts";
-@@ -66,0 +69 @@ export class ActionRunner {
+@@ -66,0 +70 @@ export class ActionRunner {
 +  private readonly vaultApproval = createN8nVaultApproval();
-@@ -135,0 +139,82 @@ export class ActionRunner {
+@@ -135,0 +140,82 @@ export class ActionRunner {
 +            const approval = this.vaultApproval;
 +            if (
 +              approval &&
@@ -438,12 +522,14 @@ index 10d62c7..70d87b2 100644
 +                  approvedItem: await approval.openWrite(actor, action.id, vaultInput),
 +                };
 +            }
-@@ -175 +260,38 @@ export class ActionRunner {
+@@ -175 +261,40 @@ export class ActionRunner {
 -                  return (executor ?? unavailableActionExecutor)(actionInput, context);
 +                  if (leaseExpiry !== undefined && Date.now() >= leaseExpiry) {
 +                    throw new ExecutionError("approval_required", "The n8n approval expired.", "forbidden");
 +                  }
-+                  const executed = await (executor ?? unavailableActionExecutor)(inputForProvider, context);
++                  const executed = await withProviderDispatchDeadline(leaseExpiry, () =>
++                    (executor ?? unavailableActionExecutor)(inputForProvider, context),
++                  );
 +                  if (!executed.ok || leaseExpiry === undefined) return executed;
 +                  try {
 +                    if (Date.now() >= leaseExpiry) throw new Error();
@@ -478,7 +564,7 @@ index 10d62c7..70d87b2 100644
 +                      "unavailable",
 +                    );
 +                  }
-@@ -234,2 +356,2 @@ export class ActionRunner {
+@@ -234,2 +359,2 @@ export class ActionRunner {
 -      inputSummary: summarizeForRunLog(input.input),
 -      outputSummary: result.ok ? summarizeForRunLog(result.output) : undefined,
 +      inputSummary: action.service === "one_password" ? undefined : summarizeForRunLog(input.input),

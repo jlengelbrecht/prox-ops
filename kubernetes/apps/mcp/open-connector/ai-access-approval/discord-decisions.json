@@ -260,7 +260,7 @@
         200
       ],
       "parameters": {
-        "jsCode": "const poll = $(\"Verify frozen poll\").first().json;\nif (true && !poll.finalized) throw new Error('Discord did not finalize the poll.');\nfunction voted(users) {\n  if (!Array.isArray(users) || users.length > 1) throw new Error('Invalid Discord voter response.');\n  return users.some(user => user.id === poll.approver && user.bot !== true);\n}\nconst vote = voted($json.users) ? 'rejected' : voted($(\"Get frozen Approve voters\").first().json.users) ? 'approved' : 'pending';\nconst beforeDeadline = Date.now() < poll.deadline * 1000;\nconst decision = poll.finalized && beforeDeadline ? vote : 'pending';\nreturn [{json: {request_id:poll.request_id, message_id:poll.message_id, scope:poll.scope,\n                 decision, finalize: !poll.finalized && vote !== 'pending' && beforeDeadline}}];"
+        "jsCode": "const poll = $(\"Verify frozen poll\").first().json;\nfunction voted(users) {\n  if (!Array.isArray(users) || users.length > 1) throw new Error('Invalid Discord voter response.');\n  return users.some(user => user.id === poll.approver && user.bot !== true);\n}\nconst vote = voted($json.users) ? 'rejected' : voted($(\"Get frozen Approve voters\").first().json.users) ? 'approved' : 'pending';\nconst beforeDeadline = Date.now() < poll.deadline * 1000;\nconst decision = poll.finalized && beforeDeadline ? vote : 'pending';\nreturn [{json: {request_id:poll.request_id, message_id:poll.message_id, scope:poll.scope,\n                 decision}}];"
       }
     },
     {

@@ -34,11 +34,16 @@ for (const scope of ["homelab_ai_access_read", "homelab_ai_access_read_write"]) 
   assert.equal(preVote(humanVote).decision,"pending");
   assert.equal(preVote(humanVote).finalize,true);
   assert.equal(preVote(strangers).finalize,false);
+  const frozen = () => run(decisions,"Verify frozen poll",poll,{"Validate approval request":validated});
+  const afterVote = (approve, reject = noVotes) => run(decisions,"Read frozen voter decision",reject,
+                   {"Verify frozen poll":frozen(),"Get frozen Approve voters":approve});
+  assert.equal(afterVote(humanVote).decision,"pending");
   poll.poll.results.is_finalized = true;
-  const frozen = run(decisions,"Verify frozen poll",poll,{"Validate approval request":validated});
-  const afterVote = reject => run(decisions,"Read frozen voter decision",reject,
-                   {"Verify frozen poll":frozen,"Get frozen Approve voters":humanVote});
-  assert.equal(afterVote(noVotes).decision,"approved");
-  assert.equal(afterVote(humanVote).decision,"rejected");
+  assert.equal(afterVote(humanVote).decision,"approved");
+  assert.equal(afterVote(humanVote,humanVote).decision,"rejected");
+  const botVote = {users:[{id:fixtures.approver,bot:true}]};
+  for (const invalidVote of [noVotes,strangers,botVote]) {
+    assert.equal(afterVote(invalidVote).decision,"pending");
+  }
 }
 console.log("n8n approval decision tests passed.");
