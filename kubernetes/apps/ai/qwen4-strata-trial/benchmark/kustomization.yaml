@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - ./job.yaml
   - ./context-job.yaml
+  - ./coding-job.yaml
   - ./networkpolicy.yaml
 configMapGenerator:
   - name: qwen4-strata-benchmark-v1
@@ -12,3 +13,8 @@ configMapGenerator:
   - name: qwen4-strata-context-1m-v1
     files:
       - ./context.py
+  - name: qwen4-strata-coding-v1
+    files:
+      - ./coding.py
+      - ./coding-render-comment.txt
+      - ./coding-flux-workflow.txt

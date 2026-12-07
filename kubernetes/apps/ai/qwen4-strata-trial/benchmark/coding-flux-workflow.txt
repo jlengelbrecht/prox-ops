@@ -1,0 +1,83 @@
+        id: diff
+        run: |
+          set -u
+          out="$RUNNER_TEMP/flate"
+          mkdir -p "$out"
+          # Messages are built from pull request content: keep printable ASCII and
+          # break up anything that could close a code block.
+          clean() { LC_ALL=C tr -cd '[:print:]\t\n' | cut -c1-300 | sed -E 's/`{3,}|~{3,}/` ` `/g'; }
+          rc=0
+          for side in base pull; do
+            docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+              --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 6g \
+              --tmpfs /tmp:exec,mode=1777 \
+              -v "$PWD:/github/workspace:ro" -w "/github/workspace/$side" \
+              "ghcr.io/home-operations/flate:${FLATE_VERSION}" \
+              build all -o json --path kubernetes/flux/cluster --no-progress \
+              --supply "/github/workspace/$side/tests/flate/supply.yaml" \
+              --allow-missing-kinds Secret,CustomResourceDefinition --skip-kinds Secret \
+              > "$out/$side.json" 2> "$out/$side.err" || rc=1
+            echo "$side: flate exit $rc, $(wc -c < "$out/$side.json") bytes"
+          done
+          : > "$out/diff.out"
+          if [ "$rc" = 0 ]; then
+            script=base/scripts/flate/render_comment.py
+            [ -f "$script" ] || script=pull/scripts/flate/render_comment.py
+            python3 -I "$script" "$out/base.json" "$out/pull.json" \
+              > "$out/diff.out" 2> "$out/compare.err" || rc=1
+            echo "compare: exit $rc, $(wc -c < "$out/diff.out") bytes"
+          fi
+
+          # A pull request comment holds 65536 characters.
+          limit=55000
+          head -c "$limit" "$out/diff.out" > "$out/comment.diff"
+          if [ "$(wc -c < "$out/diff.out")" -gt "$limit" ]; then
+            printf '\n\n! Diff cut at %s bytes. The job summary has more.\n' "$limit" >> "$out/comment.diff"
+          fi
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "! The render or the comparison failed, so there is no diff to show. Messages:"
+              for side in base pull; do
+                grep -E '✗' "$out/$side.err" | head -n 10 | clean | sed "s/^/! $side: /"
+                tail -n 2 "$out/$side.err" | clean | sed "s/^/! $side (last lines): /"
+              done
+              tail -n 3 "$out/compare.err" 2>/dev/null | clean | sed 's/^/! compare: /'
+            } > "$out/comment.diff"
+          fi
+
+          delim="diff_$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          {
+            echo "diff<<$delim"
+            cat "$out/comment.diff"
+            echo
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+
+          fence='```'
+          {
+            echo "## flate render comparison (exit $rc)"
+            echo
+            echo "${fence}diff"
+            if [ "$rc" = 0 ]; then head -c 800000 "$out/diff.out"; else cat "$out/comment.diff"; fi
+            echo
+            echo "$fence"
+            echo
+            echo "### Messages (last 40 lines per side)"
+            echo
+            echo "$fence"
+            tail -n 40 "$out/base.err" | clean
+            tail -n 40 "$out/pull.err" | clean
+            echo "$fence"
+          } > "$out/summary.md" || true
+          head -c 900000 "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+  diff-comment:
+    name: Flux Local Diff Comment
+    needs: diff
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    if: ${{ needs.diff.outputs.diff != '' }}
+    steps:
+      # Nothing from the pull request is checked out or run here.
+      - name: Generate GitHub App Token
