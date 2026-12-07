@@ -67,26 +67,22 @@ not invoke 1Password or extend the lease.
 
 ### Provision and qualify
 
-1. Import [the n8n workflow](n8n/discord-approval.json) as a dedicated workflow.
-   Set the fixed private channel URL on **Post to Discord** and select the
-   existing **MCP Approvals Discord Bot** credential. Select an HTTP Header
-   Auth credential on **Receive relay request** that supplies
-   `Authorization: Bearer <WEBHOOK_TOKEN>`. Publish the workflow. The relay
-   calls n8n's internal Kubernetes Service. The existing n8n gateway returns
-   404 for that production webhook and its test path.
-2. Provision `n8n-discord-mcp-approval` in Automation with `WEBHOOK_TOKEN`,
-   `BOT_TOKEN`, `BOT_ID`, `CHANNEL_ID`, and `APPROVER_ID`. The last ID
-   identifies the human who can vote on a grant. Wait for the ExternalSecret
-   and relay rollout. The two Workbench tools remain available when Discord
-   configuration is missing.
-3. Run [cutover.py](cutover.py) with `--timed-precheck` and the exact
-   `--token-id`, `--homelab-id`, `--lumose-id`, and `--relay-id`. Resync
-   the existing `approval_relay` catalog against the same connection.
-   Verify it contains the two existing actions and the three timed actions.
-   Before changing Omarchy's token, verify with a restricted test key and
-   revoke the test key afterwards. Prepare a policy snapshot using those same
-   IDs plus `--timed-preview --snapshot <local-path>`. Apply it with
-   `--timed-apply` only after the private qualification passes.
+1. Use the existing n8n workflow and publish the updated **Build fixed approval
+   poll** node from [the workflow template](n8n/discord-approval.json). Keep
+   the same webhook path, Header Auth credential, Discord bot credential and
+   private channel. The relay calls n8n's internal Kubernetes Service. The
+   public gateway returns 404 for the production webhook and its test path.
+2. Verify that `n8n-discord-mcp-approval` in Automation supplies
+   `WEBHOOK_TOKEN`, `BOT_TOKEN`, `BOT_ID`, `CHANNEL_ID`, and `APPROVER_ID`.
+   Wait for its ExternalSecret and relay rollout. Without a complete Discord
+   configuration, the timed actions are unavailable.
+3. Check the runtime grants before resyncing. Keep the direct Homelab
+   connection denied and ensure Omarchy can use the three timed actions.
+   Resync the existing `approval_relay` catalog against the same default
+   connection. Verify it contains `request_timed_access`,
+   `timed_access_status`, and `read_approved_vault_metadata`. The legacy
+   `request_approval` and `approval_status` actions should be absent. The
+   vault actions appear once their respective credentials are configured.
 4. On Omarchy, use its existing Open Connector connection to call
    `request_timed_access` with scope `homelab_vault_metadata` and a fresh
    UUIDv4. Keep the receipt in the harness. Verify the relay read is denied
@@ -98,10 +94,10 @@ not invoke 1Password or extend the lease.
    absence of 1Password executions in Open Connector's audit. Also verify
    the original direct Homelab path stays denied and Lumose is unaffected.
 
-For rollback, use the same IDs and snapshot with `--timed-restore` before
-rolling back the relay. Resync the catalog afterwards if the timed tools were
-removed. Keep the retained SQLite volume. For rotation, update the n8n Header
-Auth credential and matching Automation field in the same maintenance window.
+To roll back the relay, verify the existing runtime grants and resync the
+catalog after the previous revision is ready. Keep the retained SQLite
+volume. For rotation, update the n8n Header Auth credential and matching
+Automation field in the same maintenance window.
 
 ## Privileged MCP connections
 

@@ -7,7 +7,7 @@ from io import BytesIO
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 from test_relay import Clock, relay
@@ -252,6 +252,7 @@ class VaultReadTests(unittest.TestCase):
                                     "recipient_certificate": self.certificate})
         self.args = {"request_id": request["request_id"], "receipt_token": request["receipt_token"],
                      "recipient_certificate": self.certificate}
+        self.seal_result = relay.seal_vault_result
         encrypt = patch.object(relay, "seal_vault_result",
                                side_effect=lambda data, certificate, timeout: {"vault_read_secret": data})
         encrypt.start()
@@ -408,6 +409,57 @@ class VaultReadTests(unittest.TestCase):
                 access.call(valid)
             self.assertEqual(fetch.call_count, 2)
 
+
+    def test_unsupported_recipient_fails_before_claim_or_provider_request(self):
+        self.certificate = subprocess.run(
+            ["/usr/bin/openssl", "req", "-x509", "-newkey", "ed25519", "-noenc",
+             "-subj", "/CN=unsupported-recipient", "-days", "1", "-keyout", "/dev/null"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+        ).stdout.decode()
+        access, receipt = self.write_access()
+        with self.store.connect() as db:
+            db.execute("UPDATE discord_access_windows SET decision='approved', expires_at=? WHERE id=?",
+                       (self.clock() + 60, receipt["request_id"]))
+        args = self.write_envelope(access, receipt, phase="create_item", item={"title": "synthetic"})
+        with (patch.object(relay, "seal_vault_result", side_effect=self.seal_result),
+              patch.object(relay, "request_json") as fetch):
+            with self.assertRaisesRegex(relay.RequestError, "result encryption failed"):
+                access.call(args)
+            fetch.assert_not_called()
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ai_access_mutations").fetchone()[0], 0)
+
+    def test_dispatched_write_errors_require_verification_before_retry(self):
+        access, receipt = self.write_access()
+
+        def late_result(*args, **kwargs):
+            self.clock.now += 60
+            return self.item
+
+        for failure in ("network", "identity", "expiry", "encryption"):
+            with self.subTest(failure=failure):
+                with self.store.connect() as db:
+                    db.execute("UPDATE discord_access_windows SET decision='approved', expires_at=? WHERE id=?",
+                               (self.clock() + 60, receipt["request_id"]))
+                args = self.write_envelope(access, receipt, phase="create_item", item={"title": "synthetic"})
+                provider = Mock(return_value=self.item)
+                encrypt = Mock(return_value={})
+                if failure == "network":
+                    provider.side_effect = OSError
+                elif failure == "identity":
+                    provider.return_value = {**self.item, "vault": {"id": "c" * 26}}
+                elif failure == "expiry":
+                    provider.side_effect = late_result
+                else:
+                    encrypt.side_effect = [{}, relay.RequestError("AI-Access result encryption failed")]
+                with (patch.object(relay, "request_json", provider),
+                      patch.object(relay, "seal_vault_result", encrypt)):
+                    with self.assertRaisesRegex(relay.RequestError, "Check the vault before retrying"):
+                        access.call(args)
+                provider.assert_called_once()
+                with self.store.connect() as db:
+                    self.assertIsNotNone(db.execute("SELECT 1 FROM ai_access_mutations WHERE mutation_id=?",
+                                                    (args["mutation_id"],)).fetchone())
 
     def test_certificate_line_endings_use_the_same_recipient_binding(self):
         idem = str(uuid.uuid4())

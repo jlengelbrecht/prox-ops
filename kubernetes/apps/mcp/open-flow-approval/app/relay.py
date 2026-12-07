@@ -773,6 +773,11 @@ class VaultAccess:
         headers = {"Authorization": f"Bearer {self.connect_token}"}
         data = None
         if method != "GET":
+            # Check that the bound certificate can receive the result before claiming a mutation.
+            seal_vault_result({}, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
+            remaining = approval["expires_at"] - self.store.clock()
+            if remaining <= 0:
+                raise RequestError("AI-Access approval expired")
             data = self.prepare_write(args, approval["expires_at"], remaining)
             headers["Content-Type"] = "application/json"
             remaining = approval["expires_at"] - self.store.clock()
@@ -782,36 +787,35 @@ class VaultAccess:
             f"https://onepassword-connect:8443/v1/vaults/{self.vault_id}/{path}",
             data=data, headers=headers, method=method,
         )
-        if phase == "get_file":
-            raw = request_body(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
-            protected = {"file_base64": base64.b64encode(raw).decode("ascii")}
-        else:
-            try:
-                result = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
-            except (OSError, ValueError, RuntimeError):
-                if method != "GET":
-                    raise RequestError("AI-Access write could not be confirmed. Check the vault before retrying.") from None
-                raise
-            if phase == "list_items":
-                if not isinstance(result, list) or any(
-                    item.get("vault", {}).get("id") != self.vault_id for item in result
-                ):
-                    raise RequestError("AI-Access item list failed identity verification")
-                protected = {"items": result}
+        try:
+            if phase == "get_file":
+                raw = request_body(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+                protected = {"file_base64": base64.b64encode(raw).decode("ascii")}
             else:
-                if (not isinstance(result, dict) or not connect_id(result.get("id"))
-                        or ("item_id" in args and result["id"] != args["item_id"])
-                        or result.get("vault", {}).get("id") != self.vault_id):
-                    raise RequestError("AI-Access item failed identity verification")
-                protected = {"item": result}
-        remaining = approval["expires_at"] - self.store.clock()
-        if remaining <= 0:
-            raise RequestError("AI-Access approval expired")
-        sealed = seal_vault_result(protected, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
-        if self.store.clock() >= approval["expires_at"]:
-            raise RequestError("AI-Access approval expired")
-        return sealed
-
+                result = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+                if phase == "list_items":
+                    if not isinstance(result, list) or any(
+                        item.get("vault", {}).get("id") != self.vault_id for item in result
+                    ):
+                        raise RequestError("AI-Access item list failed identity verification")
+                    protected = {"items": result}
+                else:
+                    if (not isinstance(result, dict) or not connect_id(result.get("id"))
+                            or ("item_id" in args and result["id"] != args["item_id"])
+                            or result.get("vault", {}).get("id") != self.vault_id):
+                        raise RequestError("AI-Access item failed identity verification")
+                    protected = {"item": result}
+            remaining = approval["expires_at"] - self.store.clock()
+            if remaining <= 0:
+                raise RequestError("AI-Access approval expired")
+            sealed = seal_vault_result(protected, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
+            if self.store.clock() >= approval["expires_at"]:
+                raise RequestError("AI-Access approval expired")
+            return sealed
+        except (RequestError, OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
+            if method != "GET":
+                raise RequestError("AI-Access write could not be confirmed. Check the vault before retrying.") from None
+            raise
 
     def prepare_write(self, args, expires_at, remaining):
         body = self.write_identity.decrypt(args["write_secret"], min(CONNECTOR_TIMEOUT_SECONDS, remaining))
