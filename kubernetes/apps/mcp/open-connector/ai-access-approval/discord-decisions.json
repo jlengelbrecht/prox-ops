@@ -1,0 +1,442 @@
+{
+  "name": "MCP AI-Access Discord decisions",
+  "nodes": [
+    {
+      "id": "9607fb89-f25d-5de9-a8ad-5575c5d66167",
+      "name": "Receive private approval check",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mcp-discord-approval-status-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "MCP Discord approval webhook"
+        }
+      }
+    },
+    {
+      "id": "a9c32102-ac45-5ea8-b0ac-c7a9f590a632",
+      "name": "Validate approval request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const channel = 'SET_APPROVAL_CHANNEL_ID';\nconst bot = 'SET_APPROVAL_BOT_ID';\nconst approver = 'SET_APPROVER_ID';\nconst {request_id, message_id, deadline, scope} = $json.body ?? {};\nconst permissions = {\n  homelab_ai_access_read: 'read-only access to items in the AI-Access vault',\n  homelab_ai_access_read_write: 'read/write access (including item creation and edits) to the AI-Access vault',\n};\nconst snowflake = /^(?:[0-9]{17,20})$/;\nconst now = Math.floor(Date.now() / 1000);\nif (![channel, bot, approver, message_id].every(id => typeof id === 'string' && snowflake.test(id))\n    || bot === approver || !Object.hasOwn(permissions, scope)\n    || typeof request_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(request_id)\n    || !Number.isInteger(deadline) || deadline <= now || deadline > now + 600) {\n  throw new Error('Invalid approval request.');\n}\nconst time = new Date(deadline * 1000).toISOString().slice(11, 19) + ' UTC';\nconst question = 'Allow ' + permissions[scope] + ' for 5 minutes? Request ' + request_id + '. Vote before ' + time + '.';\nreturn [{json: {channel, bot, approver, request_id, message_id, deadline, scope, question,\n               url: 'https://discord.com/api/v10/channels/' + channel}}];"
+      }
+    },
+    {
+      "id": "0dba88e5-20cc-5263-b287-c04a121b75cf",
+      "name": "Get poll",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url + '/messages/' + $json.message_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {
+          "timeout": 1800
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "name": "MCP Approvals Discord Bot"
+        }
+      }
+    },
+    {
+      "id": "27e5b2e7-8f6f-545a-afea-bcf6546d41c5",
+      "name": "Verify poll identity",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const request = $('Validate approval request').first().json;\nconst {id, channel_id, author, poll} = $json;\nif (id !== request.message_id || channel_id !== request.channel || author?.bot !== true\n    || author.id !== request.bot || poll?.question?.text !== request.question\n    || poll.allow_multiselect !== false || !Array.isArray(poll.answers) || poll.answers.length !== 2) {\n  throw new Error('Discord poll identity did not match the approval request.');\n}\nconst choices = Object.fromEntries(poll.answers.map(answer => [answer.poll_media?.text, answer.answer_id]));\nif (!Object.hasOwn(choices, 'Approve') || !Object.hasOwn(choices, 'Reject')\n    || choices.Approve === choices.Reject || ![choices.Approve, choices.Reject].every(id => Number.isInteger(id) && id >= 1)) {\n  throw new Error('Invalid Discord poll choices.');\n}\nconst after = (BigInt(request.approver) - 1n).toString();\nconst base = request.url + '/polls/' + request.message_id;\nreturn [{json: {\n  ...request, finalized: poll.results?.is_finalized === true,\n  approve_url: base + '/answers/' + choices.Approve + '?limit=1&after=' + after,\n  reject_url: base + '/answers/' + choices.Reject + '?limit=1&after=' + after,\n}}];"
+      }
+    },
+    {
+      "id": "6469e27a-9d8e-5bf2-95e7-db24ed6e8c86",
+      "name": "Get Approve voters",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.approve_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {
+          "timeout": 1800
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "name": "MCP Approvals Discord Bot"
+        }
+      }
+    },
+    {
+      "id": "6f27f114-dd8f-5a92-931f-17d72d735513",
+      "name": "Get Reject voters",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Verify poll identity').first().json.reject_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {
+          "timeout": 1800
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "name": "MCP Approvals Discord Bot"
+        }
+      }
+    },
+    {
+      "id": "82ff730f-b0f0-5fee-942f-8dc3a0b48d41",
+      "name": "Read voter decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const poll = $(\"Verify poll identity\").first().json;\nif (false && !poll.finalized) throw new Error('Discord did not finalize the poll.');\nfunction voted(users) {\n  if (!Array.isArray(users) || users.length > 1) throw new Error('Invalid Discord voter response.');\n  return users.some(user => user.id === poll.approver && user.bot !== true);\n}\nconst vote = voted($json.users) ? 'rejected' : voted($(\"Get Approve voters\").first().json.users) ? 'approved' : 'pending';\nconst beforeDeadline = Date.now() < poll.deadline * 1000;\nconst decision = poll.finalized && beforeDeadline ? vote : 'pending';\nreturn [{json: {request_id:poll.request_id, message_id:poll.message_id, scope:poll.scope,\n                 decision, finalize: !poll.finalized && vote !== 'pending' && beforeDeadline}}];"
+      }
+    },
+    {
+      "id": "c19616df-6cd7-5ca3-b1fd-179b2ae0f210",
+      "name": "Finalize reviewed poll",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.finalize }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7fb54f97-7ea5-548e-a29a-08ca16805de3",
+      "name": "Expire Discord poll",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Verify poll identity').first().json.url + '/polls/' + $json.message_id + '/expire' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {
+          "timeout": 1800
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "name": "MCP Approvals Discord Bot"
+        }
+      }
+    },
+    {
+      "id": "9db5e094-aaa5-5dfa-9bca-e90612b2ea86",
+      "name": "Verify frozen poll",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const request = $('Validate approval request').first().json;\nconst {id, channel_id, author, poll} = $json;\nif (id !== request.message_id || channel_id !== request.channel || author?.bot !== true\n    || author.id !== request.bot || poll?.question?.text !== request.question\n    || poll.allow_multiselect !== false || !Array.isArray(poll.answers) || poll.answers.length !== 2) {\n  throw new Error('Discord poll identity did not match the approval request.');\n}\nconst choices = Object.fromEntries(poll.answers.map(answer => [answer.poll_media?.text, answer.answer_id]));\nif (!Object.hasOwn(choices, 'Approve') || !Object.hasOwn(choices, 'Reject')\n    || choices.Approve === choices.Reject || ![choices.Approve, choices.Reject].every(id => Number.isInteger(id) && id >= 1)) {\n  throw new Error('Invalid Discord poll choices.');\n}\nconst after = (BigInt(request.approver) - 1n).toString();\nconst base = request.url + '/polls/' + request.message_id;\nreturn [{json: {\n  ...request, finalized: poll.results?.is_finalized === true,\n  approve_url: base + '/answers/' + choices.Approve + '?limit=1&after=' + after,\n  reject_url: base + '/answers/' + choices.Reject + '?limit=1&after=' + after,\n}}];"
+      }
+    },
+    {
+      "id": "dd2286be-6e20-5862-97b4-470ce4afd223",
+      "name": "Get frozen Approve voters",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.approve_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {
+          "timeout": 1800
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "name": "MCP Approvals Discord Bot"
+        }
+      }
+    },
+    {
+      "id": "a17bd662-5d72-5f2b-be06-8dbad9d9bb9f",
+      "name": "Get frozen Reject voters",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Verify frozen poll').first().json.reject_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {
+          "timeout": 1800
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "name": "MCP Approvals Discord Bot"
+        }
+      }
+    },
+    {
+      "id": "4271c11d-9a17-55c4-841b-1b7511426e93",
+      "name": "Read frozen voter decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const poll = $(\"Verify frozen poll\").first().json;\nif (true && !poll.finalized) throw new Error('Discord did not finalize the poll.');\nfunction voted(users) {\n  if (!Array.isArray(users) || users.length > 1) throw new Error('Invalid Discord voter response.');\n  return users.some(user => user.id === poll.approver && user.bot !== true);\n}\nconst vote = voted($json.users) ? 'rejected' : voted($(\"Get frozen Approve voters\").first().json.users) ? 'approved' : 'pending';\nconst beforeDeadline = Date.now() < poll.deadline * 1000;\nconst decision = poll.finalized && beforeDeadline ? vote : 'pending';\nreturn [{json: {request_id:poll.request_id, message_id:poll.message_id, scope:poll.scope,\n                 decision, finalize: !poll.finalized && vote !== 'pending' && beforeDeadline}}];"
+      }
+    },
+    {
+      "id": "4a56b4e8-d3ff-594d-a369-cc412b2b0fc7",
+      "name": "Return decision",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1440,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Receive private approval check": {
+      "main": [
+        [
+          {
+            "node": "Validate approval request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate approval request": {
+      "main": [
+        [
+          {
+            "node": "Get poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get poll": {
+      "main": [
+        [
+          {
+            "node": "Verify poll identity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify poll identity": {
+      "main": [
+        [
+          {
+            "node": "Get Approve voters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Approve voters": {
+      "main": [
+        [
+          {
+            "node": "Get Reject voters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Reject voters": {
+      "main": [
+        [
+          {
+            "node": "Read voter decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read voter decision": {
+      "main": [
+        [
+          {
+            "node": "Finalize reviewed poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize reviewed poll": {
+      "main": [
+        [
+          {
+            "node": "Expire Discord poll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expire Discord poll": {
+      "main": [
+        [
+          {
+            "node": "Verify frozen poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify frozen poll": {
+      "main": [
+        [
+          {
+            "node": "Get frozen Approve voters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get frozen Approve voters": {
+      "main": [
+        [
+          {
+            "node": "Get frozen Reject voters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get frozen Reject voters": {
+      "main": [
+        [
+          {
+            "node": "Read frozen voter decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read frozen voter decision": {
+      "main": [
+        [
+          {
+            "node": "Return decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "active": false
+}

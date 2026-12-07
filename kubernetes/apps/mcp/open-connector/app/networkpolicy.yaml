@@ -39,6 +39,13 @@ spec:
           rules:
             http: [{method: POST, path: '^/v1/actions/one_password[.]list_vaults$'}]
   egress:
+    # n8n enforces the two private approval webhook paths on ingress.
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tools
+            app.kubernetes.io/name: n8n
+      toPorts:
+        - ports: [{port: "5678", protocol: TCP}]
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: mcp

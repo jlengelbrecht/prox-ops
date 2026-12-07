@@ -1,0 +1,71 @@
+# AI-Access approvals inside Open Connector
+
+Agents use the existing Open Connector MCP endpoint and the existing
+`one_password` provider. n8n sends the Discord poll, checks its identity,
+and verifies the designated reviewer's final vote. Open Connector binds the
+decision to the authenticated runtime and permission. The `homelab-ai-access`
+connection resolves its existing Connect token inside Open Connector.
+
+## Validate the candidate
+
+From this directory, run:
+
+```sh
+node test-decisions.mjs
+docker build -t prox-ops-open-connector-n8n-approval:local .
+```
+
+The build applies the patch to the source revision of the stock image,
+regenerates the tool catalog and tests the action runner and proxy boundary.
+Repeat qualification against each upstream upgrade. The candidate image
+replaces the Open Connector image in the existing deployment during cutover.
+
+## Stage the decision workflow
+
+Import `discord-decisions.json` into n8n as **MCP AI-Access Discord decisions**.
+In **Validate approval request**, configure the channel ID, bot ID, and
+designated reviewer ID used by the existing poll workflow. Bind the existing
+**MCP Discord approval webhook** credential to the webhook and the existing
+**MCP Approvals Discord Bot** credential to each Discord HTTP node. Keep success,
+error, manual, and progress execution data disabled. Publish it after the
+GitOps path restrictions are applied. The existing poll posting workflow
+continues to serve `/webhook/mcp-discord-approval-v1`.
+
+## Enable the gateway
+
+Use a reviewed GitOps change to pin the qualified candidate digest. Configure
+these settings in the existing deployment.
+
+| Setting | Source |
+| --- | --- |
+| `OOMOL_CONNECT_N8N_VAULT_CONNECTION_ID` | The existing Homelab connection ID from `open-flow-approval-secrets/HOMELAB_CONNECTION_ID` |
+| `OOMOL_CONNECT_N8N_VAULT_ID` | The exact non-secret AI-Access vault ID |
+| `OOMOL_CONNECT_N8N_APPROVAL_WEBHOOK_TOKEN` | The existing `open-flow-discord-approval/WEBHOOK_TOKEN` |
+
+Once the candidate is running, check the exact connection ID and review all
+runtime grants before enabling the intended Omarchy runtime on the AI-Access
+connection. Grant the exact native actions needed for this vault. The gateway
+rejects direct HTTP actions, provider proxy requests, and triggers on the pinned
+connection. The old vault-name probe also needs retirement at cutover. Other
+connections follow their existing policies.
+
+Use the same MCP connection to call `one_password.request_vault_access` and
+`one_password.vault_access_status` on `homelab-ai-access`. Set permission to
+`read` or `read-write`. Verify the two separate Discord votes, that Read cannot create
+or replace items, that a different runtime cannot reuse the approval, and
+that an expired or rejected approval cannot act. A gateway restart drops
+approvals. Keep test writes limited to an agreed disposable item.
+
+Item lists return metadata. Item reads, attachment reads, and write results
+return compact JWE encrypted to the supplied RSA SPKI public key using
+RSA-OAEP-256 and A256GCM. A Read/Write status supplies the public key used for
+the write body. Encrypt a JSON object containing `request_id`, a fresh
+`mutation_id`, `action`, and the Connect `item` object. For a replacement, include
+`item_id` and the full item fields to retain. Pass the ciphertext as
+`item_secret`. Keep plaintext and the client private key in memory. Check the
+vault before retrying a write with an ambiguous result.
+
+For rollback, remove the runtime's direct connection grant before reverting
+the image, then verify direct AI-Access remains denied. Retire the old AI-Access
+relay actions and their optional credential syncs after the gateway path has
+passed both approval checks. The relay's other MCP gates have their own rollout.

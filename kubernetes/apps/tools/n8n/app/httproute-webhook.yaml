@@ -25,6 +25,8 @@ spec:
     - matches:
         - path: {type: PathPrefix, value: /webhook/mcp-discord-approval-v1}
         - path: {type: PathPrefix, value: /webhook-test/mcp-discord-approval-v1}
+        - path: {type: PathPrefix, value: /webhook/mcp-discord-approval-status-v1}
+        - path: {type: PathPrefix, value: /webhook-test/mcp-discord-approval-status-v1}
       filters:
         - type: ExtensionRef
           extensionRef:

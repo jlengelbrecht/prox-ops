@@ -47,6 +47,17 @@ spec:
           rules:
             http: [{method: POST, path: /webhook/mcp-discord-approval-v1}]
 
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-connector
+      toPorts:
+        - ports: [{port: "5678", protocol: TCP}]
+          rules:
+            http:
+              - {method: POST, path: '^/webhook/mcp-discord-approval-v1$'}
+              - {method: POST, path: '^/webhook/mcp-discord-approval-status-v1$'}
+
   egress:
     # To BookStack API (sync source)
     - toEndpoints:
