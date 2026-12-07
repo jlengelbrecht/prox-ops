@@ -1,4 +1,18 @@
 ---
+# Rotate through GitOps by adding a second CreatedOnce ExternalSecret with a
+# new target name and the same generator. Keep the old ExternalSecret and
+# Secret while existing pods still use them. Add the new Secret to this
+# Flux Kustomization's healthChecks so it is present before consumers roll.
+#
+# During a maintenance window, update both InferenceServices' secretKeyRefs
+# and LiteLLM's secretKeyRef and Reloader Secret list to the new name in the
+# same PR. Changing the references rolls both predictor revisions and the
+# proxy. Calls to these aliases may fail while the rollouts converge.
+# Verify an authenticated inference through each LiteLLM alias in sequence,
+# allowing time for the first pack to scale to zero. Predictor readiness
+# alone only checks the predictor's own credential. After both calls pass
+# and old pods are gone, remove the old ExternalSecret and health check
+# through GitOps. Keep credential values out of the PR and logs.
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: Password
 metadata:

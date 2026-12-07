@@ -28,7 +28,7 @@ def ready():
             model["id"] == MODEL_ID and model["context_length"] == CONTEXT
             for model in models
         )
-    except (OSError, KeyError, ValueError):
+    except (OSError, KeyError, TypeError, ValueError):
         return False
 
 
@@ -39,6 +39,21 @@ def launch_is_running(output):
         launch["profile"] == f"launch-{MODEL_ID}" and launch["state"] in {"ready", "starting"}
         for launch in status["running"]
     )
+
+
+def backend_is_alive():
+    try:
+        status = subprocess.run(
+            [STRATA, "launch", "--status", "--output", "json"],
+            capture_output=True, text=True, timeout=15, check=True,
+        )
+        if launch_is_running(status.stdout):
+            return True
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        pass
+
+    # Strata can omit a running profile when its status query fails.
+    return ready()
 
 
 def serve():
@@ -76,13 +91,14 @@ def serve():
                 continue
 
         # The launcher returns after starting its background server.
+        missed_checks = 0
         while not stopping:
-            status = subprocess.run(
-                [STRATA, "launch", "--status", "--output", "json"],
-                capture_output=True, text=True, timeout=15, check=True,
-            )
-            if not launch_is_running(status.stdout):
-                raise SystemExit("Strata server exited.")
+            if backend_is_alive():
+                missed_checks = 0
+            elif not stopping:
+                missed_checks += 1
+                if missed_checks >= 3:
+                    raise SystemExit("Strata failed three consecutive health checks.")
             for _ in range(10):
                 if stopping:
                     break
