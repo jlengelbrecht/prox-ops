@@ -485,10 +485,10 @@ index 10d62c7..70d87b2 100644
 +      outputSummary: result.ok && action.service !== "one_password" ? summarizeForRunLog(result.output) : undefined,
 diff --git i/src/server/actions/n8n-vault-approval.test.ts w/src/server/actions/n8n-vault-approval.test.ts
 new file mode 100644
-index 0000000..4a45ddd
+index 0000000..ed77881
 --- /dev/null
 +++ w/src/server/actions/n8n-vault-approval.test.ts
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,86 @@
 +import { CompactEncrypt, compactDecrypt, exportSPKI, generateKeyPair, importSPKI } from "jose";
 +import { describe, expect, it, vi } from "vitest";
 +import { N8nVaultApproval, sealVaultResult, vaultRecipient } from "./n8n-vault-approval.ts";
@@ -525,6 +525,9 @@ index 0000000..4a45ddd
 +    advance(1);
 +    await expect(gate.requireAccess(actor, "read")).rejects.toThrow("active n8n approval");
 +    expect(call).toHaveBeenCalledTimes(2);
++    const replacement = await gate.request(actor, "read");
++    expect(replacement).toMatchObject({ decision: "pending" });
++    expect(replacement.request_id).not.toBe(call.mock.calls[0]?.[1].request_id);
 +  });
 +
 +  it("rejects a decision with a different scope or message and propagates gate outages", async () => {
@@ -574,7 +577,7 @@ index 0000000..4a45ddd
 +});
 diff --git i/src/server/actions/n8n-vault-approval.ts w/src/server/actions/n8n-vault-approval.ts
 new file mode 100644
-index 0000000..ab31c53
+index 0000000..030d943
 --- /dev/null
 +++ w/src/server/actions/n8n-vault-approval.ts
 @@ -0,0 +1,268 @@
@@ -680,9 +683,9 @@ index 0000000..ab31c53
 +    const key = this.key(actor, scope);
 +    const now = this.now();
 +    let window = this.windows.get(key);
-+    if (!window || Math.max(window.deadline, window.expiresAt ?? 0) <= now) {
++    if (!window || (window.expiresAt ?? window.deadline) <= now) {
 +      for (const [id, entry] of this.windows) {
-+        if (!entry.inFlight && Math.max(entry.deadline, entry.expiresAt ?? 0) <= now) this.windows.delete(id);
++        if (!entry.inFlight && (entry.expiresAt ?? entry.deadline) <= now) this.windows.delete(id);
 +      }
 +      if (this.windows.size >= maxEntries) {
 +        throw new ExecutionError("approval_unavailable", "The vault approval queue is full.", "unavailable");
@@ -718,12 +721,12 @@ index 0000000..ab31c53
 +  }
 +
 +  async requireAccess(actor: string, scope: VaultAccess): Promise<number> {
-+    const approved = await this.status(actor, scope);
-+    if (approved.decision === "approved" && approved.expires_at !== undefined) return approved.expires_at;
 +    if (scope === "read") {
 +      const write = this.windows.get(this.key(actor, "read-write"));
 +      if (write?.expiresAt !== undefined && write.expiresAt > this.now()) return write.expiresAt;
 +    }
++    const approved = await this.status(actor, scope);
++    if (approved.decision === "approved" && approved.expires_at !== undefined) return approved.expires_at;
 +    throw new ExecutionError(
 +      "approval_required",
 +      "An active n8n approval is required for this AI-Access operation.",
