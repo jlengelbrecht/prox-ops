@@ -7,7 +7,7 @@ from io import BytesIO
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 from test_relay import Clock, relay
@@ -216,6 +216,16 @@ class DiscordLeaseTests(unittest.TestCase):
         base = {"jsonrpc": "2.0", "id": 1}
         tools = {tool["name"] for tool in call({**base, "method": "tools/list"})["tools"]}
         self.assertTrue(ACTIONS <= tools)
+        self.assertTrue({"request_approval", "approval_status"}.isdisjoint(tools))
+        with patch.object(relay, "post_json") as broker:
+            self.service.reconcile()
+            result = call({**base, "method": "tools/call", "params": {
+                "name": "request_approval", "arguments": {
+                    "operation": "homelab_list_ai_access_vault", "idempotency_token": str(uuid.uuid4()),
+                },
+            }})
+            self.assertTrue(result["isError"])
+            broker.assert_not_called()
         result = call({**base, "method": "tools/call", "params": {"name": "read_approved_vault_metadata",
                       "arguments": {"request_id": self.id, "receipt_token": self.receipt, "vault": "other"}}})
         self.assertTrue(result["isError"])
@@ -234,7 +244,7 @@ class VaultReadTests(unittest.TestCase):
                                  connection_id="fixture", receipt_key="fixture")
         self.poll = relay.DiscordPoll(webhook_token="fixture", bot_token="fixture",
                                      channel_id=CHANNEL_ID, bot_id=BOT_ID, approver_id=APPROVER_ID)
-        self.access = relay.VaultReadAccess(self.store, self.poll, vault_id="a" * 26,
+        self.access = relay.VaultAccess(self.store, self.poll, vault_id="a" * 26,
                                             connect_token="fixture", context=object())
         self.certificate = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n"
         self.idempotency = str(uuid.uuid4())
@@ -242,6 +252,7 @@ class VaultReadTests(unittest.TestCase):
                                     "recipient_certificate": self.certificate})
         self.args = {"request_id": request["request_id"], "receipt_token": request["receipt_token"],
                      "recipient_certificate": self.certificate}
+        self.seal_result = relay.seal_vault_result
         encrypt = patch.object(relay, "seal_vault_result",
                                side_effect=lambda data, certificate, timeout: {"vault_read_secret": data})
         encrypt.start()
@@ -314,6 +325,141 @@ class VaultReadTests(unittest.TestCase):
         self.assertTrue(message.startswith("Allow read-only access to items in the AI-Access vault for 5 minutes?"))
         self.assertEqual(relay.vault_read_tool()["name"], "ai_access_read")
 
+
+    def write_access(self):
+        access = relay.VaultAccess(self.store, self.poll, vault_id="a" * 26,
+                                   connect_token="synthetic-write", context=None, write=True)
+        request = access.call({"phase": "request", "idempotency_token": str(uuid.uuid4()),
+                               "recipient_certificate": self.certificate})
+        args = {key: request[key] for key in ("request_id", "receipt_token")}
+        return access, args
+
+    def write_envelope(self, access, receipt, *, phase, item, item_id=None):
+        args = {"phase": phase, "request_id": receipt["request_id"], "mutation_id": str(uuid.uuid4())}
+        if item_id is not None:
+            args["item_id"] = item_id
+        with tempfile.TemporaryFile() as cert:
+            cert.write(access.write_identity.certificate.encode())
+            cert.seek(0)
+            result = subprocess.run(
+                ["/usr/bin/openssl", "cms", "-encrypt", "-aes-256-gcm", "-binary", "-outform", "DER",
+                 "-recip", f"/proc/self/fd/{cert.fileno()}"],
+                input=json.dumps({**args, "item": item}).encode(), stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, pass_fds=(cert.fileno(),), check=True,
+            )
+        return {**receipt, **args, "recipient_certificate": self.certificate,
+                "write_secret": base64.b64encode(result.stdout).decode()}
+
+    def test_read_and_read_write_require_separate_votes(self):
+        access, receipt = self.write_access()
+        self.decide("approved", self.clock() + 60)
+        poll = self.poll.question({"id": receipt["request_id"], "deadline": self.clock(),
+                                   "scope": relay.VAULT_WRITE_SCOPE})
+        self.assertIn("read/write access (including item creation and edits)", poll)
+        self.assertNotIn("write_recipient_certificate", access.call({"phase": "status", **receipt}))
+        self.assertNotIn("create_item", relay.vault_read_tool()["inputSchema"]["properties"]["phase"]["enum"])
+        with patch.object(relay, "request_json") as fetch:
+            denied = {"phase": "create_item", "mutation_id": str(uuid.uuid4()), "write_secret": "invalid"}
+            for target, args in ((self.access, self.args), (access, self.args),
+                                 (access, {**receipt, "recipient_certificate": self.certificate})):
+                with self.assertRaises(relay.RequestError):
+                    target.call({**args, **denied})
+            read = {"phase": "list_items", "recipient_certificate": self.certificate, **receipt}
+            with self.assertRaises(relay.RequestError):
+                self.access.call(read)
+            fetch.assert_not_called()
+            with self.store.connect() as db:
+                db.execute("UPDATE discord_access_windows SET decision='approved', expires_at=? WHERE id=?",
+                           (self.clock() + 60, receipt["request_id"]))
+            status = access.call({"phase": "status", **receipt})
+            self.assertEqual(status["scope"], relay.VAULT_WRITE_SCOPE)
+            self.assertEqual(status["write_recipient_certificate"], access.write_identity.certificate)
+            fetch.return_value = [self.item]
+            self.assertEqual(access.call(read), {"vault_read_secret": {"items": [self.item]}})
+
+    def test_approved_write_requires_authenticated_envelope_and_pinned_vault(self):
+        access, receipt = self.write_access()
+        with self.store.connect() as db:
+            db.execute("UPDATE discord_access_windows SET decision='approved', expires_at=? WHERE id=?",
+                       (self.clock() + 60, receipt["request_id"]))
+        valid = self.write_envelope(access, receipt, phase="create_item", item={"title": "synthetic"})
+        replace = self.write_envelope(access, receipt, phase="replace_item", item={"title": "edit"},
+                                      item_id=self.item_id)
+        wrong_vault = self.write_envelope(access, receipt, phase="create_item",
+                                          item={"title": "synthetic", "vault": {"id": "e" * 26}})
+        with patch.object(relay, "request_json", return_value=self.item) as fetch:
+            for args in (wrong_vault, {**valid, "write_secret": "AAAA"},
+                         {**replace, "item_id": "c" * 26}, {**valid, "mutation_id": str(uuid.uuid4())}):
+                with self.assertRaises(relay.RequestError):
+                    access.call(args)
+            fetch.assert_not_called()
+            for args, method, suffix in ((valid, "POST", ""), (replace, "PUT", "/" + self.item_id)):
+                self.assertEqual(access.call(args), {"vault_read_secret": {"item": self.item}})
+                request = fetch.call_args.args[0]
+                self.assertEqual(request.get_method(), method)
+                self.assertEqual(request.full_url, f"https://onepassword-connect:8443/v1/vaults/{'a' * 26}/items{suffix}")
+                self.assertEqual(json.loads(request.data)["vault"], {"id": "a" * 26})
+                with self.assertRaisesRegex(relay.RequestError, "already attempted"):
+                    access.call(args)
+            self.assertEqual(fetch.call_count, 2)
+            with self.store.connect() as db:
+                db.execute("UPDATE discord_access_windows SET expires_at=? WHERE id=?",
+                           (self.clock(), receipt["request_id"]))
+            with self.assertRaisesRegex(relay.RequestError, "not active"):
+                access.call(valid)
+            self.assertEqual(fetch.call_count, 2)
+
+
+    def test_unsupported_recipient_fails_before_claim_or_provider_request(self):
+        self.certificate = subprocess.run(
+            ["/usr/bin/openssl", "req", "-x509", "-newkey", "ed25519", "-noenc",
+             "-subj", "/CN=unsupported-recipient", "-days", "1", "-keyout", "/dev/null"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+        ).stdout.decode()
+        access, receipt = self.write_access()
+        with self.store.connect() as db:
+            db.execute("UPDATE discord_access_windows SET decision='approved', expires_at=? WHERE id=?",
+                       (self.clock() + 60, receipt["request_id"]))
+        args = self.write_envelope(access, receipt, phase="create_item", item={"title": "synthetic"})
+        with (patch.object(relay, "seal_vault_result", side_effect=self.seal_result),
+              patch.object(relay, "request_json") as fetch):
+            with self.assertRaisesRegex(relay.RequestError, "result encryption failed"):
+                access.call(args)
+            fetch.assert_not_called()
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ai_access_mutations").fetchone()[0], 0)
+
+    def test_dispatched_write_errors_require_verification_before_retry(self):
+        access, receipt = self.write_access()
+
+        def late_result(*args, **kwargs):
+            self.clock.now += 60
+            return self.item
+
+        for failure in ("network", "identity", "expiry", "encryption"):
+            with self.subTest(failure=failure):
+                with self.store.connect() as db:
+                    db.execute("UPDATE discord_access_windows SET decision='approved', expires_at=? WHERE id=?",
+                               (self.clock() + 60, receipt["request_id"]))
+                args = self.write_envelope(access, receipt, phase="create_item", item={"title": "synthetic"})
+                provider = Mock(return_value=self.item)
+                encrypt = Mock(return_value={})
+                if failure == "network":
+                    provider.side_effect = OSError
+                elif failure == "identity":
+                    provider.return_value = {**self.item, "vault": {"id": "c" * 26}}
+                elif failure == "expiry":
+                    provider.side_effect = late_result
+                else:
+                    encrypt.side_effect = [{}, relay.RequestError("AI-Access result encryption failed")]
+                with (patch.object(relay, "request_json", provider),
+                      patch.object(relay, "seal_vault_result", encrypt)):
+                    with self.assertRaisesRegex(relay.RequestError, "Check the vault before retrying"):
+                        access.call(args)
+                provider.assert_called_once()
+                with self.store.connect() as db:
+                    self.assertIsNotNone(db.execute("SELECT 1 FROM ai_access_mutations WHERE mutation_id=?",
+                                                    (args["mutation_id"],)).fetchone())
 
     def test_certificate_line_endings_use_the_same_recipient_binding(self):
         idem = str(uuid.uuid4())

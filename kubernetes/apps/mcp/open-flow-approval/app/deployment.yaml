@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-flow-approval
   annotations:
-    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval,redfish-mcp-transport,open-flow-ai-access-read,onepassword-connect-ai-access-tls
+    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval,redfish-mcp-transport,open-flow-ai-access-read,open-flow-ai-access-read-write,onepassword-connect-ai-access-tls
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -25,7 +25,7 @@ spec:
                 matchExpressions:
                   - key: app.kubernetes.io/name
                     operator: In
-                    values: [open-connector, open-flow]
+                    values: [open-connector]
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               podAffinityTerm:
@@ -59,8 +59,6 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: MCP_TOKEN}}
             - name: METRICS_TOKEN
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: METRICS_TOKEN}}
-            - name: APPROVAL_BROKER_TOKEN
-              valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: APPROVAL_BROKER_TOKEN}}
             - name: CONNECTOR_TOKEN
               valueFrom: {secretKeyRef: {name: open-flow-approval-secrets, key: CONNECTOR_TOKEN}}
             - name: RECEIPT_KEY
@@ -81,6 +79,8 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-ai-access-read, key: VAULT_ID, optional: true}}
             - name: AI_ACCESS_CONNECT_TOKEN
               valueFrom: {secretKeyRef: {name: open-flow-ai-access-read, key: CONNECT_TOKEN, optional: true}}
+            - name: AI_ACCESS_WRITE_CONNECT_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-ai-access-read-write, key: CONNECT_TOKEN, optional: true}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

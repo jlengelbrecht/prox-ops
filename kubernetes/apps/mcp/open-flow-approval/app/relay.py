@@ -27,6 +27,12 @@ TIMED_OPERATION = "homelab_list_ai_access_vault"
 TIMED_SCOPE = "homelab_vault_metadata"
 VAULT_READ_SCOPE = "homelab_ai_access_read"
 VAULT_READ_TOOL = "ai_access_read"
+VAULT_WRITE_SCOPE = "homelab_ai_access_read_write"
+VAULT_WRITE_TOOL = "ai_access_read_write"
+VAULT_WRITE_POLL = "read/write access (including item creation and edits) to the AI-Access vault"
+VAULT_READ_PHASES = ("list_items", "get_item", "get_file")
+VAULT_WRITE_METHODS = {"create_item": "POST", "replace_item": "PUT"}
+MAX_VAULT_WRITE_BODY = 192 * 1024
 ACCESS_SECONDS = 300
 POLL_CHECK_SECONDS = 10
 POLL_POST_RETRY_SECONDS = 60
@@ -414,6 +420,8 @@ class DiscordPoll:
             action = "reading the AI-Access vault name"
         elif scope == VAULT_READ_SCOPE:
             action = "read-only access to items in the AI-Access vault"
+        elif scope == VAULT_WRITE_SCOPE:
+            action = VAULT_WRITE_POLL
         else:
             action = f"access to the {PRIVILEGED_MCP[scope][0]} MCP connection"
         return f"Allow {action} for 5 minutes? Request {row['id']}. Vote before {deadline}."
@@ -632,26 +640,82 @@ def seal_vault_result(protected, certificate, timeout):
     return {"vault_read_secret": {"cms_base64": base64.b64encode(result.stdout).decode("ascii")}}
 
 
-class VaultReadAccess:
-    def __init__(self, store, poll, *, vault_id, connect_token, context):
+class VaultWriteIdentity:
+    def __init__(self):
+        with os.fdopen(os.memfd_create("ai-access-write-key", os.MFD_CLOEXEC), "w+b") as key:
+            result = subprocess.run(
+                ["/usr/bin/openssl", "req", "-x509", "-newkey", "ec",
+                 "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc", "-subj", "/CN=AI-Access write", "-days", "365",
+                 "-keyout", f"/proc/self/fd/{key.fileno()}"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(key.fileno(),),
+                timeout=CONNECTOR_TIMEOUT_SECONDS, check=True,
+            )
+            self.private = key.read()
+        if not self.private:
+            raise ValueError("invalid write identity")
+        self.certificate = recipient_certificate(result.stdout.decode("ascii")).decode("ascii")
+
+    def decrypt(self, encoded, timeout):
+        if not isinstance(encoded, str):
+            raise RequestError("invalid AI-Access write envelope")
+        try:
+            ciphertext = base64.b64decode(encoded, validate=True)
+            # Reject legacy unauthenticated EnvelopedData. The outer ContentInfo
+            # must be AuthEnvelopedData and the cipher must be AES-256-GCM.
+            with os.fdopen(os.memfd_create("ai-access-write-key", os.MFD_CLOEXEC), "w+b") as key:
+                key.write(self.private)
+                key.flush()
+                key.seek(0)
+                info = subprocess.run(
+                    ["/usr/bin/openssl", "cms", "-cmsout", "-print", "-inform", "DER"],
+                    input=ciphertext, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=True,
+                ).stdout
+                if (not info.startswith(b"CMS_ContentInfo: \n  contentType: id-smime-ct-authEnvelopedData ")
+                        or b"contentEncryptionAlgorithm: \n        algorithm: aes-256-gcm " not in info):
+                    raise ValueError("invalid encrypted content type")
+                result = subprocess.run(
+                    ["/usr/bin/openssl", "cms", "-decrypt", "-binary", "-inform", "DER",
+                     "-inkey", f"/proc/self/fd/{key.fileno()}"],
+                    input=ciphertext, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    pass_fds=(key.fileno(),), timeout=timeout, check=True,
+                )
+            return json.loads(result.stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise RequestError("AI-Access write envelope failed authentication") from None
+
+
+class VaultAccess:
+    def __init__(self, store, poll, *, vault_id, connect_token, context, write=False):
         if not connect_id(vault_id):
             raise ValueError("invalid AI-Access vault binding")
         self.store, self.vault_id = store, vault_id
         self.connect_token, self.context = connect_token, context
-        self.window = TimedAccess(store, poll, scope=VAULT_READ_SCOPE, operation={
-            "vault_id": vault_id, "operations": ["list_items", "get_item", "get_file"],
-            "delivery": "cms-aes-256-gcm",
+        operations = list(VAULT_READ_PHASES)
+        scope = VAULT_READ_SCOPE
+        self.write_identity = None
+        if write:
+            operations.extend(VAULT_WRITE_METHODS)
+            scope = VAULT_WRITE_SCOPE
+            self.write_identity = VaultWriteIdentity()
+        self.window = TimedAccess(store, poll, scope=scope, operation={
+            "vault_id": vault_id, "operations": operations, "delivery": "cms-aes-256-gcm",
         })
         with self.store.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS ai_access_recipients (
                 request_id TEXT PRIMARY KEY, cert_digest TEXT NOT NULL, expires_at REAL NOT NULL
             )""")
 
+            if write:
+                db.execute("""CREATE TABLE IF NOT EXISTS ai_access_mutations (
+                    request_id TEXT NOT NULL, mutation_id TEXT NOT NULL, expires_at REAL NOT NULL,
+                    PRIMARY KEY (request_id, mutation_id)
+                )""")
+
     def request_access(self, args):
         certificate = recipient_certificate(args["recipient_certificate"])
         cert_digest = hashlib.sha256(certificate).hexdigest()
         with self.store.lock:
-            request = self.window.submit(VAULT_READ_SCOPE, args["idempotency_token"])
+            request = self.window.submit(self.window.scope, args["idempotency_token"])
             with self.store.connect() as db:
                 db.execute("DELETE FROM ai_access_recipients WHERE expires_at<=?", (self.store.clock(),))
                 db.execute("INSERT OR IGNORE INTO ai_access_recipients VALUES (?, ?, ?)",
@@ -668,7 +732,10 @@ class VaultReadAccess:
         if phase == "request" and set(args) == {"phase", "idempotency_token", "recipient_certificate"}:
             return self.request_access(args)
         if phase == "status" and set(args) == receipt:
-            return self.window.status(args["request_id"], args["receipt_token"])
+            status = self.window.status(args["request_id"], args["receipt_token"])
+            if self.write_identity is not None and status["decision"] == "approved":
+                status["write_recipient_certificate"] = self.write_identity.certificate
+            return status
         read = receipt | {"recipient_certificate"}
         if phase == "list_items" and set(args) == read:
             path = "items"
@@ -677,8 +744,17 @@ class VaultReadAccess:
         elif (phase == "get_file" and set(args) == read | {"item_id", "file_id"}
               and connect_id(args["item_id"]) and connect_id(args["file_id"])):
             path = f"items/{args['item_id']}/files/{args['file_id']}/content"
+        elif self.write_identity is not None and isinstance(phase, str) and phase in VAULT_WRITE_METHODS:
+            required = read | {"mutation_id", "write_secret"}
+            if phase == "replace_item":
+                required |= {"item_id"}
+            if set(args) != required or not uuid4(args["mutation_id"]):
+                raise RequestError("invalid AI-Access write arguments")
+            if phase == "replace_item" and not connect_id(args["item_id"]):
+                raise RequestError("invalid AI-Access item ID")
+            path = "items" if phase == "create_item" else "items/" + args["item_id"]
         else:
-            raise RequestError("invalid AI-Access read arguments")
+            raise RequestError("invalid AI-Access arguments")
 
         approval = self.window.status(args["request_id"], args["receipt_token"])
         if approval["decision"] != "approved":
@@ -693,37 +769,82 @@ class VaultReadAccess:
         remaining = approval["expires_at"] - self.store.clock()
         if remaining <= 0:
             raise RequestError("AI-Access approval expired")
+        method = VAULT_WRITE_METHODS.get(phase, "GET")
+        headers = {"Authorization": f"Bearer {self.connect_token}"}
+        data = None
+        if method != "GET":
+            # Check that the bound certificate can receive the result before claiming a mutation.
+            seal_vault_result({}, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
+            remaining = approval["expires_at"] - self.store.clock()
+            if remaining <= 0:
+                raise RequestError("AI-Access approval expired")
+            data = self.prepare_write(args, approval["expires_at"], remaining)
+            headers["Content-Type"] = "application/json"
+            remaining = approval["expires_at"] - self.store.clock()
+            if remaining <= 0:
+                raise RequestError("AI-Access approval expired")
         request = urllib.request.Request(
             f"https://onepassword-connect:8443/v1/vaults/{self.vault_id}/{path}",
-            headers={"Authorization": f"Bearer {self.connect_token}"},
+            data=data, headers=headers, method=method,
         )
-        if phase == "get_file":
-            raw = request_body(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
-            protected = {"file_base64": base64.b64encode(raw).decode("ascii")}
-        else:
-            result = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
-            if phase == "list_items":
-                if not isinstance(result, list) or any(
-                    item.get("vault", {}).get("id") != self.vault_id for item in result
-                ):
-                    raise RequestError("AI-Access item list failed identity verification")
-                protected = {"items": result}
+        try:
+            if phase == "get_file":
+                raw = request_body(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+                protected = {"file_base64": base64.b64encode(raw).decode("ascii")}
             else:
-                if (result.get("id") != args["item_id"]
-                        or result.get("vault", {}).get("id") != self.vault_id):
-                    raise RequestError("AI-Access item failed identity verification")
-                protected = {"item": result}
-        remaining = approval["expires_at"] - self.store.clock()
-        if remaining <= 0:
-            raise RequestError("AI-Access approval expired")
-        sealed = seal_vault_result(protected, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
-        if self.store.clock() >= approval["expires_at"]:
-            raise RequestError("AI-Access approval expired")
-        return sealed
+                result = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+                if phase == "list_items":
+                    if not isinstance(result, list) or any(
+                        item.get("vault", {}).get("id") != self.vault_id for item in result
+                    ):
+                        raise RequestError("AI-Access item list failed identity verification")
+                    protected = {"items": result}
+                else:
+                    if (not isinstance(result, dict) or not connect_id(result.get("id"))
+                            or ("item_id" in args and result["id"] != args["item_id"])
+                            or result.get("vault", {}).get("id") != self.vault_id):
+                        raise RequestError("AI-Access item failed identity verification")
+                    protected = {"item": result}
+            remaining = approval["expires_at"] - self.store.clock()
+            if remaining <= 0:
+                raise RequestError("AI-Access approval expired")
+            sealed = seal_vault_result(protected, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
+            if self.store.clock() >= approval["expires_at"]:
+                raise RequestError("AI-Access approval expired")
+            return sealed
+        except (RequestError, OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
+            if method != "GET":
+                raise RequestError("AI-Access write could not be confirmed. Check the vault before retrying.") from None
+            raise
+
+    def prepare_write(self, args, expires_at, remaining):
+        body = self.write_identity.decrypt(args["write_secret"], min(CONNECTOR_TIMEOUT_SECONDS, remaining))
+        expected = {key: args[key] for key in ("phase", "request_id", "mutation_id")}
+        if "item_id" in args:
+            expected["item_id"] = args["item_id"]
+        if not isinstance(body, dict) or {key: value for key, value in body.items() if key != "item"} != expected:
+            raise RequestError("AI-Access write envelope does not match the request")
+        item = body.get("item")
+        if (not isinstance(item, dict) or not item
+                or ("vault" in item and item["vault"] != {"id": self.vault_id})
+                or ("id" in item and item["id"] != args.get("item_id"))
+                or (args["phase"] == "create_item" and "id" in item)):
+            raise RequestError("invalid AI-Access item")
+        item["vault"] = {"id": self.vault_id}
+        if "item_id" in args:
+            item["id"] = args["item_id"]
+        data = json.dumps(item, allow_nan=False).encode()
+        with self.store.connect() as db:
+            db.execute("DELETE FROM ai_access_mutations WHERE expires_at<=?", (self.store.clock(),))
+            claim = db.execute("INSERT OR IGNORE INTO ai_access_mutations VALUES (?, ?, ?)",
+                               (args["request_id"], args["mutation_id"], expires_at))
+            if claim.rowcount != 1:
+                raise RequestError("AI-Access write already attempted. Check the vault before retrying.")
+        return data
 
 
-def vault_read_tool():
-    return {
+def vault_read_tool(write=False):
+    tool = {
         "name": VAULT_READ_TOOL,
         "description": "Request Discord approval, check the lease, or read items and attachments in AI-Access.",
         "inputSchema": {
@@ -741,12 +862,21 @@ def vault_read_tool():
         },
     }
 
+    if write:
+        tool["name"] = VAULT_WRITE_TOOL
+        tool["description"] = "Request separate Discord approval to read, create, and edit items in AI-Access."
+        properties = tool["inputSchema"]["properties"]
+        properties["phase"]["enum"].extend(VAULT_WRITE_METHODS)
+        properties["mutation_id"] = {"type": "string", "format": "uuid"}
+        properties["write_secret"] = {"type": "string", "description": "Base64 CMS envelope encrypted to the approved write recipient."}
+    return tool
+
 
 class Relay:
-    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None, vault_read=None):
+    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None, vault_read=None, vault_write=None):
         self.store, self.flow_url, self.flow_token = store, flow_url, flow_token
         self.connector_url, self.connector_token = connector_url, connector_token
-        self.timed, self.vault_read = timed, vault_read
+        self.timed, self.vault_read, self.vault_write = timed, vault_read, vault_write
 
     def read_within_window(self, request_id, receipt):
         access = self.timed.status(request_id, receipt)
@@ -817,6 +947,11 @@ class Relay:
             self.store.finish(request_id, "failed")
 
     def reconcile(self):
+        if not self.flow_token:
+            # The health heartbeat still checks the receipt database.
+            with self.store.connect() as db:
+                db.execute("SELECT 1").fetchone()
+            return
         # No execution workers from the preceding cycle are still running.
         self.store.mark_interrupted_claims()
         with ThreadPoolExecutor(max_workers=6) as workers:
@@ -859,9 +994,9 @@ class Handler(BaseHTTPRequestHandler):
         expected = "Bearer " + os.environ[name]
         return hmac.compare_digest(supplied, expected)
 
-    def read_json(self):
+    def read_json(self, max_size=MAX_BODY):
         size = int(self.headers.get("Content-Length", "0"))
-        if size < 1 or size > MAX_BODY:
+        if size < 1 or size > max_size:
             raise RequestError("invalid body")
         body = json.loads(self.rfile.read(size))
         if not isinstance(body, dict):
@@ -882,6 +1017,10 @@ class Handler(BaseHTTPRequestHandler):
             if relay.vault_read is None:
                 raise RequestError("AI-Access vault reads are unavailable")
             return relay.vault_read.call(args)
+        if name == VAULT_WRITE_TOOL:
+            if relay.vault_write is None:
+                raise RequestError("AI-Access vault writes are unavailable")
+            return relay.vault_write.call(args)
         if relay.timed is None:
             raise RequestError("timed approval unavailable")
         if name == "request_timed_access" and set(args) == {"scope", "idempotency_token"}:
@@ -896,8 +1035,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             if self.path == "/mcp" and self.authorized("MCP_TOKEN"):
-                body = self.read_json()
+                body = self.read_json(MAX_VAULT_WRITE_BODY)
                 method, req_id = body.get("method"), body.get("id")
+                params = body.get("params", {})
+                if not isinstance(params, dict):
+                    raise RequestError("invalid parameters")
+                if (int(self.headers["Content-Length"]) > MAX_BODY
+                        and (method != "tools/call" or params.get("name") != VAULT_WRITE_TOOL
+                             or not isinstance(params.get("arguments"), dict)
+                             or params["arguments"].get("phase") not in VAULT_WRITE_METHODS)):
+                    raise RequestError("invalid body")
                 if method == "notifications/initialized":
                     return self.answer(202, {})
                 if method == "initialize":
@@ -914,19 +1061,21 @@ class Handler(BaseHTTPRequestHandler):
                         {"name": "approval_status", "description": "Read your private approval receipt",
                          "inputSchema": {"type": "object", "properties": {
                              "request_id": {"type": "string"}, "receipt_token": {"type": "string"}},
-                             "required": ["request_id", "receipt_token"], "additionalProperties": False}}]}
+                             "required": ["request_id", "receipt_token"], "additionalProperties": False}}]
+                        if self.server.relay.flow_token else []}
                     if self.server.relay.timed is not None:
                         result["tools"].extend(timed_tools())
                     if self.server.relay.vault_read is not None:
                         result["tools"].append(vault_read_tool())
+                    if self.server.relay.vault_write is not None:
+                        result["tools"].append(vault_read_tool(write=True))
                 elif method == "tools/call":
-                    params = body.get("params", {})
                     args = params.get("arguments", {})
                     if not isinstance(args, dict):
                         raise RequestError("invalid arguments")
-                    if params.get("name") == "request_approval":
+                    if self.server.relay.flow_token and params.get("name") == "request_approval":
                         result_value = self.server.relay.store.submit("omarchy", args.get("operation"), args.get("idempotency_token"))
-                    elif params.get("name") == "approval_status":
+                    elif self.server.relay.flow_token and params.get("name") == "approval_status":
                         result_value = self.server.relay.store.get(args.get("request_id"), args.get("receipt_token"))
                     else:
                         try:
@@ -953,7 +1102,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--acknowledge-expired")
     args = parser.parse_args()
-    required = ("MCP_TOKEN", "METRICS_TOKEN", "APPROVAL_BROKER_TOKEN", "CONNECTOR_TOKEN", "RECEIPT_KEY")
+    required = ("MCP_TOKEN", "METRICS_TOKEN", "CONNECTOR_TOKEN", "RECEIPT_KEY")
     if any(not os.environ.get(name) for name in required):
         raise SystemExit("missing relay credential")
     connection_id = os.environ.get("HOMELAB_CONNECTION_ID")
@@ -976,6 +1125,7 @@ def main():
     config = {key: os.environ.get(variable) for key, variable in fields.items()}
     timed = None
     vault_read = None
+    vault_write = None
     privileged_windows = {}
     if all(config.values()):
         try:
@@ -986,16 +1136,27 @@ def main():
             print("Discord timed access disabled by invalid configuration", flush=True)
     elif any(config.values()):
         print("Discord timed access disabled by incomplete configuration", flush=True)
-    vault_read_config = {name: os.environ.get("AI_ACCESS_" + name.upper())
-                    for name in ("vault_id", "connect_token")}
-    if timed is not None and all(vault_read_config.values()):
-        try:
-            context = ssl.create_default_context(cafile="/run/ai-access-connect/tls.crt")
-            vault_read = VaultReadAccess(store, discord, context=context, **vault_read_config)
-        except (OSError, ValueError):
-            print("AI-Access vault reads disabled by invalid configuration", flush=True)
-    relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ["APPROVAL_BROKER_TOKEN"],
-                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed, vault_read=vault_read)
+    def configured_vault(vault_id, token, *, write=False):
+        if timed is not None and vault_id and token:
+            try:
+                context = ssl.create_default_context(cafile="/run/ai-access-connect/tls.crt")
+                return VaultAccess(store, discord, context=context, vault_id=vault_id, connect_token=token, write=write)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                scope = "Read/Write" if write else "Read"
+                print(f"AI-Access {scope} disabled by invalid configuration", flush=True)
+        return None
+
+    vault_id = os.environ.get("AI_ACCESS_VAULT_ID")
+    read_token = os.environ.get("AI_ACCESS_CONNECT_TOKEN")
+    write_token = os.environ.get("AI_ACCESS_WRITE_CONNECT_TOKEN")
+    vault_read = configured_vault(vault_id, read_token)
+    if write_token and write_token == read_token:
+        print("AI-Access Read/Write requires a distinct Connect credential", flush=True)
+    else:
+        vault_write = configured_vault(vault_id, write_token, write=True)
+    relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ.get("APPROVAL_BROKER_TOKEN"),
+                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"],
+                  timed=timed, vault_read=vault_read, vault_write=vault_write)
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
     server.relay = relay
     server.last_reconcile = time.monotonic()
@@ -1023,8 +1184,9 @@ def main():
     if timed is not None:
         threading.Thread(target=timed_loop, args=(timed,), daemon=True).start()
 
-    if vault_read is not None:
-        threading.Thread(target=timed_loop, args=(vault_read.window,), daemon=True).start()
+    for vault_access in (vault_read, vault_write):
+        if vault_access is not None:
+            threading.Thread(target=timed_loop, args=(vault_access.window,), daemon=True).start()
 
     from privileged_mcp import PrivilegedMcp, PrivilegedMcpHandler
 
