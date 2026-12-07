@@ -1,5 +1,6 @@
 """Small, fail-closed approval relay. Only fixed operations in OPERATIONS are admitted."""
 import argparse
+import base64
 import hashlib
 import copy
 import hmac
@@ -8,6 +9,8 @@ import math
 import os
 import re
 import sqlite3
+import ssl
+import subprocess
 import threading
 import time
 import urllib.error
@@ -22,6 +25,8 @@ FILTER_NAME = "__approval_probe_no_such_vault__"
 AI_ACCESS_VAULT = "AI-Access"
 TIMED_OPERATION = "homelab_list_ai_access_vault"
 TIMED_SCOPE = "homelab_vault_metadata"
+VAULT_READ_SCOPE = "homelab_ai_access_read"
+VAULT_READ_TOOL = "ai_access_read"
 ACCESS_SECONDS = 300
 POLL_CHECK_SECONDS = 10
 POLL_POST_RETRY_SECONDS = 60
@@ -376,14 +381,22 @@ def post_json(url, token, payload, *, idempotency_key, connection_id=None, timeo
     return request_json(req, timeout)
 
 
-def request_json(req, timeout):
-    with urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({})).open(req, timeout=timeout) as response:
+def request_json(req, timeout, *, context=None):
+    raw = request_body(req, timeout, context=context)
+    return json.loads(raw) if raw else {}
+
+
+def request_body(req, timeout, *, context=None):
+    opener = urllib.request.build_opener(
+        NoRedirect(), urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context)
+    )
+    with opener.open(req, timeout=timeout) as response:
         if response.status // 100 != 2:
             raise RuntimeError("upstream request failed")
         raw = response.read(1_048_577)
         if len(raw) > 1_048_576:
             raise RuntimeError("upstream response too large")
-        return json.loads(raw) if raw else {}
+        return raw
 
 
 class DiscordPoll:
@@ -399,6 +412,8 @@ class DiscordPoll:
         scope = row.get("scope", TIMED_SCOPE)
         if scope == TIMED_SCOPE:
             action = "reading the AI-Access vault name"
+        elif scope == VAULT_READ_SCOPE:
+            action = "read-only access to items in the AI-Access vault"
         else:
             action = f"access to the {PRIVILEGED_MCP[scope][0]} MCP connection"
         return f"Allow {action} for 5 minutes? Request {row['id']}. Vote before {deadline}."
@@ -476,10 +491,11 @@ class DiscordPoll:
 
 
 class TimedAccess:
-    def __init__(self, store, poll, *, scope=TIMED_SCOPE):
+    def __init__(self, store, poll, *, scope=TIMED_SCOPE, operation=None):
         self.store, self.poll, self.scope = store, poll, scope
-        operation = (operation_spec(TIMED_OPERATION, self.store.connection_id) if scope == TIMED_SCOPE
-                     else {"upstream": PRIVILEGED_MCP[scope][1]})
+        if operation is None:
+            operation = (operation_spec(TIMED_OPERATION, self.store.connection_id) if scope == TIMED_SCOPE
+                         else {"upstream": PRIVILEGED_MCP[scope][1]})
         self.fingerprint = spec_digest({
             "scope": scope, "access_seconds": ACCESS_SECONDS, "operation": operation,
             "channel": poll.channel_id, "bot": poll.bot_id, "reviewer": poll.approver_id,
@@ -579,11 +595,158 @@ class TimedAccess:
             return
 
 
+def connect_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-z0-9]{26}", value) is not None
+
+
+def recipient_certificate(value):
+    if not isinstance(value, str) or len(value) > 4096:
+        raise RequestError("invalid AI-Access recipient certificate")
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    if not re.fullmatch(
+        r"-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+/=]{1,76}\n)+-----END CERTIFICATE-----\n?",
+        value,
+    ):
+        raise RequestError("invalid AI-Access recipient certificate")
+    return (value.removesuffix("\n") + "\n").encode("ascii")
+
+
+def seal_vault_result(protected, certificate, timeout):
+    # CMS AuthEnvelopedData encrypts and authenticates the result for the caller.
+    # The only certificate supplied to OpenSSL is the public recipient certificate.
+    # Keep both the certificate and the plaintext off the filesystem.
+    try:
+        with os.fdopen(os.memfd_create("ai-access-recipient", os.MFD_CLOEXEC), "w+b") as fd:
+            fd.write(certificate)
+            fd.flush()
+            fd.seek(0)
+            result = subprocess.run(
+                ["/usr/bin/openssl", "cms", "-encrypt", "-aes-256-gcm", "-binary",
+                 "-outform", "DER", "-recip", f"/proc/self/fd/{fd.fileno()}"],
+                input=json.dumps(protected, separators=(",", ":")).encode(),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                pass_fds=(fd.fileno(),), timeout=timeout, check=True,
+            )
+    except (OSError, subprocess.SubprocessError):
+        raise RequestError("AI-Access result encryption failed") from None
+    return {"vault_read_secret": {"cms_base64": base64.b64encode(result.stdout).decode("ascii")}}
+
+
+class VaultReadAccess:
+    def __init__(self, store, poll, *, vault_id, connect_token, context):
+        if not connect_id(vault_id):
+            raise ValueError("invalid AI-Access vault binding")
+        self.store, self.vault_id = store, vault_id
+        self.connect_token, self.context = connect_token, context
+        self.window = TimedAccess(store, poll, scope=VAULT_READ_SCOPE, operation={
+            "vault_id": vault_id, "operations": ["list_items", "get_item", "get_file"],
+            "delivery": "cms-aes-256-gcm",
+        })
+        with self.store.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS ai_access_recipients (
+                request_id TEXT PRIMARY KEY, cert_digest TEXT NOT NULL, expires_at REAL NOT NULL
+            )""")
+
+    def request_access(self, args):
+        certificate = recipient_certificate(args["recipient_certificate"])
+        cert_digest = hashlib.sha256(certificate).hexdigest()
+        with self.store.lock:
+            request = self.window.submit(VAULT_READ_SCOPE, args["idempotency_token"])
+            with self.store.connect() as db:
+                db.execute("DELETE FROM ai_access_recipients WHERE expires_at<=?", (self.store.clock(),))
+                db.execute("INSERT OR IGNORE INTO ai_access_recipients VALUES (?, ?, ?)",
+                           (request["request_id"], cert_digest, request["deadline"] + ACCESS_SECONDS))
+                row = db.execute("SELECT cert_digest FROM ai_access_recipients WHERE request_id=?",
+                                 (request["request_id"],)).fetchone()
+            if row is None or not hmac.compare_digest(row["cert_digest"], cert_digest):
+                raise RequestError("AI-Access request is bound to a different recipient")
+        return request
+
+    def call(self, args):
+        phase = args.get("phase")
+        receipt = {"phase", "request_id", "receipt_token"}
+        if phase == "request" and set(args) == {"phase", "idempotency_token", "recipient_certificate"}:
+            return self.request_access(args)
+        if phase == "status" and set(args) == receipt:
+            return self.window.status(args["request_id"], args["receipt_token"])
+        read = receipt | {"recipient_certificate"}
+        if phase == "list_items" and set(args) == read:
+            path = "items"
+        elif phase == "get_item" and set(args) == read | {"item_id"} and connect_id(args["item_id"]):
+            path = "items/" + args["item_id"]
+        elif (phase == "get_file" and set(args) == read | {"item_id", "file_id"}
+              and connect_id(args["item_id"]) and connect_id(args["file_id"])):
+            path = f"items/{args['item_id']}/files/{args['file_id']}/content"
+        else:
+            raise RequestError("invalid AI-Access read arguments")
+
+        approval = self.window.status(args["request_id"], args["receipt_token"])
+        if approval["decision"] != "approved":
+            raise RequestError("AI-Access approval is not active")
+        certificate = recipient_certificate(args["recipient_certificate"])
+        with self.store.connect() as db:
+            binding = db.execute("SELECT cert_digest FROM ai_access_recipients WHERE request_id=?",
+                                 (args["request_id"],)).fetchone()
+        cert_digest = hashlib.sha256(certificate).hexdigest()
+        if binding is None or not hmac.compare_digest(binding["cert_digest"], cert_digest):
+            raise RequestError("AI-Access receipt is bound to a different recipient")
+        remaining = approval["expires_at"] - self.store.clock()
+        if remaining <= 0:
+            raise RequestError("AI-Access approval expired")
+        request = urllib.request.Request(
+            f"https://onepassword-connect:8443/v1/vaults/{self.vault_id}/{path}",
+            headers={"Authorization": f"Bearer {self.connect_token}"},
+        )
+        if phase == "get_file":
+            raw = request_body(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+            protected = {"file_base64": base64.b64encode(raw).decode("ascii")}
+        else:
+            result = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+            if phase == "list_items":
+                if not isinstance(result, list) or any(
+                    item.get("vault", {}).get("id") != self.vault_id for item in result
+                ):
+                    raise RequestError("AI-Access item list failed identity verification")
+                protected = {"items": result}
+            else:
+                if (result.get("id") != args["item_id"]
+                        or result.get("vault", {}).get("id") != self.vault_id):
+                    raise RequestError("AI-Access item failed identity verification")
+                protected = {"item": result}
+        remaining = approval["expires_at"] - self.store.clock()
+        if remaining <= 0:
+            raise RequestError("AI-Access approval expired")
+        sealed = seal_vault_result(protected, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
+        if self.store.clock() >= approval["expires_at"]:
+            raise RequestError("AI-Access approval expired")
+        return sealed
+
+
+def vault_read_tool():
+    return {
+        "name": VAULT_READ_TOOL,
+        "description": "Request Discord approval, check the lease, or read items and attachments in AI-Access.",
+        "inputSchema": {
+            "type": "object", "properties": {
+                "phase": {"type": "string", "enum": ["request", "status", "list_items", "get_item", "get_file"]},
+                "idempotency_token": {"type": "string", "format": "uuid"},
+                "request_id": {"type": "string", "format": "uuid"},
+                "receipt_token": {"type": "string"},
+                "recipient_certificate": {"type": "string", "description":
+                                          "The same ephemeral PEM public encryption certificate for request and reads."},
+                "item_id": {"type": "string", "pattern": "^[a-z0-9]{26}$"},
+                "file_id": {"type": "string", "pattern": "^[a-z0-9]{26}$"},
+            },
+            "required": ["phase"], "additionalProperties": False,
+        },
+    }
+
+
 class Relay:
-    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None):
+    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None, vault_read=None):
         self.store, self.flow_url, self.flow_token = store, flow_url, flow_token
         self.connector_url, self.connector_token = connector_url, connector_token
-        self.timed = timed
+        self.timed, self.vault_read = timed, vault_read
 
     def read_within_window(self, request_id, receipt):
         access = self.timed.status(request_id, receipt)
@@ -715,6 +878,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def timed_call(self, name, args):
         relay = self.server.relay
+        if name == VAULT_READ_TOOL:
+            if relay.vault_read is None:
+                raise RequestError("AI-Access vault reads are unavailable")
+            return relay.vault_read.call(args)
         if relay.timed is None:
             raise RequestError("timed approval unavailable")
         if name == "request_timed_access" and set(args) == {"scope", "idempotency_token"}:
@@ -750,6 +917,8 @@ class Handler(BaseHTTPRequestHandler):
                              "required": ["request_id", "receipt_token"], "additionalProperties": False}}]}
                     if self.server.relay.timed is not None:
                         result["tools"].extend(timed_tools())
+                    if self.server.relay.vault_read is not None:
+                        result["tools"].append(vault_read_tool())
                 elif method == "tools/call":
                     params = body.get("params", {})
                     args = params.get("arguments", {})
@@ -765,11 +934,11 @@ class Handler(BaseHTTPRequestHandler):
                         except RequestError as error:
                             return self.answer(200, {"jsonrpc": "2.0", "id": req_id, "result": {
                                 "content": [{"type": "text", "text": str(error)}], "isError": True}})
-                        except (OSError, ValueError, RuntimeError):
+                        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
                             return self.answer(200, {"jsonrpc": "2.0", "id": req_id, "result": {
                                 "content": [{"type": "text", "text": "Protected read failed."}], "isError": True}})
-                    # Open Connector v1.11 redacts keys containing "token" in audits.
-                    # Keep credentials only in structuredContent, outside free-form text.
+                    # Keep receipt tokens out of the relay's text block. Vault read
+                    # results are already encrypted for the requesting client.
                     result = {"content": [{"type": "text", "text": "See the structured approval response."}],
                               "structuredContent": result_value, "isError": False}
                 else:
@@ -806,6 +975,7 @@ def main():
     }
     config = {key: os.environ.get(variable) for key, variable in fields.items()}
     timed = None
+    vault_read = None
     privileged_windows = {}
     if all(config.values()):
         try:
@@ -816,8 +986,16 @@ def main():
             print("Discord timed access disabled by invalid configuration", flush=True)
     elif any(config.values()):
         print("Discord timed access disabled by incomplete configuration", flush=True)
+    vault_read_config = {name: os.environ.get("AI_ACCESS_" + name.upper())
+                    for name in ("vault_id", "connect_token")}
+    if timed is not None and all(vault_read_config.values()):
+        try:
+            context = ssl.create_default_context(cafile="/run/ai-access-connect/tls.crt")
+            vault_read = VaultReadAccess(store, discord, context=context, **vault_read_config)
+        except (OSError, ValueError):
+            print("AI-Access vault reads disabled by invalid configuration", flush=True)
     relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ["APPROVAL_BROKER_TOKEN"],
-                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed)
+                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed, vault_read=vault_read)
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
     server.relay = relay
     server.last_reconcile = time.monotonic()
@@ -844,6 +1022,9 @@ def main():
     threading.Thread(target=loop, daemon=True).start()
     if timed is not None:
         threading.Thread(target=timed_loop, args=(timed,), daemon=True).start()
+
+    if vault_read is not None:
+        threading.Thread(target=timed_loop, args=(vault_read.window,), daemon=True).start()
 
     from privileged_mcp import PrivilegedMcp, PrivilegedMcpHandler
 

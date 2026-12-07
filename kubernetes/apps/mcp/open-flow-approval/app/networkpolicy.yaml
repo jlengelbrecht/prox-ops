@@ -44,6 +44,7 @@ spec:
               - matchName: open-connector.mcp.svc.cluster.local
               - matchName: n8n.tools.svc.cluster.local
               - matchName: discord.com
+              - matchName: onepassword-connect.mcp.svc.cluster.local
               - matchName: proxmox-mcp-upstream.mcp.svc.cluster.local
               - matchName: unifi-mcp-upstream.mcp.svc.cluster.local
               - matchName: n8n-mcp-upstream.mcp.svc.cluster.local
@@ -52,6 +53,10 @@ spec:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-connector}
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: mcp, homelab0.org/connect: ai-access}
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]
     # Open Flow enforces the broker's HTTP paths on ingress.
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: mcp, app.kubernetes.io/name: open-flow}

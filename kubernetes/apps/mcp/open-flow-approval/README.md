@@ -127,3 +127,42 @@ permissions still govern which tools an agent can use.
 For rollback, restore the former Service selectors and network policies as a
 single GitOps change and resync the three catalogs to their original shapes.
 The n8n workflow still supports the original vault-name request.
+
+## AI-Access vault reads through Discord
+
+The optional `approval_relay.ai_access_read` action reuses the Discord poll and
+designated voter. An approved receipt authorizes read-only access to items and
+attachments in the bound AI-Access vault for five minutes. Each read checks the
+receipt and expiry. Callers supply item and file IDs, and the relay supplies
+the vault ID. A single provider response is limited to 1 MiB.
+
+1. In Automation, provision `ai-access-discord-read` with the exact AI-Access
+   `VAULT_ID` and a dedicated read-only 1Password Connect `CONNECT_TOKEN`
+   restricted to that vault. The optional settings enable the relay action
+   while retaining the existing direct Homelab connection denial.
+2. Update **Build fixed approval poll** in the deployed n8n approval flow
+   from the checked-in template, and publish it. Keep the workflow ID,
+   webhook authentication, channel, and bot credentials. Wait for the
+   GitOps deployment and the optional ExternalSecret to be ready.
+3. Before resyncing the existing `approval_relay` registration, check other
+   runtime policies for wildcard or unrestricted grants that could admit
+   the new action. Keep those runtimes outside the new action. After sync,
+   grant only `approval_relay.ai_access_read` to the intended Omarchy
+   runtime. Preserve the direct AI-Access denial and the other grants.
+4. Use `phase: request` with a fresh `idempotency_token` UUID and an ephemeral
+   public PEM encryption certificate in `recipient_certificate`. Poll
+   `phase: status` using the returned `request_id` and `receipt_token`.
+   After the Discord vote, use those receipt fields and the original certificate
+   with `phase: list_items`, `phase: get_item` plus an `item_id`, or
+   `phase: get_file` plus an `item_id` and `file_id`. Decrypt the CMS result in
+   `vault_read_secret.cms_base64` in the local client process. Open Connector can
+   serialize the ciphertext as text. Keep the private key and plaintext in
+   memory and out of stdout, logs, prompts, and command arguments.
+5. Test that reads work on different items under the same approved lease.
+   Verify pending, rejected, expired, and cross-scope receipts cannot read.
+
+To disable the tool, revoke its action grant and the dedicated Connect
+credential, and remove the optional Secret configuration. Roll the relay
+Deployment through GitOps so the replacement pod starts without those
+environment variables. Confirm the relay catalog omits the action before
+resyncing the Open Connector registration.

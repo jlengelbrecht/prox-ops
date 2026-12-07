@@ -35,7 +35,8 @@ class FilterContract(unittest.TestCase):
         self.assertEqual(allowed, [('/v1/vaults', 'GET'),
                                    ('/v1/vaults/[a-z0-9]{26}/items', 'GET'),
                                    ('/v1/vaults/[a-z0-9]{26}/items', 'POST'),
-                                   ('/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}', 'GET')])
+                                   ('/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}', 'GET'),
+                                   ('/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}/files/[a-z0-9]{26}/content', 'GET')])
         log = manager['access_log'][0]['typed_config']['log_format']['json_format']
         self.assertEqual(log, {'operation': '%ROUTE_NAME%', 'status': '%RESPONSE_CODE%',
                                'duration_ms': '%DURATION%'})
@@ -43,6 +44,7 @@ class FilterContract(unittest.TestCase):
         self.assertIn('x-http-method-override', removed)
         self.assertIn('x-original-url', removed)
         self.assertIn('x-envoy-original-path', removed)
+        self.assertFalse(any(method != 'GET' and '/files/' in path for path, method in allowed))
         for method, path in [('DELETE', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26),
                              ('PUT', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26),
                              ('PATCH', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26),
@@ -100,15 +102,18 @@ class FilterContract(unittest.TestCase):
         self.assertEqual(certificate['spec']['secretName'], f'{name}-tls')
 
         config = yaml.safe_load((lumose / 'envoy-config.yaml').read_text())
-        self.assertEqual(
-            yaml.safe_load(config['data']['envoy.yaml']),
-            yaml.safe_load(self.config['data']['envoy.yaml']
-                           .replace('stat_prefix: ai_access', 'stat_prefix: lumose')
-                           .replace('service_name: open-connector-homelab0',
-                                    'service_name: open-connector-lumose')
-                           .replace('sni: onepassword-connect', f'sni: {name}')
-                           .replace('exact: onepassword-connect}', f'exact: {name}}}')),
-        )
+        expected = yaml.safe_load(self.config['data']['envoy.yaml']
+                                  .replace('stat_prefix: ai_access', 'stat_prefix: lumose')
+                                  .replace('service_name: open-connector-homelab0',
+                                           'service_name: open-connector-lumose')
+                                  .replace('sni: onepassword-connect', f'sni: {name}')
+                                  .replace('exact: onepassword-connect}', f'exact: {name}}}'))
+        expected['layered_runtime']['layers'][0]['static_layer']['re2.max_program_size.error_level'] = 150
+        listener = expected['static_resources']['listeners'][0]
+        manager = listener['filter_chains'][0]['filters'][0]['typed_config']
+        routes = manager['route_config']['virtual_hosts'][0]['routes']
+        routes[:] = [route for route in routes if route['name'] != 'get_item_file']
+        self.assertEqual(yaml.safe_load(config['data']['envoy.yaml']), expected)
         policy = yaml.safe_load((lumose / 'networkpolicy.yaml').read_text())['spec']
         self.assertEqual(policy['endpointSelector']['matchLabels'], {'homelab0.org/connect': 'lumose'})
         self.assertEqual(policy['ingress'], [{
