@@ -68,3 +68,28 @@ spec:
     - apiVersion: external-secrets.io/v1
       kind: ExternalSecret
       current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-flow-ai-access-read-write
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: external-secrets-operator
+      namespace: flux-system
+  interval: 30m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/mcp/open-flow-approval/ai-access-read-write
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: mcp
+  wait: true
+  healthCheckExprs:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"

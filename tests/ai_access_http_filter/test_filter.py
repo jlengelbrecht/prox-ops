@@ -36,6 +36,7 @@ class FilterContract(unittest.TestCase):
                                    ('/v1/vaults/[a-z0-9]{26}/items', 'GET'),
                                    ('/v1/vaults/[a-z0-9]{26}/items', 'POST'),
                                    ('/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}', 'GET'),
+                                   ('/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}', 'PUT'),
                                    ('/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}/files/[a-z0-9]{26}/content', 'GET')])
         log = manager['access_log'][0]['typed_config']['log_format']['json_format']
         self.assertEqual(log, {'operation': '%ROUTE_NAME%', 'status': '%RESPONSE_CODE%',
@@ -46,7 +47,7 @@ class FilterContract(unittest.TestCase):
         self.assertIn('x-envoy-original-path', removed)
         self.assertFalse(any(method != 'GET' and '/files/' in path for path, method in allowed))
         for method, path in [('DELETE', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26),
-                             ('PUT', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26),
+                             ('PUT', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26 + '/extra'),
                              ('PATCH', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26),
                              ('POST', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26),
                              ('GET', '/v1/vaults/' + 'a'*26 + '/items/' + 'b'*26 + '/extra'),
@@ -89,7 +90,7 @@ class FilterContract(unittest.TestCase):
                  for group in rule['toPorts'] for p in group['ports']]
         self.assertEqual(ports, ['8443'])
 
-    def test_lumose_has_separate_connect_identity_and_same_filter(self):
+    def test_lumose_has_separate_connect_identity_and_no_replace_route(self):
         lumose = APP.parents[1] / 'onepassword-connect-lumose/app'
         name = 'onepassword-connect-lumose'
         release = yaml.safe_load((lumose / 'helmrelease.yaml').read_text())
@@ -113,6 +114,9 @@ class FilterContract(unittest.TestCase):
         manager = listener['filter_chains'][0]['filters'][0]['typed_config']
         routes = manager['route_config']['virtual_hosts'][0]['routes']
         routes[:] = [route for route in routes if route['name'] != 'get_item_file']
+        routes = expected['static_resources']['listeners'][0]['filter_chains'][0]['filters'][0][
+            'typed_config']['route_config']['virtual_hosts'][0]['routes']
+        routes[:] = [route for route in routes if route['name'] != 'replace_item']
         self.assertEqual(yaml.safe_load(config['data']['envoy.yaml']), expected)
         policy = yaml.safe_load((lumose / 'networkpolicy.yaml').read_text())['spec']
         self.assertEqual(policy['endpointSelector']['matchLabels'], {'homelab0.org/connect': 'lumose'})

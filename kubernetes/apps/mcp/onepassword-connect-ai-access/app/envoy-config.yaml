@@ -89,6 +89,12 @@ data:
                                 safe_regex: {regex: '/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}'}
                                 headers: [{name: ":method", string_match: {exact: GET}}]
                               route: {cluster: connect}
+                            - name: replace_item
+                              decorator: {operation: onepassword.replace_item, propagate: false}
+                              match:
+                                safe_regex: {regex: '/v1/vaults/[a-z0-9]{26}/items/[a-z0-9]{26}'}
+                                headers: [{name: ":method", string_match: {exact: PUT}}]
+                              route: {cluster: connect}
                             - name: get_item_file
                               decorator: {operation: onepassword.get_item_file, propagate: false}
                               match:

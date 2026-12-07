@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-flow-approval
   annotations:
-    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval,redfish-mcp-transport,open-flow-ai-access-read,onepassword-connect-ai-access-tls
+    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval,redfish-mcp-transport,open-flow-ai-access-read,open-flow-ai-access-read-write,onepassword-connect-ai-access-tls
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -79,6 +79,8 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-ai-access-read, key: VAULT_ID, optional: true}}
             - name: AI_ACCESS_CONNECT_TOKEN
               valueFrom: {secretKeyRef: {name: open-flow-ai-access-read, key: CONNECT_TOKEN, optional: true}}
+            - name: AI_ACCESS_WRITE_CONNECT_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-ai-access-read-write, key: CONNECT_TOKEN, optional: true}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
