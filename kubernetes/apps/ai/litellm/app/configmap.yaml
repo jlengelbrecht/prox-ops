@@ -250,6 +250,28 @@ data:
           description: "Self-hosted DeepSeek on the A5000, scale to zero, with a one to six minute cold start"
           log_message_content: true
 
+      # Qwen4 on k8s-work-8. Model-specific endpoints share one RX 7900 XTX.
+      # The proxy retains timing and usage telemetry without opting into content capture.
+      - model_name: "qwen4-balanced"
+        litellm_params:
+          model: "openai/qwen4-35b-a3b-balanced"
+          api_base: "http://qwen4-balanced-predictor.ai.svc.cluster.local/v1"
+          api_key: "os.environ/QWEN4_STRATA_API_KEY"
+          timeout: 3600
+        model_info:
+          max_input_tokens: 1048576
+          mode: chat
+
+      - model_name: "qwen4-ultra"
+        litellm_params:
+          model: "openai/qwen4-35b-a3b-ultra"
+          api_base: "http://qwen4-ultra-predictor.ai.svc.cluster.local/v1"
+          api_key: "os.environ/QWEN4_STRATA_API_KEY"
+          timeout: 3600
+        model_info:
+          max_input_tokens: 1048576
+          mode: chat
+
     router_settings:
       # STORY-150: Disable retries to prevent retry storms during KServe cold starts
       # Per-model num_retries in litellm_params is NOT supported - only router_settings applies

@@ -22,3 +22,5 @@ spec:
   dependsOn:
     - name: litellm-storage
     - name: litellm-postgres
+    - name: qwen4-strata-backend
+      namespace: ai
