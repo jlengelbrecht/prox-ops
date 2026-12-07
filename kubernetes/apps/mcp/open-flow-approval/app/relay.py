@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sqlite3
+import ssl
 import threading
 import time
 import urllib.error
@@ -22,6 +23,10 @@ FILTER_NAME = "__approval_probe_no_such_vault__"
 AI_ACCESS_VAULT = "AI-Access"
 TIMED_OPERATION = "homelab_list_ai_access_vault"
 TIMED_SCOPE = "homelab_vault_metadata"
+QWEN4_SCOPE = "homelab_qwen4_key"
+QWEN4_TOOL = "qwen4_key_handoff"
+QWEN4_ITEM = "litellm-qwen4-test"
+QWEN4_FIELD = "api-key"
 ACCESS_SECONDS = 300
 POLL_CHECK_SECONDS = 10
 POLL_POST_RETRY_SECONDS = 60
@@ -376,8 +381,11 @@ def post_json(url, token, payload, *, idempotency_key, connection_id=None, timeo
     return request_json(req, timeout)
 
 
-def request_json(req, timeout):
-    with urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({})).open(req, timeout=timeout) as response:
+def request_json(req, timeout, *, context=None):
+    opener = urllib.request.build_opener(
+        NoRedirect(), urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context)
+    )
+    with opener.open(req, timeout=timeout) as response:
         if response.status // 100 != 2:
             raise RuntimeError("upstream request failed")
         raw = response.read(1_048_577)
@@ -399,6 +407,8 @@ class DiscordPoll:
         scope = row.get("scope", TIMED_SCOPE)
         if scope == TIMED_SCOPE:
             action = "reading the AI-Access vault name"
+        elif scope == QWEN4_SCOPE:
+            action = f"one read of the AI-Access {QWEN4_ITEM} key"
         else:
             action = f"access to the {PRIVILEGED_MCP[scope][0]} MCP connection"
         return f"Allow {action} for 5 minutes? Request {row['id']}. Vote before {deadline}."
@@ -476,10 +486,11 @@ class DiscordPoll:
 
 
 class TimedAccess:
-    def __init__(self, store, poll, *, scope=TIMED_SCOPE):
+    def __init__(self, store, poll, *, scope=TIMED_SCOPE, operation=None):
         self.store, self.poll, self.scope = store, poll, scope
-        operation = (operation_spec(TIMED_OPERATION, self.store.connection_id) if scope == TIMED_SCOPE
-                     else {"upstream": PRIVILEGED_MCP[scope][1]})
+        if operation is None:
+            operation = (operation_spec(TIMED_OPERATION, self.store.connection_id) if scope == TIMED_SCOPE
+                         else {"upstream": PRIVILEGED_MCP[scope][1]})
         self.fingerprint = spec_digest({
             "scope": scope, "access_seconds": ACCESS_SECONDS, "operation": operation,
             "channel": poll.channel_id, "bot": poll.bot_id, "reviewer": poll.approver_id,
@@ -579,11 +590,83 @@ class TimedAccess:
             return
 
 
+class Qwen4KeyHandoff:
+    def __init__(self, store, poll, *, vault_id, item_id, connect_token, context):
+        if not all(isinstance(value, str) and re.fullmatch(r"[a-z0-9]{26}", value)
+                   for value in (vault_id, item_id)):
+            raise ValueError("invalid Qwen4 item binding")
+        self.store, self.vault_id, self.item_id = store, vault_id, item_id
+        self.connect_token, self.context = connect_token, context
+        self.window = TimedAccess(store, poll, scope=QWEN4_SCOPE, operation={
+            "vault_id": vault_id, "item_id": item_id, "title": QWEN4_ITEM, "field": QWEN4_FIELD,
+        })
+        with store.connect() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS discord_key_redemptions "
+                       "(id TEXT PRIMARY KEY, expires_at REAL NOT NULL)")
+
+    def call(self, args):
+        phase = args.get("phase")
+        if phase == "request" and set(args) == {"phase", "idempotency_token"}:
+            return self.window.submit(QWEN4_SCOPE, args["idempotency_token"])
+        if phase in ("status", "redeem") and set(args) == {"phase", "request_id", "receipt_token"}:
+            access = self.window.status(args["request_id"], args["receipt_token"])
+            if phase == "status":
+                return access
+            return self.redeem(access)
+        raise RequestError("invalid Qwen4 key handoff arguments")
+
+    def redeem(self, access):
+        now = self.store.clock()
+        if access["decision"] != "approved" or access["expires_at"] <= now:
+            raise RequestError("Qwen4 key approval is not active")
+        with self.store.connect() as db:
+            db.execute("DELETE FROM discord_key_redemptions WHERE expires_at<=?", (now,))
+            claim = db.execute("INSERT OR IGNORE INTO discord_key_redemptions VALUES (?, ?)",
+                               (access["request_id"], access["expires_at"]))
+            if claim.rowcount != 1:
+                raise RequestError("Qwen4 key approval was already redeemed")
+
+        url = f"https://onepassword-connect:8443/v1/vaults/{self.vault_id}/items/{self.item_id}"
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.connect_token}"})
+        remaining = access["expires_at"] - self.store.clock()
+        if remaining <= 0:
+            raise RequestError("Qwen4 key approval expired")
+        item = request_json(request, min(CONNECTOR_TIMEOUT_SECONDS, remaining), context=self.context)
+        if self.store.clock() >= access["expires_at"]:
+            raise RequestError("Qwen4 key approval expired")
+        if (item.get("id") != self.item_id or item.get("title") != QWEN4_ITEM
+                or item.get("vault", {}).get("id") != self.vault_id):
+            raise RequestError("Qwen4 item failed identity verification")
+        fields = [field for field in item["fields"]
+                  if field.get("label") == QWEN4_FIELD and field.get("type") == "CONCEALED"]
+        token = fields[0].get("value") if len(fields) == 1 else None
+        if not isinstance(token, str) or not re.fullmatch(r"sk-[A-Za-z0-9_-]{12,192}", token):
+            raise RequestError("Qwen4 item has no usable concealed API key")
+        # Open Connector v1.11 redacts token-named fields in its audit summary.
+        return {"litellm_token": token}
+
+
+def qwen4_tool():
+    return {
+        "name": QWEN4_TOOL,
+        "description": "Request Discord approval, check it, or redeem one read of the scoped Qwen4 test key.",
+        "inputSchema": {
+            "type": "object", "properties": {
+                "phase": {"type": "string", "enum": ["request", "status", "redeem"]},
+                "idempotency_token": {"type": "string", "format": "uuid"},
+                "request_id": {"type": "string", "format": "uuid"},
+                "receipt_token": {"type": "string"},
+            },
+            "required": ["phase"], "additionalProperties": False,
+        },
+    }
+
+
 class Relay:
-    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None):
+    def __init__(self, store, flow_url, flow_token, connector_url, connector_token, *, timed=None, qwen4=None):
         self.store, self.flow_url, self.flow_token = store, flow_url, flow_token
         self.connector_url, self.connector_token = connector_url, connector_token
-        self.timed = timed
+        self.timed, self.qwen4 = timed, qwen4
 
     def read_within_window(self, request_id, receipt):
         access = self.timed.status(request_id, receipt)
@@ -715,6 +798,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def timed_call(self, name, args):
         relay = self.server.relay
+        if name == QWEN4_TOOL:
+            if relay.qwen4 is None:
+                raise RequestError("Qwen4 key handoff is unavailable")
+            return relay.qwen4.call(args)
         if relay.timed is None:
             raise RequestError("timed approval unavailable")
         if name == "request_timed_access" and set(args) == {"scope", "idempotency_token"}:
@@ -750,6 +837,8 @@ class Handler(BaseHTTPRequestHandler):
                              "required": ["request_id", "receipt_token"], "additionalProperties": False}}]}
                     if self.server.relay.timed is not None:
                         result["tools"].extend(timed_tools())
+                    if self.server.relay.qwen4 is not None:
+                        result["tools"].append(qwen4_tool())
                 elif method == "tools/call":
                     params = body.get("params", {})
                     args = params.get("arguments", {})
@@ -765,7 +854,7 @@ class Handler(BaseHTTPRequestHandler):
                         except RequestError as error:
                             return self.answer(200, {"jsonrpc": "2.0", "id": req_id, "result": {
                                 "content": [{"type": "text", "text": str(error)}], "isError": True}})
-                        except (OSError, ValueError, RuntimeError):
+                        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
                             return self.answer(200, {"jsonrpc": "2.0", "id": req_id, "result": {
                                 "content": [{"type": "text", "text": "Protected read failed."}], "isError": True}})
                     # Open Connector v1.11 redacts keys containing "token" in audits.
@@ -806,6 +895,7 @@ def main():
     }
     config = {key: os.environ.get(variable) for key, variable in fields.items()}
     timed = None
+    qwen4 = None
     privileged_windows = {}
     if all(config.values()):
         try:
@@ -816,8 +906,16 @@ def main():
             print("Discord timed access disabled by invalid configuration", flush=True)
     elif any(config.values()):
         print("Discord timed access disabled by incomplete configuration", flush=True)
+    qwen4_config = {name: os.environ.get("QWEN4_" + name.upper())
+                    for name in ("vault_id", "item_id", "connect_token")}
+    if timed is not None and all(qwen4_config.values()):
+        try:
+            context = ssl.create_default_context(cafile="/run/qwen4-connect/tls.crt")
+            qwen4 = Qwen4KeyHandoff(store, discord, context=context, **qwen4_config)
+        except (OSError, ValueError):
+            print("Qwen4 key handoff disabled by invalid configuration", flush=True)
     relay = Relay(store, "http://open-flow.mcp.svc.cluster.local:8081", os.environ["APPROVAL_BROKER_TOKEN"],
-                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed)
+                  "http://open-connector.mcp.svc.cluster.local:3000", os.environ["CONNECTOR_TOKEN"], timed=timed, qwen4=qwen4)
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
     server.relay = relay
     server.last_reconcile = time.monotonic()
@@ -844,6 +942,9 @@ def main():
     threading.Thread(target=loop, daemon=True).start()
     if timed is not None:
         threading.Thread(target=timed_loop, args=(timed,), daemon=True).start()
+
+    if qwen4 is not None:
+        threading.Thread(target=timed_loop, args=(qwen4.window,), daemon=True).start()
 
     from privileged_mcp import PrivilegedMcp, PrivilegedMcpHandler
 

@@ -1,6 +1,6 @@
 ---
-# The AI-Access Connect server: reached only by Open Connector, and
-# sends egress only to DNS, 1Password, and the trace collector.
+# AI-Access Connect serves Open Connector and the Discord-approved key handoff.
+# Egress is restricted to DNS, 1Password, and the trace collector.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -13,6 +13,8 @@ spec:
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: open-connector
+        - matchLabels:
+            app.kubernetes.io/name: open-flow-approval
       toPorts:
         - ports: [{port: "8443", protocol: TCP}]
   egress:

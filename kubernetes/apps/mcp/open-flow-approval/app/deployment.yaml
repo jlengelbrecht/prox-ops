@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-flow-approval
   annotations:
-    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval,redfish-mcp-transport
+    secret.reloader.stakater.com/reload: open-flow-approval-secrets,open-flow-discord-approval,redfish-mcp-transport,open-flow-qwen4-key,onepassword-connect-ai-access-tls
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -77,6 +77,12 @@ spec:
               valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: BOT_ID, optional: true}}
             - name: DISCORD_APPROVAL_APPROVER_ID
               valueFrom: {secretKeyRef: {name: open-flow-discord-approval, key: APPROVER_ID, optional: true}}
+            - name: QWEN4_VAULT_ID
+              valueFrom: {secretKeyRef: {name: open-flow-qwen4-key, key: VAULT_ID, optional: true}}
+            - name: QWEN4_ITEM_ID
+              valueFrom: {secretKeyRef: {name: open-flow-qwen4-key, key: ITEM_ID, optional: true}}
+            - name: QWEN4_CONNECT_TOKEN
+              valueFrom: {secretKeyRef: {name: open-flow-qwen4-key, key: CONNECT_TOKEN, optional: true}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -89,8 +95,14 @@ spec:
             limits: {memory: 256Mi}
           volumeMounts:
             - {name: code, mountPath: /app, readOnly: true}
+            - {name: qwen4-connect-ca, mountPath: /run/qwen4-connect, readOnly: true}
             - {name: data, mountPath: /data}
       volumes:
+        - name: qwen4-connect-ca
+          secret:
+            secretName: onepassword-connect-ai-access-tls
+            optional: true
+            items: [{key: tls.crt, path: tls.crt}]
         - name: code
           configMap: {name: open-flow-approval-code}
         - name: data

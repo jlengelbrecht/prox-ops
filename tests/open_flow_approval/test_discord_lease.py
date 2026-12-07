@@ -221,3 +221,69 @@ class DiscordLeaseTests(unittest.TestCase):
         self.service.timed = None
         tools = {tool["name"] for tool in call({**base, "method": "tools/list"})["tools"]}
         self.assertTrue(ACTIONS.isdisjoint(tools))
+
+
+class Qwen4HandoffTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.clock = Clock()
+        self.store = relay.Store(str(Path(temp.name) / "relay.db"), self.clock,
+                                 connection_id="fixture", receipt_key="fixture")
+        self.poll = relay.DiscordPoll(webhook_token="fixture", bot_token="fixture",
+                                     channel_id=CHANNEL_ID, bot_id=BOT_ID, approver_id=APPROVER_ID)
+        self.release = relay.Qwen4KeyHandoff(self.store, self.poll, vault_id="a" * 26,
+                                            item_id="b" * 26, connect_token="fixture", context=object())
+        request = self.release.call({"phase": "request", "idempotency_token": str(uuid.uuid4())})
+        self.args = {"phase": "redeem", "request_id": request["request_id"],
+                     "receipt_token": request["receipt_token"]}
+        self.item = {"id": "b" * 26, "vault": {"id": "a" * 26}, "title": "litellm-qwen4-test",
+                     "fields": [{"label": "api-key", "type": "CONCEALED", "value": "sk-fixture-only-000"}]}
+
+    def decide(self, decision, expiry):
+        with self.store.connect() as db:
+            db.execute("UPDATE discord_access_windows SET decision=?, expires_at=? WHERE id=?",
+                       (decision, expiry, self.args["request_id"]))
+
+    def test_denial_pending_rejected_expired_and_wrong_receipt(self):
+        with patch.object(relay, "request_json") as get:
+            for decision, expiry in (("pending", None), ("rejected", None),
+                                     ("approved", self.clock() - 1)):
+                self.decide(decision, expiry)
+                with self.assertRaises(relay.RequestError):
+                    self.release.call(self.args)
+            self.decide("approved", self.clock() + 60)
+            with self.assertRaises(relay.RequestError):
+                self.release.call({**self.args, "receipt_token": "other"})
+            get.assert_not_called()
+
+    def test_one_exact_read_and_no_replay(self):
+        self.decide("approved", self.clock() + 60)
+        with patch.object(relay, "request_json", return_value=self.item) as get:
+            self.assertEqual(self.release.call(self.args), {"litellm_token": "sk-fixture-only-000"})
+            self.assertEqual(
+                get.call_args.args[0].full_url,
+                f"https://onepassword-connect:8443/v1/vaults/{'a' * 26}/items/{'b' * 26}",
+            )
+            with self.assertRaisesRegex(relay.RequestError, "already redeemed"):
+                self.release.call(self.args)
+            get.assert_called_once()
+        with self.store.connect() as db:
+            self.assertEqual(set(db.execute("SELECT * FROM discord_key_redemptions").fetchone().keys()),
+                             {"id", "expires_at"})
+
+    def test_provider_mismatch_and_ambiguous_fields_fail_closed(self):
+        self.decide("approved", self.clock() + 60)
+        self.item["fields"] *= 2
+        with patch.object(relay, "request_json", return_value=self.item) as get:
+            with self.assertRaisesRegex(relay.RequestError, "concealed"):
+                self.release.call(self.args)
+            with self.assertRaisesRegex(relay.RequestError, "already redeemed"):
+                self.release.call(self.args)
+            get.assert_called_once()
+
+    def test_vote_names_exact_item_and_scope(self):
+        message = self.poll.question({"id": self.args["request_id"], "deadline": self.clock(),
+                                      "scope": relay.QWEN4_SCOPE})
+        self.assertTrue(message.startswith("Allow one read of the AI-Access litellm-qwen4-test key for 5 minutes?"))
+        self.assertEqual(relay.qwen4_tool()["name"], "qwen4_key_handoff")

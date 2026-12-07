@@ -127,3 +127,40 @@ permissions still govern which tools an agent can use.
 For rollback, restore the former Service selectors and network policies as a
 single GitOps change and resync the three catalogs to their original shapes.
 The n8n workflow still supports the original vault-name request.
+
+## Qwen4 test key handoff
+
+The optional `approval_relay.qwen4_key_handoff` action uses the same Discord
+poll and designated voter. The poll authorizes a single read of
+`AI-Access/litellm-qwen4-test`; callers supply neither a vault nor an item ID.
+The relay checks the configured UUIDs, item title and concealed `api-key`
+field. It claims the receipt in SQLite before making the provider request.
+A lost, failed or expired redemption requires a fresh vote. The receipt
+expires after five minutes and carries no LiteLLM credential.
+
+1. In Automation, provision `qwen4-discord-key-handoff` with `VAULT_ID` and
+   `ITEM_ID` for the exact existing item, and `CONNECT_TOKEN` for a dedicated
+   read-only 1Password Connect credential scoped to AI-Access. Keep the
+   LiteLLM virtual key in AI-Access with only `qwen4-balanced` and `qwen4-ultra`
+   allowed and its own short expiry. The optional settings enable this tool
+   without changing the existing direct Homelab connection denial.
+2. Update only **Build fixed approval poll** in the deployed n8n approval flow
+   from the checked-in template, and publish it. Keep the workflow ID,
+   webhook authentication, channel, and bot credentials. Wait for the
+   GitOps deployment and the optional ExternalSecret to be ready.
+3. Resync the existing `approval_relay` registration and grant only
+   `approval_relay.qwen4_key_handoff` to the intended Omarchy runtime.
+   Preserve the direct AI-Access denial and leave other grants in place.
+4. Use `phase: request` with a fresh `idempotency_token` UUID. Poll
+   `phase: status` using its `request_id` and `receipt_token`. After the
+   Discord vote, call `phase: redeem` with those same receipt fields.
+   Consume `litellm_token` only in the local client process. The structured
+   token field is redacted by Open Connector v1.11's audit summarizer.
+   Keep it out of stdout, logs, prompts, and command arguments.
+5. Test rejection, expiration, and replay denial with a disposable key.
+   Then test both aliases sequentially. The Discord deadline limits the
+   handoff; the LiteLLM key's expiry governs how long it can be used.
+
+To disable the tool, revoke its action grant and remove the consented item
+binding and dedicated Connect credential. Resync the relay catalog after
+the configuration is removed.
