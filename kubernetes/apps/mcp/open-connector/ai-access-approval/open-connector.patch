@@ -1,3 +1,64 @@
+diff --git i/package-lock.json w/package-lock.json
+index 0b99e4d..e7c8856 100644
+--- i/package-lock.json
++++ w/package-lock.json
+@@ -1145,3 +1145,3 @@
+-      "version": "2.1.5",
+-      "resolved": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.5.tgz",
+-      "integrity": "sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q==",
++      "version": "2.1.11",
++      "resolved": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.11.tgz",
++      "integrity": "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==",
+@@ -5402,3 +5402,3 @@
+-      "version": "7.0.6",
+-      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+-      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
++      "version": "7.1.2",
++      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
++      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
+@@ -6297,3 +6297,3 @@
+-      "version": "4.13.13",
+-      "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.13.tgz",
+-      "integrity": "sha512-CQ46U0ZkAGmbT/4UxdzzGJpacP2IeKgY4a5/tOI9AABbpOMfK739wfDXmv1usCk+3RkKj1hQy4/fjhiwa2xlrA==",
++      "version": "4.13.23",
++      "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.23.tgz",
++      "integrity": "sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==",
+@@ -8643,3 +8643,3 @@
+-      "version": "8.4.0",
+-      "resolved": "https://registry.npmjs.org/react-router/-/react-router-8.4.0.tgz",
+-      "integrity": "sha512-JtydAkBvU9UTEe5qNC+POhu+ZBNM7rlKY2IegwXc7Idj7xfRG16x5RZrw3mju+XlqBxfvb2ky9P3jUp9WyWC1g==",
++      "version": "8.5.1",
++      "resolved": "https://registry.npmjs.org/react-router/-/react-router-8.5.1.tgz",
++      "integrity": "sha512-5u1eQ46QjuXjNfEnLwzrnou1Bm5dquO3xjVYkkMYCudtkicD2AQHtx+fvXzPATtPJx8TW6DR1x1TDRqsfHyZBw==",
+@@ -8654,0 +8655,2 @@
++        "@types/react": ">=19.2.0",
++        "@types/react-dom": ">=19.2.0",
+@@ -8658,0 +8661,6 @@
++        "@types/react": {
++          "optional": true
++        },
++        "@types/react-dom": {
++          "optional": true
++        },
+@@ -10312,3 +10320,3 @@
+-      "version": "8.21.0",
+-      "resolved": "https://registry.npmjs.org/ws/-/ws-8.21.0.tgz",
+-      "integrity": "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==",
++      "version": "8.23.0",
++      "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.0.tgz",
++      "integrity": "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==",
+@@ -10458 +10466 @@
+-        "react-router": "^8.4.0",
++        "react-router": "8.5.1",
+diff --git i/package.json w/package.json
+index 80a1f19..b5bfc98 100644
+--- i/package.json
++++ w/package.json
+@@ -88,0 +89,4 @@
++  "overrides": {
++    "cross-spawn": "7.1.2",
++    "ws": "8.23.0"
++  },
 diff --git i/src/execution-target.ts w/src/execution-target.ts
 index 8ae9070..dc32b3b 100644
 --- i/src/execution-target.ts
@@ -184,12 +245,12 @@ index b7af4c6..3637ec8 100644
 @@ -193,0 +276 @@ async function requestOnePasswordJson(input: OnePasswordRequestInput): Promise<u
 +        ...(input.item === undefined ? {} : { "content-type": "application/json" }),
 diff --git i/src/server/actions/action-runner.test.ts w/src/server/actions/action-runner.test.ts
-index 7cdf301..52aead6 100644
+index 7cdf301..979dfd0 100644
 --- i/src/server/actions/action-runner.test.ts
 +++ w/src/server/actions/action-runner.test.ts
 @@ -12,0 +13 @@ import { ExecutionError } from "../../core/execution-error.ts";
 +import { resolveExecutionTarget } from "../../execution-target.ts";
-@@ -54,0 +56,91 @@ describe("ActionRunner", () => {
+@@ -54,0 +56,94 @@ describe("ActionRunner", () => {
 +  it("requires a separate n8n write approval on the existing MCP connection", async () => {
 +    const provider = {
 +      ...authenticatedProvider,
@@ -219,6 +280,9 @@ index 7cdf301..52aead6 100644
 +    vi.stubEnv("OOMOL_CONNECT_N8N_VAULT_CONNECTION_ID", connection.id);
 +    vi.stubEnv("OOMOL_CONNECT_N8N_VAULT_ID", vaultId);
 +    vi.stubEnv("OOMOL_CONNECT_N8N_APPROVAL_WEBHOOK_TOKEN", "synthetic-approval-auth");
++    vi.stubEnv("OOMOL_CONNECT_N8N_APPROVAL_CHANNEL_ID", "100000000000000002");
++    vi.stubEnv("OOMOL_CONNECT_N8N_APPROVAL_BOT_ID", "100000000000000003");
++    vi.stubEnv("OOMOL_CONNECT_N8N_APPROVAL_APPROVER_ID", "100000000000000004");
 +    vi.stubGlobal(
 +      "fetch",
 +      vi.fn(async (url: string, init: RequestInit) => {
@@ -510,10 +574,10 @@ index 0000000..4a45ddd
 +});
 diff --git i/src/server/actions/n8n-vault-approval.ts w/src/server/actions/n8n-vault-approval.ts
 new file mode 100644
-index 0000000..c05e18a
+index 0000000..ab31c53
 --- /dev/null
 +++ w/src/server/actions/n8n-vault-approval.ts
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,268 @@
 +import { CompactEncrypt, compactDecrypt, exportSPKI, generateKeyPair, importSPKI } from "jose";
 +import { optionalRecord } from "../../core/cast.ts";
 +import { ExecutionError } from "../../core/execution-error.ts";
@@ -552,8 +616,22 @@ index 0000000..c05e18a
 +  if (!connectionId) return;
 +  const vaultId = process.env.OOMOL_CONNECT_N8N_VAULT_ID;
 +  const token = process.env.OOMOL_CONNECT_N8N_APPROVAL_WEBHOOK_TOKEN;
-+  if (!vaultId || !/^[a-z0-9]{26}$/.test(vaultId) || !token) {
-+    throw new Error("Configure the pinned vault ID and the n8n approval webhook credential.");
++  const channel_id = process.env.OOMOL_CONNECT_N8N_APPROVAL_CHANNEL_ID;
++  const bot_id = process.env.OOMOL_CONNECT_N8N_APPROVAL_BOT_ID;
++  const approver_id = process.env.OOMOL_CONNECT_N8N_APPROVAL_APPROVER_ID;
++  if (
++    !vaultId ||
++    !/^[a-z0-9]{26}$/.test(vaultId) ||
++    !token ||
++    !channel_id ||
++    !snowflake.test(channel_id) ||
++    !bot_id ||
++    !snowflake.test(bot_id) ||
++    !approver_id ||
++    !snowflake.test(approver_id) ||
++    bot_id === approver_id
++  ) {
++    throw new Error("Configure the pinned vault ID, n8n webhook credential, and Discord approval identity.");
 +  }
 +  return new N8nVaultApproval(connectionId, vaultId, async (operation, body) => {
 +    try {
@@ -561,7 +639,7 @@ index 0000000..c05e18a
 +      const response = await fetch("http://n8n.tools.svc.cluster.local/webhook/mcp-discord-approval" + suffix, {
 +        method: "POST",
 +        headers: { "authorization": "Bearer " + token, "content-type": "application/json" },
-+        body: JSON.stringify(body),
++        body: JSON.stringify(operation === "check" ? { ...body, channel_id, bot_id, approver_id } : body),
 +        redirect: "error",
 +        signal: AbortSignal.timeout(12000),
 +      });
@@ -768,3 +846,10 @@ index 0000000..c05e18a
 +    .setProtectedHeader({ alg: "RSA-OAEP-256", enc: "A256GCM" })
 +    .encrypt(key);
 +}
+diff --git i/web/package.json w/web/package.json
+index f054840..49e4573 100644
+--- i/web/package.json
++++ w/web/package.json
+@@ -31 +31 @@
+-    "react-router": "^8.4.0",
++    "react-router": "8.5.1",

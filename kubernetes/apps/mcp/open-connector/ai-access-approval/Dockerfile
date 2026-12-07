@@ -11,8 +11,14 @@ RUN git init --quiet \
 RUN npm ci --ignore-scripts \
     && npm run generate:catalog \
     && npm run build \
+    && npm run build --workspace web \
     && npx vitest run src/server/actions/n8n-vault-approval.test.ts src/server/actions/action-runner.test.ts src/server/proxy/proxy-runner.test.ts
 
 FROM runtime
 COPY --from=build /src/src /app/src
 COPY --from=build /src/catalog /app/catalog
+COPY --from=build /src/dist /app/dist
+COPY --from=build /src/package.json /src/package-lock.json /app/
+COPY --from=build /src/web/package.json /app/web/package.json
+RUN npm ci --omit=dev --ignore-scripts \
+    && npm audit --omit=dev --audit-level=high

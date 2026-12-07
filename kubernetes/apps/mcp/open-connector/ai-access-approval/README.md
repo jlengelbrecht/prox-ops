@@ -16,15 +16,18 @@ docker build -t prox-ops-open-connector-n8n-approval:local .
 ```
 
 The build applies the patch to the source revision of the stock image,
-regenerates the tool catalog and tests the action runner and proxy boundary.
-Repeat qualification against each upstream upgrade. The candidate image
-replaces the Open Connector image in the existing deployment during cutover.
+regenerates the catalog and console, and tests the action runner and proxy
+boundary. Repeat qualification against each upstream upgrade. The
+`Open Connector approval image` workflow verifies the build on pull requests.
+On `main` it publishes `ghcr.io/jlengelbrecht/open-connector-n8n-approval`
+under the source commit SHA and records the digest in its run summary. Use
+that digest for the existing Open Connector deployment during cutover.
 
 ## Stage the decision workflow
 
 Import `discord-decisions.json` into n8n as **MCP AI-Access Discord decisions**.
-In **Validate approval request**, configure the channel ID, bot ID, and
-designated reviewer ID used by the existing poll workflow. Bind the existing
+The authenticated private check webhook receives the configured channel, bot,
+and reviewer IDs from the Open Connector deployment. Bind the existing
 **MCP Discord approval webhook** credential to the webhook and the existing
 **MCP Approvals Discord Bot** credential to each Discord HTTP node. Keep success,
 error, manual, and progress execution data disabled. Publish it after the
@@ -41,6 +44,9 @@ these settings in the existing deployment.
 | `OOMOL_CONNECT_N8N_VAULT_CONNECTION_ID` | The existing Homelab connection ID from `open-flow-approval-secrets/HOMELAB_CONNECTION_ID` |
 | `OOMOL_CONNECT_N8N_VAULT_ID` | The exact non-secret AI-Access vault ID |
 | `OOMOL_CONNECT_N8N_APPROVAL_WEBHOOK_TOKEN` | The existing `open-flow-discord-approval/WEBHOOK_TOKEN` |
+| `OOMOL_CONNECT_N8N_APPROVAL_CHANNEL_ID` | The existing `open-flow-discord-approval/CHANNEL_ID` |
+| `OOMOL_CONNECT_N8N_APPROVAL_BOT_ID` | The existing `open-flow-discord-approval/BOT_ID` |
+| `OOMOL_CONNECT_N8N_APPROVAL_APPROVER_ID` | The existing `open-flow-discord-approval/APPROVER_ID` |
 
 Once the candidate is running, check the exact connection ID and review all
 runtime grants before enabling the intended Omarchy runtime on the AI-Access
