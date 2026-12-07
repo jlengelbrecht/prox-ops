@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import ssl
+import subprocess
 import threading
 import time
 import urllib.error
@@ -598,6 +599,38 @@ def connect_id(value):
     return isinstance(value, str) and re.fullmatch(r"[a-z0-9]{26}", value) is not None
 
 
+def recipient_certificate(value):
+    if not isinstance(value, str) or len(value) > 4096:
+        raise RequestError("invalid AI-Access recipient certificate")
+    if not re.fullmatch(
+        r"-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+/=]{1,76}\n)+-----END CERTIFICATE-----\n?",
+        value,
+    ):
+        raise RequestError("invalid AI-Access recipient certificate")
+    return value.encode("ascii")
+
+
+def seal_vault_result(protected, certificate, timeout):
+    # CMS AuthEnvelopedData encrypts and authenticates the result for the caller.
+    # The only certificate supplied to OpenSSL is the public recipient certificate.
+    # Keep both the certificate and the plaintext off the filesystem.
+    try:
+        with os.fdopen(os.memfd_create("ai-access-recipient", os.MFD_CLOEXEC), "w+b") as fd:
+            fd.write(certificate)
+            fd.flush()
+            fd.seek(0)
+            result = subprocess.run(
+                ["/usr/bin/openssl", "cms", "-encrypt", "-aes-256-gcm", "-binary",
+                 "-outform", "DER", "-recip", f"/proc/self/fd/{fd.fileno()}"],
+                input=json.dumps(protected, separators=(",", ":")).encode(),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                pass_fds=(fd.fileno(),), timeout=timeout, check=True,
+            )
+    except (OSError, subprocess.SubprocessError):
+        raise RequestError("AI-Access result encryption failed") from None
+    return {"vault_read_secret": {"cms_base64": base64.b64encode(result.stdout).decode("ascii")}}
+
+
 class VaultReadAccess:
     def __init__(self, store, poll, *, vault_id, connect_token, context):
         if not connect_id(vault_id):
@@ -606,20 +639,41 @@ class VaultReadAccess:
         self.connect_token, self.context = connect_token, context
         self.window = TimedAccess(store, poll, scope=VAULT_READ_SCOPE, operation={
             "vault_id": vault_id, "operations": ["list_items", "get_item", "get_file"],
+            "delivery": "cms-aes-256-gcm",
         })
+        with self.store.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS ai_access_recipients (
+                request_id TEXT PRIMARY KEY, cert_digest TEXT NOT NULL, expires_at REAL NOT NULL
+            )""")
+
+    def request_access(self, args):
+        recipient_certificate(args["recipient_certificate"])
+        cert_digest = digest(args["recipient_certificate"])
+        with self.store.lock:
+            request = self.window.submit(VAULT_READ_SCOPE, args["idempotency_token"])
+            with self.store.connect() as db:
+                db.execute("DELETE FROM ai_access_recipients WHERE expires_at<=?", (self.store.clock(),))
+                db.execute("INSERT OR IGNORE INTO ai_access_recipients VALUES (?, ?, ?)",
+                           (request["request_id"], cert_digest, request["deadline"] + ACCESS_SECONDS))
+                row = db.execute("SELECT cert_digest FROM ai_access_recipients WHERE request_id=?",
+                                 (request["request_id"],)).fetchone()
+            if row is None or not hmac.compare_digest(row["cert_digest"], cert_digest):
+                raise RequestError("AI-Access request is bound to a different recipient")
+        return request
 
     def call(self, args):
         phase = args.get("phase")
         receipt = {"phase", "request_id", "receipt_token"}
-        if phase == "request" and set(args) == {"phase", "idempotency_token"}:
-            return self.window.submit(VAULT_READ_SCOPE, args["idempotency_token"])
+        if phase == "request" and set(args) == {"phase", "idempotency_token", "recipient_certificate"}:
+            return self.request_access(args)
         if phase == "status" and set(args) == receipt:
             return self.window.status(args["request_id"], args["receipt_token"])
-        if phase == "list_items" and set(args) == receipt:
+        read = receipt | {"recipient_certificate"}
+        if phase == "list_items" and set(args) == read:
             path = "items"
-        elif phase == "get_item" and set(args) == receipt | {"item_id"} and connect_id(args["item_id"]):
+        elif phase == "get_item" and set(args) == read | {"item_id"} and connect_id(args["item_id"]):
             path = "items/" + args["item_id"]
-        elif (phase == "get_file" and set(args) == receipt | {"item_id", "file_id"}
+        elif (phase == "get_file" and set(args) == read | {"item_id", "file_id"}
               and connect_id(args["item_id"]) and connect_id(args["file_id"])):
             path = f"items/{args['item_id']}/files/{args['file_id']}/content"
         else:
@@ -628,6 +682,12 @@ class VaultReadAccess:
         approval = self.window.status(args["request_id"], args["receipt_token"])
         if approval["decision"] != "approved":
             raise RequestError("AI-Access approval is not active")
+        certificate = recipient_certificate(args["recipient_certificate"])
+        with self.store.connect() as db:
+            binding = db.execute("SELECT cert_digest FROM ai_access_recipients WHERE request_id=?",
+                                 (args["request_id"],)).fetchone()
+        if binding is None or not hmac.compare_digest(binding["cert_digest"], digest(args["recipient_certificate"])):
+            raise RequestError("AI-Access receipt is bound to a different recipient")
         remaining = approval["expires_at"] - self.store.clock()
         if remaining <= 0:
             raise RequestError("AI-Access approval expired")
@@ -651,10 +711,13 @@ class VaultReadAccess:
                         or result.get("vault", {}).get("id") != self.vault_id):
                     raise RequestError("AI-Access item failed identity verification")
                 protected = {"item": result}
+        remaining = approval["expires_at"] - self.store.clock()
+        if remaining <= 0:
+            raise RequestError("AI-Access approval expired")
+        sealed = seal_vault_result(protected, certificate, min(CONNECTOR_TIMEOUT_SECONDS, remaining))
         if self.store.clock() >= approval["expires_at"]:
             raise RequestError("AI-Access approval expired")
-        # Open Connector v1.11 redacts the entire secret-named field in its audit summary.
-        return {"vault_read_secret": protected}
+        return sealed
 
 
 def vault_read_tool():
@@ -667,6 +730,8 @@ def vault_read_tool():
                 "idempotency_token": {"type": "string", "format": "uuid"},
                 "request_id": {"type": "string", "format": "uuid"},
                 "receipt_token": {"type": "string"},
+                "recipient_certificate": {"type": "string", "description":
+                                          "The same ephemeral PEM public encryption certificate for request and reads."},
                 "item_id": {"type": "string", "pattern": "^[a-z0-9]{26}$"},
                 "file_id": {"type": "string", "pattern": "^[a-z0-9]{26}$"},
             },
@@ -870,8 +935,8 @@ class Handler(BaseHTTPRequestHandler):
                         except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
                             return self.answer(200, {"jsonrpc": "2.0", "id": req_id, "result": {
                                 "content": [{"type": "text", "text": "Protected read failed."}], "isError": True}})
-                    # Open Connector v1.11 redacts keys containing "token" in audits.
-                    # Keep credentials only in structuredContent, outside free-form text.
+                    # Keep receipt tokens out of the relay's text block. Vault read
+                    # results are already encrypted for the requesting client.
                     result = {"content": [{"type": "text", "text": "See the structured approval response."}],
                               "structuredContent": result_value, "isError": False}
                 else:

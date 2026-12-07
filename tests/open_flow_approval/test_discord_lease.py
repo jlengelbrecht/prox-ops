@@ -1,8 +1,10 @@
+import base64
 import copy
 import json
 import os
 from pathlib import Path
 from io import BytesIO
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -234,8 +236,16 @@ class VaultReadTests(unittest.TestCase):
                                      channel_id=CHANNEL_ID, bot_id=BOT_ID, approver_id=APPROVER_ID)
         self.access = relay.VaultReadAccess(self.store, self.poll, vault_id="a" * 26,
                                             connect_token="fixture", context=object())
-        request = self.access.call({"phase": "request", "idempotency_token": str(uuid.uuid4())})
-        self.args = {"request_id": request["request_id"], "receipt_token": request["receipt_token"]}
+        self.certificate = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n"
+        self.idempotency = str(uuid.uuid4())
+        request = self.access.call({"phase": "request", "idempotency_token": self.idempotency,
+                                    "recipient_certificate": self.certificate})
+        self.args = {"request_id": request["request_id"], "receipt_token": request["receipt_token"],
+                     "recipient_certificate": self.certificate}
+        encrypt = patch.object(relay, "seal_vault_result",
+                               side_effect=lambda data, certificate, timeout: {"vault_read_secret": data})
+        encrypt.start()
+        self.addCleanup(encrypt.stop)
         self.item_id = "b" * 26
         self.item = {"id": self.item_id, "vault": {"id": "a" * 26}, "title": "example",
                      "fields": [{"label": "credential", "type": "CONCEALED", "value": "synthetic"}]}
@@ -297,8 +307,44 @@ class VaultReadTests(unittest.TestCase):
         grant = metadata.submit(relay.TIMED_SCOPE, str(uuid.uuid4()))
         with self.assertRaises(relay.RequestError):
             self.access.call({"phase": "list_items", "request_id": grant["request_id"],
-                              "receipt_token": grant["receipt_token"]})
+                              "receipt_token": grant["receipt_token"],
+                              "recipient_certificate": self.certificate})
         message = self.poll.question({"id": self.args["request_id"], "deadline": self.clock(),
                                       "scope": relay.VAULT_READ_SCOPE})
         self.assertTrue(message.startswith("Allow read-only access to items in the AI-Access vault for 5 minutes?"))
         self.assertEqual(relay.vault_read_tool()["name"], "ai_access_read")
+
+
+    def test_recipient_cannot_be_substituted_or_rebound(self):
+        self.decide("approved", self.clock() + 60)
+        altered = self.certificate.replace("Zml4dHVyZQ==", "ZGlmZmVyZW50")
+        with patch.object(relay, "request_json") as fetch:
+            with self.assertRaisesRegex(relay.RequestError, "different recipient"):
+                self.access.call({**self.args, "phase": "list_items", "recipient_certificate": altered})
+            with self.assertRaisesRegex(relay.RequestError, "different recipient"):
+                self.access.call({"phase": "request", "idempotency_token": self.idempotency,
+                                  "recipient_certificate": altered})
+            fetch.assert_not_called()
+
+
+class VaultEncryptionTest(unittest.TestCase):
+    def test_cms_round_trip_and_wrong_key_rejection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cert, key, wrong_key = (Path(directory) / name for name in ("cert.pem", "key.pem", "wrong.pem"))
+            subprocess.run(["/usr/bin/openssl", "req", "-x509", "-newkey", "ec",
+                            "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                            "-subj", "/CN=test", "-keyout", str(key), "-out", str(cert)],
+                           capture_output=True, check=True)
+            subprocess.run(["/usr/bin/openssl", "genpkey", "-algorithm", "EC",
+                            "-pkeyopt", "ec_paramgen_curve:prime256v1", "-out", str(wrong_key)],
+                           capture_output=True, check=True)
+            protected = {"field": "synthetic-credential", "file_base64": "Zml4dHVyZQ=="}
+            sealed = relay.seal_vault_result(protected, relay.recipient_certificate(cert.read_text()), 3)
+            self.assertNotIn("synthetic-credential", json.dumps(sealed))
+            ciphertext = base64.b64decode(sealed["vault_read_secret"]["cms_base64"], validate=True)
+            command = ["/usr/bin/openssl", "cms", "-decrypt", "-binary", "-inform", "DER",
+                       "-recip", str(cert), "-inkey"]
+            plain = subprocess.run(command + [str(key)], input=ciphertext, capture_output=True, check=True)
+            self.assertEqual(json.loads(plain.stdout), protected)
+            other = subprocess.run(command + [str(wrong_key)], input=ciphertext, capture_output=True)
+            self.assertNotEqual(other.returncode, 0)

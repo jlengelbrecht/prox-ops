@@ -149,17 +149,20 @@ the vault ID. A single provider response is limited to 1 MiB.
    the new action. Keep those runtimes outside the new action. After sync,
    grant only `approval_relay.ai_access_read` to the intended Omarchy
    runtime. Preserve the direct AI-Access denial and the other grants.
-4. Use `phase: request` with a fresh `idempotency_token` UUID, then poll
+4. Use `phase: request` with a fresh `idempotency_token` UUID and an ephemeral
+   public PEM encryption certificate in `recipient_certificate`. Poll
    `phase: status` using the returned `request_id` and `receipt_token`.
-   After the Discord vote, use those receipt fields with `phase: list_items`,
-   `phase: get_item` plus an `item_id`, or `phase: get_file` plus an
-   `item_id` and `file_id`. Consume the structured `vault_read_secret`
-   result only in the local client process. Open Connector v1.11 redacts
-   that field in audits. Keep the values out of stdout, logs, prompts, and
-   command arguments.
+   After the Discord vote, use those receipt fields and the original certificate
+   with `phase: list_items`, `phase: get_item` plus an `item_id`, or
+   `phase: get_file` plus an `item_id` and `file_id`. Decrypt the CMS result in
+   `vault_read_secret.cms_base64` in the local client process. Open Connector can
+   serialize the ciphertext as text. Keep the private key and plaintext in
+   memory and out of stdout, logs, prompts, and command arguments.
 5. Test that reads work on different items under the same approved lease.
    Verify pending, rejected, expired, and cross-scope receipts cannot read.
 
-To disable the tool, revoke its action grant and remove the dedicated
-AI-Access read credential. Resync the relay catalog after the configuration
-is removed.
+To disable the tool, revoke its action grant and the dedicated Connect
+credential, and remove the optional Secret configuration. Roll the relay
+Deployment through GitOps so the replacement pod starts without those
+environment variables. Confirm the relay catalog omits the action before
+resyncing the Open Connector registration.
