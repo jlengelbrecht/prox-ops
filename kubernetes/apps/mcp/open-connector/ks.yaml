@@ -10,6 +10,10 @@ spec:
     - name: agentgateway
     - name: external-secrets-operator
     - name: onepassword-connect-lumose-tls
+    # Verify the image pull and vault configuration before replacing the running pod.
+    - name: open-connector-approval-preflight
+    - name: n8n
+      namespace: tools
   interval: 30m
   retryInterval: 1m
   timeout: 5m
@@ -41,3 +45,26 @@ spec:
     name: flux-system
   targetNamespace: mcp
   wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-connector-approval-preflight
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: external-secrets-operator
+  interval: 30m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./kubernetes/apps/mcp/open-connector/ai-access-preflight
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: mcp
+  wait: true
+  healthCheckExprs:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"

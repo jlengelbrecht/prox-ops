@@ -4,7 +4,7 @@ kind: Deployment
 metadata:
   name: open-connector
   annotations:
-    secret.reloader.stakater.com/reload: open-connector-secrets,onepassword-connect-ai-access-tls,onepassword-connect-lumose-tls
+    secret.reloader.stakater.com/reload: open-connector-secrets,onepassword-connect-ai-access-tls,onepassword-connect-lumose-tls,open-flow-approval-secrets,open-flow-discord-approval,open-connector-ai-access
 spec:
   replicas: 1
   strategy:
@@ -52,7 +52,7 @@ spec:
             - {name: onepassword-connect-ca, mountPath: /run/onepassword-connect}
       containers:
         - name: open-connector
-          image: ghcr.io/oomol-lab/open-connector:v1.11.0@sha256:6d19b9bd61cab8599415a3264e23b10051499d1822dcc590be1fe5255f07b751
+          image: ghcr.io/jlengelbrecht/open-connector-n8n-approval@sha256:82e9a0a01c615dc749814c5ab9f03fa68bb84b8f11dba5ea69c7e86da3e93413
           ports:
             - {name: http, containerPort: 3000}
           env:
@@ -76,6 +76,24 @@ spec:
             - name: OOMOL_CONNECT_ADMIN_TOKEN
               valueFrom:
                 secretKeyRef: {name: open-connector-secrets, key: OOMOL_CONNECT_ADMIN_TOKEN}
+            - name: OOMOL_CONNECT_N8N_VAULT_CONNECTION_ID
+              valueFrom:
+                secretKeyRef: {name: open-flow-approval-secrets, key: HOMELAB_CONNECTION_ID}
+            - name: OOMOL_CONNECT_N8N_VAULT_ID
+              valueFrom:
+                secretKeyRef: {name: open-connector-ai-access, key: VAULT_ID}
+            - name: OOMOL_CONNECT_N8N_APPROVAL_WEBHOOK_TOKEN
+              valueFrom:
+                secretKeyRef: {name: open-flow-discord-approval, key: WEBHOOK_TOKEN}
+            - name: OOMOL_CONNECT_N8N_APPROVAL_CHANNEL_ID
+              valueFrom:
+                secretKeyRef: {name: open-flow-discord-approval, key: CHANNEL_ID}
+            - name: OOMOL_CONNECT_N8N_APPROVAL_BOT_ID
+              valueFrom:
+                secretKeyRef: {name: open-flow-discord-approval, key: BOT_ID}
+            - name: OOMOL_CONNECT_N8N_APPROVAL_APPROVER_ID
+              valueFrom:
+                secretKeyRef: {name: open-flow-discord-approval, key: APPROVER_ID}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -1,0 +1,39 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: open-connector-pull-82e9a0a0
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: verify-image
+          image: ghcr.io/jlengelbrecht/open-connector-n8n-approval@sha256:82e9a0a01c615dc749814c5ab9f03fa68bb84b8f11dba5ea69c7e86da3e93413
+          imagePullPolicy: Always
+          command:
+            - node
+            - -e
+            - |
+              if (!/^[a-z0-9]{26}$/.test(process.env.VAULT_ID ?? "")) {
+                console.error("Invalid AI-Access vault identifier format");
+                process.exit(1);
+              }
+          env:
+            - name: VAULT_ID
+              valueFrom:
+                secretKeyRef: {name: open-connector-ai-access, key: VAULT_ID}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}

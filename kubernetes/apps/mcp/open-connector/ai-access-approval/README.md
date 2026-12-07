@@ -51,11 +51,16 @@ settings in the existing deployment.
 | Setting | Source |
 | --- | --- |
 | `OOMOL_CONNECT_N8N_VAULT_CONNECTION_ID` | The existing Homelab connection ID from `open-flow-approval-secrets/HOMELAB_CONNECTION_ID` |
-| `OOMOL_CONNECT_N8N_VAULT_ID` | The exact non-secret AI-Access vault ID |
+| `OOMOL_CONNECT_N8N_VAULT_ID` | `open-connector-ai-access/VAULT_ID` in the Automation vault, synced by External Secrets |
 | `OOMOL_CONNECT_N8N_APPROVAL_WEBHOOK_TOKEN` | The existing `open-flow-discord-approval/WEBHOOK_TOKEN` |
 | `OOMOL_CONNECT_N8N_APPROVAL_CHANNEL_ID` | The existing `open-flow-discord-approval/CHANNEL_ID` |
 | `OOMOL_CONNECT_N8N_APPROVAL_BOT_ID` | The existing `open-flow-discord-approval/BOT_ID` |
 | `OOMOL_CONNECT_N8N_APPROVAL_APPROVER_ID` | The existing `open-flow-discord-approval/APPROVER_ID` |
+
+Before rollout, save the AI-Access vault UUID in the `VAULT_ID` field of
+the `open-connector-ai-access` item in the Automation vault. The preflight
+waits for the Kubernetes Secret and validates the identifier's format without
+printing it.
 
 Once the candidate is running, check the exact connection ID and review all
 runtime grants before enabling the intended Omarchy runtime on the AI-Access
