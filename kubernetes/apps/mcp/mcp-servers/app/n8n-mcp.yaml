@@ -27,7 +27,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: n8n-mcp
-          image: ghcr.io/czlonkowski/n8n-mcp:2.101.4
+          image: ghcr.io/czlonkowski/n8n-mcp:2.106.0@sha256:890713719a0f39cf01d07995cbfded31f97426f7f6d488b3ba923f2aead56f2b
           env:
             - {name: MCP_MODE, value: http}
             - {name: PORT, value: "3000"}
