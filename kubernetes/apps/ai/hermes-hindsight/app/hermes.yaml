@@ -19,10 +19,17 @@ data:
   config.yaml: |
     # Deployment-owned Hermes settings, pinned by the administrator.
     # Memory provider selection is UI-owned: the owner picks and connects a
-    # provider (e.g. Hindsight) from the dashboard/TUI and it persists on the
+    # provider (e.g. Hindsight) in Hermes and it persists on the
     # PVC across restarts; nothing here pins or resets it.
     terminal:
       backend: local
+    webapp:
+      # The gateway serves the Webapp on the existing Service/HTTPRoute port.
+      # Pin this here so an existing PVC picks it up without re-seeding.
+      enabled: true
+      host: 0.0.0.0
+      port: 9119
+      public_url: "https://hermes.homelab0.org"
     dashboard:
       # Peers allowed to supply X-Forwarded-Proto/-For (controls the Secure
       # cookie flag): the pod CIDR the envoy-internal gateway pods live in.
@@ -39,7 +46,7 @@ data:
         cache_ttl_seconds: 0
         override_existing: true
 ---
-# Hermes gateway + web dashboard. Community chart jyje/hermes-agent
+# Hermes gateway with the integrated Webapp. Community chart jyje/hermes-agent
 # running the official nousresearch/hermes-agent image with the upstream
 # entrypoint and s6 supervisor intact. Site-specific needs are expressed
 # through documented chart values; the one exception is the post-render patch
@@ -87,22 +94,13 @@ spec:
       repository: docker.io/nousresearch/hermes-agent
       # The chart prints repository:tag verbatim, so tag@digest is the pin
       # (linux/amd64 manifest digest).
-      #
-      # COUPLED: web-dist-patch.py (the web-dist-patch init container below)
-      # carries byte-level pins of this digest's dashboard bundle. A bump
-      # must either re-pin that file against the new bundle or delete the
-      # overlay (init container, web-dist volume, HERMES_WEB_DIST) once an
-      # upstream release fixes issue #96691. An unmatched pin is not an
-      # outage: the init container serves the new bundle unchanged and logs a
-      # WARNING, and the Hindsight Local External save defect returns.
       # renovate: datasource=docker depName=docker.io/nousresearch/hermes-agent
       tag: "v1.0.0@sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7"
       pullPolicy: IfNotPresent
 
     # Keep the image entrypoint (entrypoint-dispatch.sh -> s6-overlay /init).
     command: []
-    # `gateway run` = the non-interactive gateway service; the dashboard is a
-    # supervised s6 sibling started by HERMES_DASHBOARD=1 below.
+    # The supervised gateway serves the Webapp alongside the gateway API.
     args: ["gateway", "run"]
 
     controller:
@@ -168,18 +166,12 @@ spec:
       # /run emptyDir. fsGroup makes it writable by the non-root Hermes user.
       - name: S6_YES_I_WANT_A_WORLD_WRITABLE_RUN_BECAUSE_KUBERNETES
         value: "1"
-      - name: HERMES_DASHBOARD
-        value: "1"
-      # External origin of the dashboard: OIDC callback <url>/auth/callback and
-      # the exact Host/Origin the dashboard trusts behind Envoy.
-      - name: HERMES_DASHBOARD_PUBLIC_URL
-        value: "https://hermes.homelab0.org"
       # Native self-hosted OIDC provider against Authentik: PUBLIC client with
       # PKCE (no client secret anywhere), discovery from
       # <issuer>/.well-known/openid-configuration, ID token verified against
       # the JWKS. Env wins over config.yaml for these keys, so the auth
       # boundary stays outside the writable home. Without a provider the
-      # dashboard fails closed (port 9119 never opens). The client id is a
+      # Webapp fails closed (port 9119 never opens). The client id is a
       # public identifier, not a credential; it is declared once in the
       # Authentik blueprint (kubernetes/apps/security/authentik) and once here.
       - name: HERMES_DASHBOARD_OIDC_ISSUER
@@ -201,13 +193,6 @@ spec:
       # networkpolicy.yaml.
       - name: SEARXNG_URL
         value: "http://searxng.ai.svc.cluster.local:8080"
-      # Serve the dashboard bundle prepared by the web-dist-patch init
-      # container (image-supported caller-managed dist; the image's own
-      # default is /opt/hermes/hermes_cli/web_dist). Static assets only: the
-      # API, auth and routes are the image's code. Remove together with the
-      # init container and the web-dist volume.
-      - name: HERMES_WEB_DIST
-        value: "/opt/web-dist/dist"
       # Browser tool: drive the dedicated browser pod (browser.yaml) over CDP
       # instead of launching Chromium here, which the pod restrictions block.
       # The value is the direct WebSocket root plus the pod's API token,
@@ -363,17 +348,6 @@ spec:
         configMap:
           name: hermes-managed
           defaultMode: 0444
-      # Corrected dashboard bundle, produced by the web-dist-patch init
-      # container from the image's own web_dist (3.2 MiB) and served
-      # read-only through HERMES_WEB_DIST. The generated ConfigMap is the
-      # overlay script (kustomization.yaml).
-      - name: web-dist
-        emptyDir:
-          sizeLimit: 32Mi
-      - name: hermes-web-dist-patch
-        configMap:
-          name: hermes-web-dist-patch
-          defaultMode: 0444
     extraVolumeMounts:
       - name: run-tmpfs
         mountPath: /run
@@ -387,9 +361,6 @@ spec:
       - name: hermes-managed
         mountPath: /etc/hermes/config.yaml
         subPath: config.yaml
-        readOnly: true
-      - name: web-dist
-        mountPath: /opt/web-dist
         readOnly: true
 
     # Official 1Password CLI image, unmodified, copies its binary into the
@@ -427,77 +398,28 @@ spec:
         volumeMounts:
           - name: onepassword-cli
             mountPath: /target
-      # Checksum-bound overlay of the dashboard bundle (web-dist-patch.py):
-      # the pinned release drops the Hindsight API URL and key from the
-      # Plugins-page save in Local External mode (upstream #96691, unfixed in
-      # any release). Runs the same image digest as the dashboard, stdlib
-      # Python only, no network: copies the image's web_dist into the
-      # web-dist emptyDir and, only when every pinned hash and occurrence
-      # count matches, applies the one-token correction and renames the
-      # touched chunks so browsers holding the year-long immutable cache
-      # fetch the corrected copy on an ordinary reload. On any mismatch it
-      # serves the bundle unchanged, logs a WARNING and records the reason in
-      # /opt/web-dist/status.json (outside the served directory). The
-      # container never touches the Hermes home, config or secrets.
-      - name: web-dist-patch
-        # Same pin as image.tag above; the two move together.
-        # renovate: datasource=docker depName=docker.io/nousresearch/hermes-agent
-        image: docker.io/nousresearch/hermes-agent:v1.0.0@sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7
-        command:
-          - python3
-          - -B
-          - /opt/web-dist-patch/web-dist-patch.py
-        securityContext:
-          runAsNonRoot: true
-          runAsUser: 10000
-          runAsGroup: 10000
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop:
-              - ALL
-        resources:
-          requests:
-            cpu: 10m
-            memory: 32Mi
-          limits:
-            cpu: 200m
-            memory: 128Mi
-        volumeMounts:
-          - name: hermes-web-dist-patch
-            mountPath: /opt/web-dist-patch
-            readOnly: true
-          - name: web-dist
-            mountPath: /opt/web-dist
-
-    # A dashboard that fails closed (no auth provider) never opens 9119, which
-    # makes the pod NotReady - the wanted signal. The gateway is not probed:
-    # `hermes gateway run` registers the gateway as a supervised s6 longrun and
-    # s6 restarts a crashed gateway within seconds without the container
-    # exiting, so a gateway that is down while the dashboard answers is only
-    # visible in `hermes doctor` / the dashboard. Deliberately no liveness.
-    # The API server on 8642 is part of the gateway process and is likewise
-    # not probed; Paperclip's adapter test (GET /health) is its check.
+    # The Webapp's public status returns 503 until the gateway is ready.
+    # Probe it on the existing Service port. s6 handles gateway restarts,
+    # and Paperclip checks its own port 8642 via GET /health.
     probes:
       startup:
-        tcpSocket:
+        httpGet:
+          path: /api/status
           port: 9119
         periodSeconds: 5
         failureThreshold: 60
       readiness:
-        tcpSocket:
+        httpGet:
+          path: /api/status
           port: 9119
         initialDelaySeconds: 20
         periodSeconds: 10
       liveness: {}
 
     # Reloader replaces the pod when the managed ConfigMap changes (subPath
-    # mounts never refresh in place), when the overlay script changes (an
-    # init container only runs at pod start), when the browser token Secret
-    # is recreated, in step with the browser Deployment (browser.yaml), or
-    # when the API server key is rotated in 1Password.
+    # mounts never refresh in place) or a referenced Secret rotates.
     deploymentAnnotations:
-      configmap.reloader.stakater.com/reload: "hermes-managed,hermes-web-dist-patch"
+      configmap.reloader.stakater.com/reload: "hermes-managed"
       secret.reloader.stakater.com/reload: "hermes-browser-token,hermes-api-server,paperclip-agent-jarvis"
 
     resources:

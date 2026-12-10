@@ -1,10 +1,10 @@
 ---
-# Private access to the Hermes dashboard through the internal Envoy gateway
+# Private access to the Hermes Webapp through the internal Envoy gateway
 # (envoy-internal / https listener in namespace network, wildcard
 # homelab0.org certificate). The record hermes.homelab0.org is created from
 # this route by the existing DNS automation (k8s-gateway, unifi external-dns).
 #
-# ONE gate: the dashboard's own OIDC provider against Authentik (hermes.yaml
+# ONE gate: the Webapp's own OIDC provider against Authentik (hermes.yaml
 # extraEnv). No SecurityPolicy on this route on purpose: the native gate
 # covers every path including the /api/ws and /api/pty WebSockets, and a
 # second forward-auth layer would be a second consumer of the Authorization
@@ -49,7 +49,7 @@ spec:
 # hermes_gateway adapter, which refuses plain http:// to any non-loopback
 # host because API_SERVER_KEY travels as a bearer token, and pod-to-pod
 # traffic is not encrypted in this cluster. Same internal gateway and
-# wildcard homelab0.org certificate as the dashboard route above (the
+# wildcard homelab0.org certificate as the Webapp route above (the
 # homelab0-org-production-tls Secret on the envoy-internal https listener).
 # No Authentik forward auth: the bearer key is the auth, and a login
 # redirect would break a machine client. The hermes-api-clients
