@@ -38,8 +38,8 @@ spec:
               image: ghcr.io/berriai/litellm:v1.111.1@sha256:83ead050a8e93842f3468a6cad3c43a0abb267915cdc84a0db8354cfd42dfd7c
               command: [python3, -B, /opt/subscription-auth/subscription_auth.py, check, codex]
               securityContext:
-                runAsUser: 0
-                runAsGroup: 0
+                runAsUser: 65532
+                runAsGroup: 65532
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities:
@@ -112,8 +112,8 @@ spec:
               image: ghcr.io/berriai/litellm:v1.111.1@sha256:83ead050a8e93842f3468a6cad3c43a0abb267915cdc84a0db8354cfd42dfd7c
               command: [python3, -B, /opt/subscription-auth/subscription_auth.py, check, grok]
               securityContext:
-                runAsUser: 0
-                runAsGroup: 0
+                runAsUser: 65532
+                runAsGroup: 65532
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities:

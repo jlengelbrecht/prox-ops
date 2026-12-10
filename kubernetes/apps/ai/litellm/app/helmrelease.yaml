@@ -76,6 +76,7 @@ spec:
                       readOnlyRootFilesystem: true
                       capabilities:
                         drop: [ALL]
+                        add: [DAC_OVERRIDE]
                     resources:
                       requests:
                         cpu: 10m
@@ -158,8 +159,6 @@ spec:
       configmap.reloader.stakater.com/reload: "litellm-config,litellm-copilot-session-guard,litellm-subscription-auth"
 
     # Pod security context
-    # Note: litellm-database image specifies USER as text "root" in Dockerfile,
-    # which prevents Kubernetes from verifying runAsNonRoot.
     # See: https://github.com/BerriAI/litellm/blob/main/docker/litellm-database/Dockerfile
     podSecurityContext:
       seccompProfile:
@@ -168,6 +167,9 @@ spec:
     # Container security context
     # Note: readOnlyRootFilesystem=false required for Prisma
     securityContext:
+      # Matches the owner of the staged OAuth records.
+      runAsUser: 65532
+      runAsGroup: 65532
       allowPrivilegeEscalation: false
       readOnlyRootFilesystem: false
       capabilities:

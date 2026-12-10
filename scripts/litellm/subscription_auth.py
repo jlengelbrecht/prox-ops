@@ -168,6 +168,10 @@ def stage_job(kube, image, provider, operation, credential):
     container = pod["containers"][0]
     container.update(name="stage", command=["python3", "-B", HELPER, "stage", provider, operation])
     container.pop("env")
+    container["securityContext"].update(
+        runAsUser=0, runAsGroup=0,
+        capabilities={"drop": ["ALL"], "add": ["CHOWN", "DAC_OVERRIDE", "FOWNER"]},
+    )
     next(m for m in container["volumeMounts"] if m["name"] == "credentials")["readOnly"] = False
     next(v for v in pod["volumes"] if v["name"] == "credentials")["persistentVolumeClaim"]["readOnly"] = False
     container["volumeMounts"].append({"name": "input", "mountPath": "/input", "readOnly": True})
