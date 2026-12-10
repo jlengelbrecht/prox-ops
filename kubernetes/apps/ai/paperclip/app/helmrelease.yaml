@@ -50,7 +50,7 @@ spec:
             image:
               repository: ghcr.io/paperclipai/paperclip
               # renovate: datasource=docker depName=ghcr.io/paperclipai/paperclip
-              tag: 2026.1106.0@sha256:d6584f05cf57a4b26c117eb083725f18c1fe69ddafa7d16c9f8cce83f6fa17da
+              tag: 2026.1207.0@sha256:587d4519df5ddeb56b1f23f69692211f959b6ce7ed64dab8c91e8bec89d114f2
             env:
               PAPERCLIP_PUBLIC_URL: https://paperclip.homelab0.org
               # Host guard allow-list: the public name, plus the in-cluster
