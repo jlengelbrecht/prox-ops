@@ -34,6 +34,13 @@ class SubscriptionAuthTest(unittest.TestCase):
         patcher = patch.object(worker, "TOKEN_DIRECTORIES", self.directories)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Simulate the serving identity without requiring local root.
+        uid = patch.object(worker, "PROXY_UID", os.geteuid())
+        gid = patch.object(worker, "PROXY_GID", os.getegid())
+        uid.start()
+        gid.start()
+        self.addCleanup(uid.stop)
+        self.addCleanup(gid.stop)
         self.source = root / "auth.json"
         self.source.write_text(json.dumps({
             "access_token": "sample-access",
@@ -59,6 +66,8 @@ class SubscriptionAuthTest(unittest.TestCase):
             worker.activate()
         self.assertEqual(worker.read_record(current)["access_token"], "sample-access")
         self.assertEqual(current.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((current.stat().st_uid, current.stat().st_gid), (worker.PROXY_UID, worker.PROXY_GID))
+        self.assertEqual(target.stat().st_mode & 0o777, 0o700)
 
     def test_stale_stage_preserves_active_file(self):
         worker.stage("codex", self.source, self.operation)

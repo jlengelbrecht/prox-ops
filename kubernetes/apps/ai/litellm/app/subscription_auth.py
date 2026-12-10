@@ -19,6 +19,8 @@ TOKEN_DIRECTORIES = {
     "codex": ROOT / "chatgpt-gen-20261110-01",
     "grok": ROOT / "xai",
 }
+PROXY_UID = 65532
+PROXY_GID = 65532
 MAX_RECORD = 65536
 MAX_PENDING_AGE = 3600
 ACTIVATION = "_subscription_renewal"
@@ -77,12 +79,33 @@ def sync_dir(path):
         os.close(fd)
 
 
+def prepare_token_directory(target):
+    # The stock proxy needs to traverse the mount and rotate its own credential.
+    root_fd = os.open(target.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        root = os.fstat(root_fd)
+        mode = stat.S_IMODE(root.st_mode)
+        if not (mode & 0o001 or (root.st_gid == PROXY_GID and mode & 0o010)
+                or (root.st_uid == PROXY_UID and mode & 0o100)):
+            os.fchown(root_fd, -1, PROXY_GID)
+            os.fchmod(root_fd, mode | 0o010)
+    finally:
+        os.close(root_fd)
+    fd = os.open(target, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(fd, PROXY_UID, PROXY_GID)
+        os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
 def stage(provider, source, operation):
     if not re.fullmatch(r"[a-f0-9]{32}", operation):
         raise ValueError("invalid_operation")
     record = fresh_record(provider, read_record(source))
     target = directory(provider)
     target.mkdir(mode=0o700, exist_ok=True)
+    prepare_token_directory(target)
     pending = target / ".subscription-pending.json"
     # The workstation Job serializes renewal. Supersede an abandoned staged file.
     fd, temporary = tempfile.mkstemp(prefix=".subscription-", dir=target)
@@ -90,6 +113,7 @@ def stage(provider, source, operation):
         with os.fdopen(fd, "w") as stream:
             json.dump({**record, ACTIVATION: operation}, stream)
             stream.flush()
+            os.fchown(stream.fileno(), PROXY_UID, PROXY_GID)
             os.fsync(stream.fileno())
         os.replace(temporary, pending)
         sync_dir(target)
