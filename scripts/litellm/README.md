@@ -13,13 +13,20 @@ needs to read the Deployment and CronJobs, create and delete Jobs, and read
 Pod logs. Reconnect also needs to create and delete a temporary Secret,
 patch the LiteLLM Deployment, and watch its rollout.
 
-Provision these Secrets in `ai` through the cluster's secret-management
-workflow. Each probe uses a dedicated scoped virtual key.
+External Secrets Operator syncs the following 1Password Automation items
+into Secrets of the same names in `ai`. Each probe uses a dedicated scoped
+virtual key.
 
 | Secret | Keys |
 |---|---|
 | `litellm-subscription-probe-codex` | `gateway-key` is a virtual key restricted to `chatgpt-gpt-6-luna`. |
 | `litellm-subscription-probe-grok` | `gateway-key` is an owner virtual key with the exact `project-grok-native` grant. `claude-bearer` supplies the raw bearer value required by the route's existing header guard, without the `Bearer ` prefix. |
+
+In 1Password, edit the `litellm-subscription-probe-grok` item in the
+Automation vault. Add a password field named `claude-bearer` and save it.
+Use the Claude Code OAuth bearer expected by the route's header guard.
+The Grok OAuth session is renewed separately through `reconnect grok`.
+External Secrets Operator refreshes these Secrets every 15 minutes.
 
 Each CronJob runs a small uncached model request every 30 minutes. Prometheus
 warns after 75 minutes without success. Missing or invalid probe credentials
