@@ -1,0 +1,55 @@
+name: Hermes dashboard overlay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/hermes-dashboard.yaml
+      - kubernetes/apps/ai/hermes-hindsight/app/hermes.yaml
+      - kubernetes/apps/ai/hermes-hindsight/app/web-dist-patch.py
+      - kubernetes/apps/ai/hermes-hindsight/app/test_web_dist_patch.py
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Verify overlay against pinned Hermes image
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install PyYAML==6.0.3 pytest==9.0.2
+      - name: Extract the dashboard and test the overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=kubernetes/apps/ai/hermes-hindsight/app
+          image="$(python - "$app/hermes.yaml" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          import yaml
+
+          documents = yaml.safe_load_all(Path(sys.argv[1]).read_text())
+          release = next(doc for doc in documents if doc and doc.get("kind") == "HelmRelease")
+          values = release["spec"]["values"]
+          image = f'{values["image"]["repository"]}:{values["image"]["tag"]}'
+          overlay = next(item for item in values["extraInitContainers"] if item["name"] == "web-dist-patch")
+          if not re.fullmatch(r"docker\.io/nousresearch/hermes-agent:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}", image):
+              raise SystemExit("Expected an official Hermes image pinned by digest")
+          if overlay["image"] != image:
+              raise SystemExit("The overlay and runtime image pins must match")
+          print(image)
+          PY
+          )"
+          docker pull --platform linux/amd64 "$image"
+          container="$(docker create --platform linux/amd64 "$image")"
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/opt/hermes/hermes_cli/web_dist" "$RUNNER_TEMP/hermes-web-dist"
+          HERMES_WEB_DIST_SRC="$RUNNER_TEMP/hermes-web-dist" python -B -m pytest -q "$app/test_web_dist_patch.py"

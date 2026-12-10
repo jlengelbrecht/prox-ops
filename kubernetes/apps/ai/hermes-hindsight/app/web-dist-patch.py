@@ -45,17 +45,17 @@ import shutil
 import sys
 from pathlib import Path
 
-# ---- Pins for docker.io/nousresearch/hermes-agent:v0.23.6 -----------------
-# linux/amd64 manifest sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547
-IMAGE_TAG = "v0.23.6"
+# ---- Pins for docker.io/nousresearch/hermes-agent:v1.0.0 -----------------
+# linux/amd64 manifest sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7
+IMAGE_TAG = "v1.0.0"
 # Suffix added to every renamed chunk; bump it when the correction changes on
 # the same base image so caches refresh again.
 GENERATION = "hh1"
 
 # Chunk carrying the defect (web/src/pages/PluginsPage.tsx onSaveMemoryProvider
 # and currentVisibleMemoryValues, both `memoryConfig?.fields.find(...)`).
-TARGET = "assets/PluginsPage-DbQ7TUoH.js"
-TARGET_SHA256 = "12838a67f0d6fbbab0f802b48213aa541532967453c0e65c6c9fdfd6c64b6260"
+TARGET = "assets/PluginsPage-vSg2izze.js"
+TARGET_SHA256 = "33f7c3e37535676446aaf580b1b3120387433875fd3d19f09aa42ea3d8b7f75b"
 # Minified `const field = memoryConfig?.fields.find(c => c.key === key);
 # return field ? fieldIsVisible(field, memoryValues) : true`, present at the
 # save site and the setup site.
@@ -64,80 +64,77 @@ OLD_COUNT = 2
 # `const rows = memoryConfig?.fields.filter(c => c.key === key) ?? [];
 # return rows.length === 0 || rows.some(row => fieldIsVisible(row, memoryValues))`
 NEW = "de?.fields.filter(t=>t.key===e);return!t?.length||t.some(r=>K(r,pe))"
-PATCHED_SHA256 = "25e0bf1301d76a9a04f8876a5283a45314c379f41b58de09ae7401ecbf6e56cb"
+PATCHED_SHA256 = "4a15a0f10bd09f47b14a740a9566a440d54516fd553c40be7c295bf9022bb259"
 
-# Rename cascade for cache safety. Every renamed file is pinned by sha256 and
-# every holder must name it exactly the expected number of times.
-ENTRY = "assets/index-CGgiTKfq.js"
-SESSIONS = "assets/SessionsPage-DxeemZ1G.js"
-PAGE_HEADER = "assets/usePageHeader-6mz-IpKe.js"
+# Rename cascade for immutable asset URLs. Every rewritten file and
+# each reference count is tied to this image's legacy dashboard bundle.
+ENTRY = "assets/index-C1bPOmiM.js"
+SESSIONS = "assets/SessionsPage-iNuD_Lg8.js"
+PAGE_HEADER = "assets/usePageHeader-DetEhhFi.js"
 INDEX_HTML = "index.html"
-# Every rewritten chunk gets a new URL, including lazy pages and the shared
-# page-header chunk that import the entry or each other.
 PINNED_SHA256 = {
     TARGET: TARGET_SHA256,
-    ENTRY: "3b8e93cc0a9aa9c6a0bb811bfb47b64300fe15039f99d240971cd54498fad343",
-    INDEX_HTML: "a11f1954b1122e132004b121addaa8e1af1f3bddbf988d8fff0fd5a7b6aff083",
-    "assets/AnalyticsPage-BBG3cSG7.js": "c64774cd35f3cbbd5b67a26ce294fb814e4493ef0a8dc94de1f49aa3ad0c4404",
-    "assets/ChannelsPage-4iQR4at3.js": "d64e55a442f076713d3b782ca02e12e4d0e2ec38bb90488959a3b1bfc4dcf637",
-    "assets/ChatPage-Cz7xvBJ_.js": "4099cf779ff9f372a67090b2c6f0ae7f1d851dda9c3493abe52d1c913618d264",
-    "assets/ConfigPage-Dch6JhPp.js": "36452069e934f6232a02a5a3d63d33657b547dbb0439ca87d9ea30901846921b",
-    "assets/CronPage-DPS-sBgS.js": "00777d400ff6eba32115aaf79297a040611393efc46c426f5ec8458cd208c0c3",
-    "assets/DocsPage-Bganwej-.js": "4be4befc171f3309c80e179f37a991bad9920f40a8549558c356693367aaa4cf",
-    "assets/EnvPage-B2uWzzr3.js": "46b9d3098e0c09ced2d5e831002a3b8584ad60deaa2b6ccaa9b57402145c9184",
-    "assets/FilesPage-BieEbunP.js": "8bda85a488a5825d06515a6a3931d5adb27029787bc364dbb0f303b7427d27fd",
-    "assets/LogsPage-DyKdWjGA.js": "e3b580eecc7355ea534da58361b9a0b1f4a4a8c5decc60a6adcb00c6812248cb",
-    "assets/McpPage-DhsXucSr.js": "4538adbae59885d7b3bb557b8da59e1116a3a75b63e30a4be7a8c4320730a73c",
-    "assets/ModelsPage-qNuKtpGy.js": "7865cf468b5e1e4d896efa71f4250582dffb02986a8f6d2001a6441484309bb6",
-    "assets/PairingPage-DX-r_Cid.js": "4796fc95b1366574833d005a3e996a042ddb4734a4440601c189163006271e35",
-    "assets/ProfilesPage-DQipX0Ed.js": "9a095c6044c43afd8a92712d0b6f272a25db270492a37ec5d78f186f33fc784e",
-    SESSIONS: "bb0a1a188c71a80425550cf195456a836e1e6aa2feb52d95d88d0a3b638a23aa",
-    "assets/SkillsPage-BFYcvmTf.js": "1d150a9ae58b45403142c634f7b3d4a0fcfecddad22e49f4e845f23ac96473df",
-    "assets/SystemPage-C4uO0OEk.js": "70d035dcdb42156720dab618e9fde009c2eb15a5ec20a0cce2e17fa78a87a8b4",
-    "assets/WebhooksPage-DgV-ijNW.js": "400c4d274a909277ea01bb1ad871a2b2861867bb46797f43ce7247f2434a2451",
-    PAGE_HEADER: "748f8a5d5947a0895b80864912b89cc76435ec7d40182f8a1a99ed1fb033cf01",
+    ENTRY: "4fea18cb5ad1294960942fab3ac1ee76076af8892f6b2f7d62704405a965eac0",
+    INDEX_HTML: "009903785533980a5be631c25ef69d54da3df5a92276d5159225ff10dc2ce475",
+    "assets/AnalyticsPage-DBdkai5z.js": "ad16562c7f667579629ad0a0c0f5dfc74f6b044a51f2b67d388de361e01e00fe",
+    "assets/ChannelsPage-DVfvLv--.js": "0423cdf31088ecc8fd766273cc0d1f2f2ec67cd4762516c0d23072f34ea7e914",
+    "assets/ChatPage-COAZNwhB.js": "cc016e065fe96dd58a6a204fd94e3ae90f1ad274a3456c28c6f52210d8c6adf2",
+    "assets/ConfigPage-BhO4f0Rx.js": "95817100cf29ec122bd97f603e3bd69d5861acadeb302ca1a13c276d9f662cb9",
+    "assets/CronPage-DU3uji3H.js": "5910b63e1d7ee8f1bd9867bd1e2d21963df7ba4c51e6b2a2c56170d74e32f70b",
+    "assets/DocsPage-CKY_v3Nz.js": "7c7bcc20dda039740bb4be727cbb98d6c07f465c4aa33ffb684dc71501e4fd7c",
+    "assets/EnvPage-B70W_RQS.js": "d7db747f4d00b396f9d9f8ccebad351cb0fbe60e941d8c517cb9623f3634a9fe",
+    "assets/FilesPage-DYX099ZY.js": "f4d6f583659e176ce28be0cdd06288c26d048d30aea6fa52096982debf68ba6b",
+    "assets/LogsPage-DCAfBRJX.js": "61b8ad3286381e3820fcfcfb8863ae0a9ff5710449e8ae4c80a7198de5070843",
+    "assets/McpPage-DbC1mWd7.js": "7bbbcc4109cc6331a2501375e0b1c289597f0ccffe8269d55921ff34d9d49e3f",
+    "assets/ModelsPage-gEYrHqMn.js": "dbdfb20945c08f528e6e4aab46092c9c7b055747319de2dc7a026702e2703cbb",
+    "assets/PairingPage-BCYESYjN.js": "f88f6b60eadf33fb3c25569820728585aae025c681a86143830b2f7b3ab07fba",
+    "assets/ProfilesPage-BGd72-x4.js": "1917d945ca227961712a83d9e0ac1693c95b263fb6851d0ff053b110ec05fa5a",
+    SESSIONS: "4b8a5233fb00d3f41c754c8d5b8e05a07c1aba0d015352b394ee1b1469f926d6",
+    "assets/SkillsPage-DxrvoXKh.js": "83d0b2aff1b28af50db06c99b9c200a0c7ca9c0eab58b65e078f2d548e81d53f",
+    "assets/SystemPage-BS-NbVB6.js": "90193036df9fea47fc6a6815951fa90515e35b70bdc3b3f22ada36920b320d86",
+    "assets/WebhooksPage-C5E1hPO_.js": "66737877ac989435270dc4db1f2b9fb50a32f90e91ce8136e42d3418fcf64e24",
+    PAGE_HEADER: "ee0a24b865bdff0b11d43018c820a13740f067998d6af3532e493f1f61129f56",
 }
-# Renamed file -> holder -> exact reference count. Each lazy page appears
-# twice in the entry: in the preload map and its dynamic import.
+# Each lazy page appears in the entry's preload map and dynamic import.
 PAGES = tuple(rel for rel in PINNED_SHA256 if rel not in (ENTRY, PAGE_HEADER, INDEX_HTML))
 REFS = {
     ENTRY: {
-        INDEX_HTML: 1,
-        PAGE_HEADER: 1,
-        "assets/AnalyticsPage-BBG3cSG7.js": 1,
-        "assets/ChatPage-Cz7xvBJ_.js": 1,
-        "assets/ConfigPage-Dch6JhPp.js": 1,
-        "assets/CronPage-DPS-sBgS.js": 1,
-        "assets/DocsPage-Bganwej-.js": 1,
-        "assets/EnvPage-B2uWzzr3.js": 1,
-        "assets/FilesPage-BieEbunP.js": 1,
-        "assets/LogsPage-DyKdWjGA.js": 1,
-        "assets/ModelsPage-qNuKtpGy.js": 1,
+        "assets/AnalyticsPage-DBdkai5z.js": 1,
+        "assets/ChatPage-COAZNwhB.js": 1,
+        "assets/ConfigPage-BhO4f0Rx.js": 1,
+        "assets/CronPage-DU3uji3H.js": 1,
+        "assets/DocsPage-CKY_v3Nz.js": 1,
+        "assets/EnvPage-B70W_RQS.js": 1,
+        "assets/FilesPage-DYX099ZY.js": 1,
+        "assets/LogsPage-DCAfBRJX.js": 1,
+        "assets/ModelsPage-gEYrHqMn.js": 1,
         TARGET: 1,
-        "assets/ProfilesPage-DQipX0Ed.js": 1,
+        "assets/ProfilesPage-BGd72-x4.js": 1,
         SESSIONS: 1,
-        "assets/SkillsPage-BFYcvmTf.js": 1,
-        "assets/SystemPage-C4uO0OEk.js": 1,
+        "assets/SkillsPage-DxrvoXKh.js": 1,
+        "assets/SystemPage-BS-NbVB6.js": 1,
+        PAGE_HEADER: 1,
+        INDEX_HTML: 1,
     },
     PAGE_HEADER: {
-        ENTRY: 1,
-        "assets/AnalyticsPage-BBG3cSG7.js": 1,
-        "assets/ChannelsPage-4iQR4at3.js": 1,
-        "assets/ChatPage-Cz7xvBJ_.js": 1,
-        "assets/ConfigPage-Dch6JhPp.js": 1,
-        "assets/CronPage-DPS-sBgS.js": 1,
-        "assets/DocsPage-Bganwej-.js": 1,
-        "assets/EnvPage-B2uWzzr3.js": 1,
-        "assets/FilesPage-BieEbunP.js": 1,
-        "assets/LogsPage-DyKdWjGA.js": 1,
-        "assets/McpPage-DhsXucSr.js": 1,
-        "assets/ModelsPage-qNuKtpGy.js": 1,
-        "assets/PairingPage-DX-r_Cid.js": 1,
+        "assets/AnalyticsPage-DBdkai5z.js": 1,
+        "assets/ChannelsPage-DVfvLv--.js": 1,
+        "assets/ChatPage-COAZNwhB.js": 1,
+        "assets/ConfigPage-BhO4f0Rx.js": 1,
+        "assets/CronPage-DU3uji3H.js": 1,
+        "assets/DocsPage-CKY_v3Nz.js": 1,
+        "assets/EnvPage-B70W_RQS.js": 1,
+        "assets/FilesPage-DYX099ZY.js": 1,
+        "assets/LogsPage-DCAfBRJX.js": 1,
+        "assets/McpPage-DbC1mWd7.js": 1,
+        "assets/ModelsPage-gEYrHqMn.js": 1,
+        "assets/PairingPage-BCYESYjN.js": 1,
         TARGET: 1,
-        "assets/ProfilesPage-DQipX0Ed.js": 1,
+        "assets/ProfilesPage-BGd72-x4.js": 1,
         SESSIONS: 1,
-        "assets/SkillsPage-BFYcvmTf.js": 1,
-        "assets/WebhooksPage-DgV-ijNW.js": 1,
+        "assets/SkillsPage-DxrvoXKh.js": 1,
+        "assets/WebhooksPage-C5E1hPO_.js": 1,
+        ENTRY: 1,
     },
     **{page: {ENTRY: 2} for page in PAGES},
 }

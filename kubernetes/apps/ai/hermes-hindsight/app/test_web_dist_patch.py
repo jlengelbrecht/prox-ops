@@ -85,6 +85,9 @@ def pin(monkeypatch, src: Path, patched_sha=None):
 @pytest.fixture
 def dist(tmp_path, monkeypatch):
     # Use the small synthetic graph independently of the real bundle graph.
+    monkeypatch.setattr(wdp, "TARGET", "assets/PluginsPage-DbQ7TUoH.js")
+    monkeypatch.setattr(wdp, "ENTRY", "assets/index-CGgiTKfq.js")
+    monkeypatch.setattr(wdp, "SESSIONS", "assets/SessionsPage-DxeemZ1G.js")
     synthetic_pins = dict.fromkeys((wdp.TARGET, wdp.ENTRY, wdp.SESSIONS, wdp.INDEX_HTML))
     monkeypatch.setattr(wdp, "PINNED_SHA256", synthetic_pins)
     monkeypatch.setattr(wdp, "REFS", {
