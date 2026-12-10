@@ -179,7 +179,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "proxmox-mcp-plus", specifier = "==0.7.5" }]
+requires-dist = [{ name = "proxmox-mcp-plus", specifier = "==0.7.6" }]
 
 [[package]]
 name = "httpcore"
@@ -388,7 +388,7 @@ bcrypt = [
 
 [[package]]
 name = "proxmox-mcp-plus"
-version = "0.7.5"
+version = "0.7.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -404,9 +404,9 @@ dependencies = [
     { name = "requests" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c4/c2/bc57b7b100c3ef91f6563cf14b15118cd78ef0b5aa1c31a39831646840f7/proxmox_mcp_plus-0.7.5.tar.gz", hash = "sha256:2be08bb7d253144e01dfd3a1d0e86b584ce4774fc324b529dcaad510fddcbe75", size = 165808, upload-time = "2026-12-02T00:39:35.875Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/ac/27e487bff3dded3ecbb4867b20da38c96d227fe87352751227f606fc4834/proxmox_mcp_plus-0.7.6.tar.gz", hash = "sha256:b5dd56f3176f7146b402f530235d9dd32c6ca090bb4638bf325cbfa7d0c798e5", size = 169260, upload-time = "2026-12-03T11:13:02.947Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/43/62/04083a863c707be05825077f2ebb53299d1aad8bed9179fae197391438fd/proxmox_mcp_plus-0.7.5-py3-none-any.whl", hash = "sha256:7ae9962e8f33b15a50abbf0b483bda0943f6b5680004698ca7d036f1cfd12a17", size = 184969, upload-time = "2026-12-02T00:39:34.743Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/e8/ac9d274caaf6d6171aed777ede95910f9cbc2300db57e3493abcd850fddc/proxmox_mcp_plus-0.7.6-py3-none-any.whl", hash = "sha256:fa9c926a587330412318b54f8fea349af26e2bffcda12d03eb326569a51697c0", size = 188309, upload-time = "2026-12-03T11:13:01.784Z" },
 ]
 
 [[package]]
