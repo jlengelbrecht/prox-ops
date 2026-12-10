@@ -125,12 +125,6 @@ spec:
                       name: litellm-subscription-probe-grok
                       key: gateway-key
                       optional: true
-                - name: SUBSCRIPTION_PROBE_BEARER
-                  valueFrom:
-                    secretKeyRef:
-                      name: litellm-subscription-probe-grok
-                      key: claude-bearer
-                      optional: true
               resources:
                 requests:
                   cpu: 10m

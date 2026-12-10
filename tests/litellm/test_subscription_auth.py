@@ -96,8 +96,8 @@ class SubscriptionAuthTest(unittest.TestCase):
             open_request = opener.return_value.open
             open_request.return_value.__enter__.return_value.read.return_value = b'{"choices":[{}]}'
             for _ in range(2):
-                self.assertEqual(worker.probe("grok", "https://example.com", "key", "bearer"), "connected")
+                self.assertEqual(worker.probe("grok", "https://example.com", "key"), "connected")
         first, second = [call.args[0] for call in open_request.call_args_list]
         self.assertNotEqual(first.data, second.data)
-        self.assertEqual(first.get_header("Authorization"), "Bearer bearer")
+        self.assertIsNone(first.get_header("Authorization"))
         self.assertEqual(first.get_header("X-litellm-api-key"), "key")

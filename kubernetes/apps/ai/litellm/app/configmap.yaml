@@ -140,7 +140,7 @@ data:
           description: "Project pilot native Claude subscription bearer passthrough"
 
       # Owner-only Grok subscription route. The callback supplies native OAuth
-      # after verifying the exact isolated key grant and a Claude bearer header shape.
+      # after verifying the isolated key grant and the client or probe auth requirements.
       - model_name: "project-grok-native"
         litellm_params:
           model: "xai/grok-4.7-build-fast"

@@ -22,7 +22,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from project_grok_native import ALIAS, BACKEND, BASE, USERINFO, ProjectGrokNative
+from project_grok_native import ALIAS, BACKEND, BASE, PROBE_ID, USERINFO, ProjectGrokNative
 
 TOKEN = "synthetic-grok-bearer"
 SUBJECT = "synthetic-grok-subject"
@@ -214,6 +214,8 @@ async def qualify(directory):
     }], num_retries=0, disable_cooldowns=True)
     app = FastAPI()
     app.include_router(router)
+    app.include_router(proxy_server.router)
+    app.add_exception_handler(proxy_server.ProxyException, proxy_server.openai_exception_handler)
 
     async def authorized():
         return user
@@ -308,6 +310,24 @@ async def qualify(directory):
                 user.models = grant
                 response = await post(**overrides)
                 assert response.status_code == 401 and calls == [], response.status_code
+
+            mode = "unary"
+            user.models = [ALIAS]
+            probe_headers = {"x-litellm-api-key": "fixture-probe-key"}
+            probe_body = {"model": ALIAS, "messages": messages, "cache": {"no-cache": True, "no-store": True}}
+            for owner, alias in (("synthetic-owner", PROBE_ID), (PROBE_ID, "wrong-alias"),
+                                 (PROBE_ID, PROBE_ID)):
+                calls.clear()
+                user.user_id, user.key_alias = owner, alias
+                response = await client.post("/v1/chat/completions", headers=probe_headers, json=probe_body)
+                if owner == alias == PROBE_ID:
+                    assert response.status_code == 200, (response.status_code, calls)
+                    assert ANSWER in response.text and calls == ["userinfo", "provider"]
+                else:
+                    assert response.status_code == 401 and calls == [], (response.status_code, calls)
+            calls.clear()
+            response = await post()
+            assert response.status_code == 401 and calls == [], (response.status_code, calls)
     assert len(refreshes) == 1 and json.loads(auth_file.read_text())["refresh_token"] == ROTATED
     for _ in range(100):
         if len(exporter.get_finished_spans()) >= 8:
