@@ -20,12 +20,8 @@ virtual key.
 | Secret | Keys |
 |---|---|
 | `litellm-subscription-probe-codex` | `gateway-key` is a virtual key restricted to `chatgpt-gpt-6-luna`. |
-| `litellm-subscription-probe-grok` | `gateway-key` is an owner virtual key with the exact `project-grok-native` grant. `claude-bearer` supplies the raw bearer value required by the route's existing header guard, without the `Bearer ` prefix. |
+| `litellm-subscription-probe-grok` | `gateway-key` is a virtual key with the exact `project-grok-native` grant. Its alias and internal owner ID are both `litellm-subscription-probe-grok`. |
 
-In 1Password, edit the `litellm-subscription-probe-grok` item in the
-Automation vault. Add a password field named `claude-bearer` and save it.
-Use the Claude Code OAuth bearer expected by the route's header guard.
-The Grok OAuth session is renewed separately through `reconnect grok`.
 External Secrets Operator refreshes these Secrets every 15 minutes.
 
 Each CronJob runs a small uncached model request every 30 minutes. Prometheus

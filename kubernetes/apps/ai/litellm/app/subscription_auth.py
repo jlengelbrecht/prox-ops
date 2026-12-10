@@ -137,15 +137,14 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def probe(provider, gateway, key, bearer):
-    if not valid_token(key) or (provider == "grok" and not valid_token(bearer)):
+def probe(provider, gateway, key):
+    if not valid_token(key):
         return "probe_credentials_missing"
     headers = {"Content-Type": "application/json", "Cache-Control": "no-cache, no-store"}
     if provider == "codex":
         headers["Authorization"] = "Bearer " + key
     else:
         headers["x-litellm-api-key"] = key
-        headers["Authorization"] = "Bearer " + bearer
     body = {
         "model": MODELS[provider],
         "messages": [{"role": "user", "content": f"Health check {uuid.uuid4().hex}. Reply with OK."}],
@@ -186,7 +185,6 @@ def check(provider):
     state = probe(
         provider, "http://litellm.ai.svc.cluster.local:4000",
         os.environ.get("SUBSCRIPTION_PROBE_KEY", "").strip(),
-        os.environ.get("SUBSCRIPTION_PROBE_BEARER", "").strip(),
     )
     # Inspect the PVC after the request, which may have refreshed the token.
     stored, expires = token_state(provider)

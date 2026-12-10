@@ -17,6 +17,7 @@ from litellm.integrations.custom_logger import CustomLogger
 from litellm.llms.xai.oauth import XAIOAuthAuthenticator
 
 ALIAS = "project-grok-native"
+PROBE_ID = "litellm-subscription-probe-grok"
 BACKEND = "xai/grok-4.7-build-fast"
 BASE = GROK_BASE
 USERINFO = "https://auth.x.ai/oauth2/userinfo"
@@ -35,8 +36,9 @@ _GENERATED_HEADERS = {
 
 
 class _Approved:
-    def __init__(self, owner, carrier):
+    def __init__(self, owner, carrier, probe):
         self.owner = owner
+        self.probe = probe
         self.carrier = carrier
         self.body = copy.deepcopy(carrier["body"])
         self.binding = None
@@ -113,13 +115,14 @@ def _native_headers(subject):
     }
 
 
-def _validate_request(owner, data):
+def _validate_request(owner, data, call_type):
     if (getattr(owner, "via_virtual_key", False) is not True
             or not isinstance(getattr(owner, "user_id", None), str)
             or not owner.user_id.strip()
             or list(getattr(owner, "models", None) or []) != [ALIAS]
             or getattr(owner, "api_key", None) is None):
         raise _deny()
+    probe = owner.user_id == PROBE_ID and getattr(owner, "key_alias", None) == PROBE_ID
     carrier = data.get("proxy_server_request")
     if not isinstance(carrier, Mapping) or not isinstance(carrier.get("body"), Mapping):
         raise _deny()
@@ -133,7 +136,7 @@ def _validate_request(owner, data):
         if isinstance(item, Mapping):
             forbidden = _FORBIDDEN
             # The pinned proxy writes its cleaned header snapshot here itself.
-            if field == "litellm_metadata" and "headers" in item:
+            if (field == "litellm_metadata" or probe) and "headers" in item:
                 if (not isinstance(carrier.get("headers"), Mapping)
                         or item["headers"] != carrier["headers"]):
                     raise _deny()
@@ -147,11 +150,15 @@ def _validate_request(owner, data):
     gateway = _header(headers, "x-litellm-api-key")
     bearer = _header(headers, "authorization")
     if (not isinstance(gateway, str) or not gateway
-            or not isinstance(bearer, str) or not bearer.startswith("Bearer sk-ant-oat")
             or _has_header(headers, "x-api-key")
             or _has_header(headers, "proxy-authorization")):
         raise _deny()
-    return carrier
+    if probe:
+        if call_type != "acompletion" or _has_header(headers, "authorization"):
+            raise _deny()
+    elif not isinstance(bearer, str) or not bearer.startswith("Bearer sk-ant-oat"):
+        raise _deny()
+    return carrier, probe
 
 
 def _access_token():
@@ -195,8 +202,8 @@ class ProjectGrokNative(CustomLogger):
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
         if not isinstance(data, dict) or data.get("model") != ALIAS:
             return data
-        carrier = _validate_request(user_api_key_dict, data)
-        carrier[_PROOF] = _Approved(user_api_key_dict.user_id, carrier)
+        carrier, probe = _validate_request(user_api_key_dict, data, call_type)
+        carrier[_PROOF] = _Approved(user_api_key_dict.user_id, carrier, probe)
         return data
 
     async def async_pre_call_deployment_hook(self, kwargs, call_type):
@@ -255,9 +262,12 @@ class ProjectGrokNative(CustomLogger):
         # Pinned proxy creates this Anthropic OAuth carrier after capturing the
         # request. Grok must never forward it to the xAI transport.
         generated = kwargs.get("provider_specific_header")
-        if generated is None or not _generated_anthropic_headers(generated):
+        if proof.probe:
+            if generated is not None:
+                raise _deny()
+        elif not _generated_anthropic_headers(generated):
             raise _deny()
-        kwargs.pop("provider_specific_header")
+        kwargs.pop("provider_specific_header", None)
         token, subject = await _resolve_identity()
         kwargs["api_key"] = token  # OAuth bearer transport input, never an API-key credential.
         kwargs["api_base"] = BASE
