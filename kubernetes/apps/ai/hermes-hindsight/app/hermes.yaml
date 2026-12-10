@@ -39,11 +39,11 @@ data:
         cache_ttl_seconds: 0
         override_existing: true
 ---
-# Hermes gateway + web dashboard. Community chart jyje/hermes-agent 1.14.0
+# Hermes gateway + web dashboard. Community chart jyje/hermes-agent
 # running the official nousresearch/hermes-agent image with the upstream
 # entrypoint and s6 supervisor intact. Site-specific needs are expressed
 # through documented chart values; the one exception is the post-render patch
-# below (chart 1.14.0 has no dnsConfig value).
+# below (chart has no dnsConfig value).
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -54,7 +54,7 @@ spec:
     spec:
       chart: hermes-agent
       # renovate: datasource=helm registryUrl=oci://ghcr.io/jyje/hermes-agent-helm
-      version: 1.30.0
+      version: 1.32.0
       sourceRef:
         kind: HelmRepository
         name: hermes-agent-helm
@@ -96,7 +96,7 @@ spec:
       # outage: the init container serves the new bundle unchanged and logs a
       # WARNING, and the Hindsight Local External save defect returns.
       # renovate: datasource=docker depName=docker.io/nousresearch/hermes-agent
-      tag: "v0.23.6@sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547"
+      tag: "v1.0.0@sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7"
       pullPolicy: IfNotPresent
 
     # Keep the image entrypoint (entrypoint-dispatch.sh -> s6-overlay /init).
@@ -122,10 +122,10 @@ spec:
     # here restarts the pod (checksum) but does NOT change the persisted file.
     # Keys that must stay deployment-owned are pinned in hermes-managed above.
     config:
-      # Schema version of the pinned release (hermes_cli DEFAULT_CONFIG, v56);
+      # Schema version of the pinned release (hermes_cli DEFAULT_CONFIG, v57);
       # without it a fresh home is reported as outdated by `hermes doctor`.
       # Bump it with the image.
-      _config_version: 56
+      _config_version: 57
       # No model/provider seeded: Josh connects one of his native AI
       # subscriptions through Hermes's own dashboard/TUI after deployment,
       # persisted in the Hermes home. The chart's values.yaml seeds
@@ -442,7 +442,7 @@ spec:
       - name: web-dist-patch
         # Same pin as image.tag above; the two move together.
         # renovate: datasource=docker depName=docker.io/nousresearch/hermes-agent
-        image: docker.io/nousresearch/hermes-agent:v0.23.6@sha256:1baa7699ef3578af3292b740558f413459adb486b546192367da782877e7d547
+        image: docker.io/nousresearch/hermes-agent:v1.0.0@sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7
         command:
           - python3
           - -B
