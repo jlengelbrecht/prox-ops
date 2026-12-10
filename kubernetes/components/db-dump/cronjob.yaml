@@ -51,7 +51,7 @@ spec:
             - name: dump
               # pg_dump must be at least the server's version. The deprecated
               # images the CNPG clusters run are avoided here on purpose.
-              image: ghcr.io/cloudnative-pg/postgresql:16.15-standard-trixie@sha256:b67681006859e6572798d498fc1755016fe4808efecc9fa8bd48059de4efaaeb
+              image: ghcr.io/cloudnative-pg/postgresql:16.16-standard-trixie@sha256:2826260e4d4183ea9040b75a81d8771fe0609c4d24011a3c2702c9727aa50446
               command:
                 - /bin/sh
                 - /scripts/dump.sh
