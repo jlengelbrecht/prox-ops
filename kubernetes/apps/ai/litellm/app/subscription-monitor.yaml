@@ -1,0 +1,154 @@
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: litellm-subscription-codex
+  namespace: ai
+spec:
+  schedule: "7,37 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 7200
+      template:
+        metadata:
+          labels:
+            subscription-auth.litellm/task: check
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      subscription-auth.litellm/volume-host: "true"
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              # Keep the helper runtime aligned with the proxy pin.
+              image: ghcr.io/berriai/litellm:v1.111.1@sha256:83ead050a8e93842f3468a6cad3c43a0abb267915cdc84a0db8354cfd42dfd7c
+              command: [python3, -B, /opt/subscription-auth/subscription_auth.py, check, codex]
+              securityContext:
+                runAsUser: 0
+                runAsGroup: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: SUBSCRIPTION_PROBE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: litellm-subscription-probe-codex
+                      key: gateway-key
+                      optional: true
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 24Mi
+                limits:
+                  memory: 64Mi
+              volumeMounts:
+                - name: credentials
+                  mountPath: /var/lib/litellm/chatgpt
+                  readOnly: true
+                - name: helper
+                  mountPath: /opt/subscription-auth
+                  readOnly: true
+          volumes:
+            - name: credentials
+              persistentVolumeClaim:
+                claimName: litellm-data
+                readOnly: true
+            - name: helper
+              configMap:
+                name: litellm-subscription-auth
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: litellm-subscription-grok
+  namespace: ai
+spec:
+  schedule: "17,47 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 7200
+      template:
+        metadata:
+          labels:
+            subscription-auth.litellm/task: check
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      subscription-auth.litellm/volume-host: "true"
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              # Keep the helper runtime aligned with the proxy pin.
+              image: ghcr.io/berriai/litellm:v1.111.1@sha256:83ead050a8e93842f3468a6cad3c43a0abb267915cdc84a0db8354cfd42dfd7c
+              command: [python3, -B, /opt/subscription-auth/subscription_auth.py, check, grok]
+              securityContext:
+                runAsUser: 0
+                runAsGroup: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              env:
+                - name: SUBSCRIPTION_PROBE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: litellm-subscription-probe-grok
+                      key: gateway-key
+                      optional: true
+                - name: SUBSCRIPTION_PROBE_BEARER
+                  valueFrom:
+                    secretKeyRef:
+                      name: litellm-subscription-probe-grok
+                      key: claude-bearer
+                      optional: true
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 24Mi
+                limits:
+                  memory: 64Mi
+              volumeMounts:
+                - name: credentials
+                  mountPath: /var/lib/litellm/chatgpt
+                  readOnly: true
+                - name: helper
+                  mountPath: /opt/subscription-auth
+                  readOnly: true
+          volumes:
+            - name: credentials
+              persistentVolumeClaim:
+                claimName: litellm-data
+                readOnly: true
+            - name: helper
+              configMap:
+                name: litellm-subscription-auth
