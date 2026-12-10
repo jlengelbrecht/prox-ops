@@ -9,6 +9,6 @@ spec:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
   ref:
-    tag: v1.7.0
-    digest: sha256:f8e74f989c6705e3e1aaaaabacf554d594e2a24867eb4097b216e019a88c14a6
+    tag: v1.8.1
+    digest: sha256:771019f4b889215a7f4c7acc847e80a4dbc66ffbfb813f0e8b76371250dd1829
   url: oci://cr.agentgateway.dev/charts/agentgateway-standalone
