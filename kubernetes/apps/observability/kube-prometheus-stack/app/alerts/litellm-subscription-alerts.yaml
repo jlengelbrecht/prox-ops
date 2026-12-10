@@ -1,0 +1,31 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: litellm-subscription-alerts
+  namespace: observability
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: litellm-subscriptions
+      rules:
+        - alert: LiteLLMSubscriptionCheckStale
+          expr: |
+            (
+              time() - kube_cronjob_status_last_successful_time{namespace="ai",cronjob=~"litellm-subscription-(codex|grok)"} > 4500
+              or (
+                time() - kube_cronjob_created{namespace="ai",cronjob=~"litellm-subscription-(codex|grok)"} > 4500
+                unless on (namespace, cronjob)
+                kube_cronjob_status_last_successful_time{namespace="ai",cronjob=~"litellm-subscription-(codex|grok)"}
+              )
+            )
+            and on (namespace, cronjob) kube_cronjob_spec_suspend{namespace="ai"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "LiteLLM subscription check has no recent success"
+            description: "{{ $labels.cronjob }} has had no successful model request in 75 minutes."
+            action: "Run the workstation subscription status command. Renew a rejected login or investigate scheduling, probe credentials and provider health."

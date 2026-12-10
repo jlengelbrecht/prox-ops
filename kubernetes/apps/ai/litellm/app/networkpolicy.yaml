@@ -156,3 +156,48 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: litellm-subscription-check
+  namespace: ai
+spec:
+  endpointSelector:
+    matchLabels:
+      subscription-auth.litellm/task: check
+  ingressDeny:
+    - fromEntities: [all]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            subscription-auth.litellm/volume-host: "true"
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: litellm-subscription-stage
+  namespace: ai
+spec:
+  endpointSelector:
+    matchLabels:
+      subscription-auth.litellm/task: stage
+  egressDeny:
+    - toEntities: [all]
+  ingressDeny:
+    - fromEntities: [all]
