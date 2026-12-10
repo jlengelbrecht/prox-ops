@@ -8,8 +8,13 @@ resources:
   - externalsecret.yaml
   - httproute.yaml
   - networkpolicy.yaml
+  - subscription-monitor.yaml
 
 configMapGenerator:
+  - name: litellm-subscription-auth
+    namespace: ai
+    files:
+      - subscription_auth.py
   - name: litellm-copilot-session-guard
     namespace: ai
     files:

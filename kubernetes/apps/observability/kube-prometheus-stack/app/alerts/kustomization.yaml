@@ -8,6 +8,7 @@ resources:
   - flux-alerts.yaml
   - security-alerts.yaml
   - hindsight-alerts.yaml
+  - litellm-subscription-alerts.yaml
   - authentik-backup-alerts.yaml
   - db-dump-alerts.yaml
   - etcd-backup-alerts.yaml

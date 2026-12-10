@@ -36,6 +36,9 @@ spec:
                 path: /spec/strategy
                 value:
                   type: Recreate
+              - op: add
+                path: /spec/template/metadata/labels/subscription-auth.litellm~1volume-host
+                value: "true"
               # Helm hooks bypass post-renderers. Add the PVC only to the proxy;
               # the chart's migration Job never receives these shared values.
               - op: add
@@ -49,6 +52,45 @@ spec:
                 value:
                   name: chatgpt-auth
                   mountPath: /var/lib/litellm/chatgpt
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value:
+                  name: subscription-auth
+                  configMap:
+                    name: litellm-subscription-auth
+              # Install pending credentials only while the previous proxy is stopped.
+              - op: add
+                path: /spec/template/spec/initContainers
+                value:
+                  - name: subscription-auth
+                    command: [python3, -B, /opt/subscription-auth/subscription_auth.py, activate]
+                    env:
+                      - name: SUBSCRIPTION_ACTIVATION
+                        valueFrom:
+                          fieldRef:
+                            fieldPath: metadata.annotations['subscription-auth.litellm/activate']
+                    securityContext:
+                      runAsUser: 0
+                      runAsGroup: 0
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: [ALL]
+                    resources:
+                      requests:
+                        cpu: 10m
+                        memory: 24Mi
+                      limits:
+                        memory: 64Mi
+                    volumeMounts:
+                      - name: chatgpt-auth
+                        mountPath: /var/lib/litellm/chatgpt
+                      - name: subscription-auth
+                        mountPath: /opt/subscription-auth
+                        readOnly: true
+              - op: copy
+                from: /spec/template/spec/containers/0/image
+                path: /spec/template/spec/initContainers/0/image
               - op: add
                 path: /spec/template/spec/volumes/-
                 value:
@@ -113,7 +155,7 @@ spec:
       # config.yaml is mounted via subPath (see proxyConfigMap below), so it does NOT
       # auto-propagate or auto-restart on ConfigMap changes by default. Reloader watches
       # the litellm-config ConfigMap and restarts the pod whenever it changes.
-      configmap.reloader.stakater.com/reload: "litellm-config,litellm-copilot-session-guard"
+      configmap.reloader.stakater.com/reload: "litellm-config,litellm-copilot-session-guard,litellm-subscription-auth"
 
     # Pod security context
     # Note: litellm-database image specifies USER as text "root" in Dockerfile,

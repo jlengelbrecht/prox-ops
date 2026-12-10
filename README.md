@@ -339,7 +339,7 @@ Every change to a workload is a pull request:
 3. Merge to `main` → Flux reconciles within ~30 seconds.
 4. Renovate keeps Helm charts, container images, and Talos and Kubernetes versions current via automated PRs.
 
-Direct `kubectl` against the cluster is limited to read-only inspection (`get`, `describe`, `logs`); the only state-mutating operation that bypasses Git is an emergency rollback, and only with explicit approval.
+Use GitOps for workload and configuration changes. Use direct `kubectl` for inspection and explicitly approved emergency rollbacks. The [LiteLLM subscription workflow](scripts/litellm/README.md) also uses short-lived Jobs and Secrets for live OAuth operations and a Deployment annotation for credential activation. Deploy changes to that workflow through GitOps.
 
 ## 🙏 Credits
 
