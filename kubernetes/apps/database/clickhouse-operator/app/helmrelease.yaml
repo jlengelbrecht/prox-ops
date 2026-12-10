@@ -27,7 +27,7 @@ spec:
       image:
         repository: ghcr.io/clickhouse/clickhouse-operator
         # renovate: datasource=docker depName=ghcr.io/clickhouse/clickhouse-operator
-        tag: v0.0.8
+        tag: v0.0.9
       resources:
         requests:
           cpu: 100m
