@@ -303,7 +303,7 @@ task --list
 - Runtime secrets are fetched from 1Password via the External Secrets Operator + 1Password Connect — application manifests reference `existingSecret`, never literals.
 - WAN ingress is exclusively via Cloudflare Tunnel; the homelab has no inbound ports open to the internet.
 - Authentik provides SSO for internal services. cert-manager issues TLS for everything via Let's Encrypt.
-- Tetragon enforces eBPF-based runtime policies on sensitive namespaces.
+- Tetragon observes runtime activity with eBPF. The current policies use `Post` to report matches without blocking processes. See the [event delivery and alert checks](tests/tetragon/README.md).
 - The repository is public; pushes are gated by Gitleaks, GitGuardian, Flux local validation, and a mandatory pre-push security review.
 
 ## 🚀 Bootstrapping a New Cluster

@@ -13,7 +13,7 @@ spec:
       app.kubernetes.io/name: *app
   interval: 30m
   retryInterval: 1m
-  timeout: 5m
+  timeout: 20m
   path: ./kubernetes/apps/kube-system/tetragon/app
   prune: true
   sourceRef:

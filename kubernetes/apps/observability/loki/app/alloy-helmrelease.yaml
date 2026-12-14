@@ -188,6 +188,20 @@ spec:
           loki.process "broad" {
             forward_to = [loki.write.default.receiver]
             stage.cri {}
+            // Count process records after CRI decoding, before the Loki write.
+            // Keep the existing node_name label. Never label process data.
+            stage.match {
+              selector = `{namespace="kube-system",app="tetragon",container="export-stdout"} |= "\"process_"`
+              stage.metrics {
+                metric.counter {
+                  name              = "tetragon_events_total"
+                  description       = "Tetragon process records read from the stdout sidecar"
+                  match_all         = true
+                  action            = "inc"
+                  max_idle_duration = "1h"
+                }
+              }
+            }
             // Warpgate has no notifications of its own. This counter drives
             // the WarpgateApprovalPending alert.
             stage.match {

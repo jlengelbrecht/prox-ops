@@ -1,0 +1,33 @@
+# Tetragon event delivery and alert checks
+
+Run `python3 tests/tetragon/check.py` from the repository with PyYAML, Helm, Kustomize and promtool 3.8 on PATH. To use downloaded archives set `TETRAGON_CHART` and `KPS_CHART`. The check verifies their names and versions against Flux, renders both charts, builds the actual rule resource, runs the rule fixtures and parses the dashboard queries.
+
+The agent writes a rotating file. The stdout sidecar reads it and Alloy counts process records after CRI decoding. Alloy forwards to Loki tenant `1`. The agent's [export counter](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/exporter/exporter.go) advances even on encoding errors. The independent Alloy counter measures reads before the write to Loki. Confirm storage separately.
+
+## Original ConfigMap inventory
+
+The original definitions remain in Git history. The stack selects PrometheusRule resources. The [event counters](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/metrics/eventmetrics/eventmetrics.go) use uppercase event types and policy and hook labels. The chart preserves event namespaces and supplies the agent node.
+
+| Original alert | Disposition |
+| --- | --- |
+| TetragonDMZShellExecution | Dashboard only. Routine media startup scripts can run shells. A shell alone is insufficient evidence for a critical alert. |
+| TetragonIoTShellExecution | Dashboard only for the same reason. Establish a workload baseline first. |
+| TetragonPrivilegeEscalation | Warn on observed sudo or su executions in media, downloads and IoT. The signal does not establish successful escalation. |
+| TetragonEnforcementAction | Retired. All policies use Post and the policy counter has no action label. TetragonMinerPolicyMatch reports a specific existing observation. |
+| TetragonSensitiveFileAccess | Dashboard shows the two path policies. The event counter has no path label and normal credential reads can be frequent. |
+| TetragonAnomalousConnections | Dashboard shows the media network policy. There is no generic connect event type or validated IoT baseline. |
+| TetragonConfigModification | Retired. No write-specific policy or path label supports this claim. Probe arguments are intentionally omitted. |
+| TetragonEventRateHigh | Replaced with TetragonExportDrops for measured rate-limit losses. TetragonExportVolumeHigh warns above 100 KiB/s for 15 minutes. Raw throughput remains on the dashboard. |
+| TetragonMetricsAvailable | Retired the continuous success notification. Use node:tetragon_agent_up:max and TetragonCoverageUnknown. |
+| TetragonAgentDown | Compare Ready nodes with successful scrapes. Failed and missing targets both count. Offline nodes rejoin automatically on readiness. |
+| TetragonPolicyErrors | Use the [policy state gauge](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/metrics/policymetrics/policymetrics.go) for error and load_error. |
+
+TetragonExportFeedMissing compares active export attempts or policy events against Alloy reads by node over 15 minutes with a five-minute hold. A quiet node with a flat export counter and no eligible policy activity is exempt. This cannot detect a simultaneous loss of all upstream activity. A single event can fall between scrapes. Use log searches for investigation.
+
+## Rollout and acceptance
+
+1. Before merging, privately capture the current Prometheus rules and targets from the rules and targets pages. Compare the names above. Check `count by (job,node) (up{job="tetragon"})`, `count by (type) (tetragon_events_total)`, `count by (policy,hook) (tetragon_policy_events_total)` and `count by (state) (tetragon_tracingpolicy_loaded)`. Resolve label differences before relying on the alerts.
+2. Watch Flux and the first updated agent. The rolling budget permits two unavailable agents in total including any existing outage. Check for policy load failures and verify both containers are Ready. The agent limits exports to 3,000 per minute and rotates at 10 MiB with five backups. Verify the actual rotation, agent memory, log volume and drops. If readiness, privacy or volume checks fail, revert the change through GitOps. The previous version has a known monitoring gap.
+3. In an approved test namespace use a uniquely named short-lived workload running /bin/true. Correlate the same name, event time and node in bounded export-stdout logs and a tenant 1 Loki search such as `{namespace="kube-system",container="export-stdout"} |= "process_exec" |= "unique-probe-name"`. Confirm arguments, ancestors and probe payloads are absent. Keep only timestamps and sanitized identifiers.
+4. Compare `node:tetragon_agent_up:max`, `max by (node) (tetragon_events_last_exported_timestamp)`, `sum by (node_name) (increase(loki_process_custom_tetragon_events_total[15m]))` and `sum by (node) (rate(tetragon_events_exported_bytes_total[15m]))`. Check per-node Loki results over the same interval including the media and download workloads. Verify all eight alerts and the recording rule are healthy in Prometheus.
+5. Use an isolated Alertmanager or approved test receiver for delivery tests. Production routes warning, high and critical alerts to Discord. These rules omit the pager label. Check firing, grouping, repeat suppression and resolution. For an event test use an approved isolated replica of the detection with the benign probe binary and namespace, and a test-only route. Capture redacted times and counts. Never generate a real policy violation or page production to exercise the route.

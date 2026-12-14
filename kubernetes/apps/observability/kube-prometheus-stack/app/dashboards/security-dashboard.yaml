@@ -110,7 +110,7 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum(increase(tetragon_events_total{namespace=\"media\",type=\"process_exec\",binary=~\".*/sh|.*/bash|.*/zsh\"}[5m]))",
+              "expr": "sum(increase(tetragon_events_total{namespace=\"media\",type=\"PROCESS_EXEC\",binary=~\".*/sh|.*/bash|.*/zsh\"}[5m]))",
               "legendFormat": "DMZ Shells",
               "refId": "A"
             }
@@ -153,7 +153,7 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum(increase(tetragon_events_total{namespace=\"iot\",type=\"process_exec\",binary=~\".*/sh|.*/bash|.*/zsh\"}[5m]))",
+              "expr": "sum(increase(tetragon_events_total{namespace=\"iot\",type=\"PROCESS_EXEC\",binary=~\".*/sh|.*/bash|.*/zsh\"}[5m]))",
               "legendFormat": "IoT Shells",
               "refId": "A"
             }
@@ -163,7 +163,7 @@ data:
         },
         {
           "datasource": "Prometheus",
-          "description": "Privilege escalation attempts (setuid/sudo)",
+          "description": "Execution of sudo or su",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "thresholds"},
@@ -196,17 +196,17 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum(increase(tetragon_events_total{type=\"process_exec\",binary=~\".*/sudo|.*/su\"}[5m]))",
-              "legendFormat": "Privilege Escalation",
+              "expr": "sum(increase(tetragon_events_total{type=\"PROCESS_EXEC\",binary=~\".*/sudo|.*/su\"}[5m]))",
+              "legendFormat": "Privilege Utility Executions",
               "refId": "A"
             }
           ],
-          "title": "Privilege Escalation",
+          "title": "Privilege Utility Executions",
           "type": "stat"
         },
         {
           "datasource": "Prometheus",
-          "description": "Events blocked by Tetragon enforcement (SIGKILL)",
+          "description": "Events dropped by the per-agent export rate limit over five minutes",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "thresholds"},
@@ -239,12 +239,12 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum(increase(tetragon_policy_events_total{action=\"SIGKILL\"}[5m]))",
-              "legendFormat": "Enforced Kills",
+              "expr": "sum(increase(tetragon_export_ratelimit_events_dropped_total[5m]))",
+              "legendFormat": "Export drops",
               "refId": "A"
             }
           ],
-          "title": "Enforcement Actions",
+          "title": "Export Drops (5m)",
           "type": "stat"
         },
         {
@@ -352,7 +352,7 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum by (namespace) (increase(tetragon_events_total{namespace=~\"media|iot\",type=\"process_exec\",binary=~\".*/sh|.*/bash|.*/zsh\"}[5m]))",
+              "expr": "sum by (namespace) (increase(tetragon_events_total{namespace=~\"media|iot\",type=\"PROCESS_EXEC\",binary=~\".*/sh|.*/bash|.*/zsh\"}[5m]))",
               "legendFormat": "{{ namespace }} - shells",
               "refId": "A"
             }
@@ -362,7 +362,7 @@ data:
         },
         {
           "datasource": "Prometheus",
-          "description": "Network connection events from DMZ and IoT namespaces",
+          "description": "Media network policy matches",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "palette-classic"},
@@ -407,17 +407,17 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum by (namespace) (rate(tetragon_events_total{namespace=~\"media|iot\",type=~\".*connect.*\"}[5m]))",
+              "expr": "sum by (namespace) (rate(tetragon_policy_events_total{policy=\"media-network-connections\"}[5m]))",
               "legendFormat": "{{ namespace }} - connections",
               "refId": "A"
             }
           ],
-          "title": "Network Connection Events",
+          "title": "Media Network Policy Matches",
           "type": "timeseries"
         },
         {
           "datasource": "Prometheus",
-          "description": "File access violations and suspicious file operations",
+          "description": "Observed credential and runtime path policy matches",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "palette-classic"},
@@ -462,12 +462,12 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum by (namespace, binary) (increase(tetragon_events_total{type=~\".*file.*\",path=~\".*/etc/.*|.*/root/.*|.*/var/.*\"}[5m]))",
+              "expr": "sum by (namespace, binary) (increase(tetragon_policy_events_total{policy=~\"container-escape-detection|k8s-credential-access\"}[5m]))",
               "legendFormat": "{{ namespace }} - {{ binary }}",
               "refId": "A"
             }
           ],
-          "title": "File Access Events (Sensitive Paths)",
+          "title": "Sensitive Path Policy Matches",
           "type": "timeseries"
         },
         {
@@ -539,7 +539,7 @@ data:
         },
         {
           "datasource": "Prometheus",
-          "description": "Enforcement actions by policy (SIGKILL events)",
+          "description": "Observed tracing policy matches",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "thresholds"},
@@ -566,19 +566,19 @@ data:
           "id": 11,
           "options": {
             "showHeader": true,
-            "sortBy": [{"desc": true, "displayName": "Enforced"}]
+            "sortBy": [{"desc": true, "displayName": "Matches"}]
           },
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum by (namespace, policy_name) (increase(tetragon_policy_events_total{action=\"SIGKILL\"}[15m]))",
+              "expr": "sum by (namespace, policy) (increase(tetragon_policy_events_total[15m]))",
               "format": "table",
               "instant": true,
               "legendFormat": "",
               "refId": "A"
             }
           ],
-          "title": "Enforcement Actions by Policy (15m)",
+          "title": "Observed Policy Matches (15m)",
           "transformations": [
             {
               "id": "organize",
@@ -589,13 +589,13 @@ data:
                 },
                 "indexByName": {
                   "namespace": 0,
-                  "policy_name": 1,
+                  "policy": 1,
                   "Value": 2
                 },
                 "renameByName": {
-                  "Value": "Enforced",
+                  "Value": "Matches",
                   "namespace": "Namespace",
-                  "policy_name": "Policy"
+                  "policy": "Policy"
                 }
               }
             }
@@ -604,7 +604,7 @@ data:
         },
         {
           "datasource": "Prometheus",
-          "description": "Configuration file modifications",
+          "description": "Time since last attempted export on each agent, in seconds",
           "fieldConfig": {
             "defaults": {
               "color": {"mode": "palette-classic"},
@@ -649,12 +649,12 @@ data:
           "pluginVersion": "10.0.0",
           "targets": [
             {
-              "expr": "sum by (namespace) (increase(tetragon_events_total{type=\"file_write\",path=~\".*\\.conf|.*\\.config|.*\\.yaml|.*\\.yml\"}[5m]))",
-              "legendFormat": "{{ namespace }}",
+              "expr": "time() - max by (node) (tetragon_events_last_exported_timestamp > 0)",
+              "legendFormat": "{{ node }}",
               "refId": "A"
             }
           ],
-          "title": "Configuration File Modifications",
+          "title": "Last Export Attempt Age (s)",
           "type": "timeseries"
         }
       ],
