@@ -68,9 +68,11 @@ payloads. The app logs aggregate delivery counters only.
   minutes unavailable. Existing Alloy alerts monitor upstream freshness
   independently. Storage warnings start at 30% free. Escalate to the
   operator before the generic PVC alerts at 85% and 95% usage.
-- Each poll handles at most the newest 1,000 candidates. Invalid input,
-  overflow or a failed write degrades readiness. The receiver accepts up to
-  2,500 distinct IDs within six minutes. It retains one prior 4 MiB file
+- Separate queries fetch up to 200 accepted binding mutations first and
+  then 800 denials per poll. Independent six-minute limits reserve 500 IDs
+  for mutations and 2,000 for denials. Invalid input, overflow or a failed
+  write degrades readiness. Both queries still run. The receiver keeps
+  the records that fit and retries deduplicate them. It retains one prior 4 MiB file
   generation, plus a final batch of at most 1 MiB per file. Recent IDs
   survive receiver restarts. An acknowledged append is not an index receipt.
   A crash, clock skew or prolonged collector outage can cause gaps or

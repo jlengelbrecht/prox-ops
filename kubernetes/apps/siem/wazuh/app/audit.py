@@ -13,14 +13,20 @@ from urllib.parse import urlencode
 SECOND = 1_000_000_000
 WINDOW = 300 * SECOND
 LIMIT = 1000
+BUDGET = {"binding": 500, "denial": 2000}
 MAX_BODY = 1024 * 1024
 FEED = Path("/feed/kubernetes-audit.json")
 READER = "wazuh-audit-reader"
 DESTINATION = "wazuh-audit.siem.svc"
 # Alloy writes compact JSON. Filter in Loki, then independently validate at both ends.
-QUERY = ('{job="kubernetes-audit"} |= `"stage":"ResponseComplete"` '
-         '|~ `"code":"40[13]"|"resource":"clusterrolebindings"` '
-         '|~ `"code":"40[13]"|"verb":"(create|patch|update|delete|deletecollection)"`')
+COMPLETED = '{job="kubernetes-audit"} |= `"stage":"ResponseComplete"` '
+# Separate queries and budgets keep a burst of denials from consuming binding capacity.
+QUERIES = {
+    "binding": (COMPLETED + '|= `"resource":"clusterrolebindings"` '
+                '|= `"apiGroup":"rbac.authorization.k8s.io"` |~ `"code":"2[0-9]{2}"` '
+                '|~ `"verb":"(create|patch|update|delete|deletecollection)"`', 200),
+    "denial": (COMPLETED + '|~ `"code":"40[13]"`', 800),
+}
 PATTERNS = {
     "auditID": r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
     "stage": "ResponseComplete",
@@ -61,9 +67,13 @@ def tls(server):
     return context
 
 
-def poll():
-    end = time.time_ns() - 5 * SECOND
-    query = urlencode(dict(query=QUERY, start=end - WINDOW, end=end, direction="backward", limit=LIMIT + 1))
+def category(event):
+    return "denial" if event["code"] in ("401", "403") else "binding"
+
+
+def deliver(kind, end):
+    query, limit = QUERIES[kind]
+    query = urlencode(dict(query=query, start=end - WINDOW, end=end, direction="backward", limit=limit + 1))
     loki = http.client.HTTPConnection("loki.observability.svc", 3100, timeout=10)
     try:
         loki.request("GET", "/loki/api/v1/query_range?" + query, headers={"X-Scope-OrgID": "1"})
@@ -88,24 +98,42 @@ def poll():
             except (TypeError, ValueError, RecursionError):
                 rejected += 1
                 continue
-            if selected:
+            if selected and category(selected) == kind:
                 records.append(selected)
+            else:
+                rejected += 1
     records.sort(key=lambda r: r["auditTimeNs"])
-    payload = json.dumps(records[-LIMIT:], separators=(",", ":")).encode()
+    payload = json.dumps(records[-limit:], separators=(",", ":")).encode()
     if len(payload) > MAX_BODY:
         raise ValueError("oversized batch")
     client = http.client.HTTPSConnection(DESTINATION, 8443, timeout=10, context=tls(False))
     try:
         client.request("POST", "/audit", payload, {"Content-Type": "application/json"})
         reply = client.getresponse()
+        if reply.status == 429:
+            raise CapacityError
         if reply.status != 200:
             raise ValueError("receiver unavailable")
         written = int(reply.read(16))
     finally:
         client.close()
-    print(f"audit scanned={scanned} matched={len(records)} written={written} rejected={rejected}", flush=True)
-    if rejected or scanned > LIMIT:
+    print(f"audit {kind} scanned={scanned} matched={len(records)} written={written} rejected={rejected}", flush=True)
+    if rejected or scanned > limit:
         raise ValueError("degraded coverage")
+
+
+def poll():
+    end = time.time_ns() - 5 * SECOND
+    failure = None
+    for kind in QUERIES:
+        try:
+            deliver(kind, end)
+        except Exception as exc:
+            # Always try the other class, even on query overflow or a storage error.
+            print("audit delivery incomplete", kind, type(exc).__name__, flush=True)
+            failure = exc
+    if failure is not None:
+        raise failure
 
 
 def run_reader():
@@ -115,8 +143,12 @@ def run_reader():
             Path("/health/delivered").touch()
         except Exception as exc:
             # Never log response text, event payloads or exception arguments.
-            print("audit delivery incomplete", type(exc).__name__, flush=True)
+            print("audit window incomplete", type(exc).__name__, flush=True)
         time.sleep(30)
+
+
+class CapacityError(Exception):
+    pass
 
 
 class Journal:
@@ -141,7 +173,7 @@ class Journal:
                             lines.truncate(lines.tell() - len(line))
                             break
                         event = json.loads(line)
-                        seen[event["auditID"]] = int(event["auditTimeNs"])
+                        seen[event["auditID"]] = (int(event["auditTimeNs"]), category(event))
                     # A prior write may have failed on fsync after complete lines.
                     os.fsync(lines.fileno())
         self.seen = seen
@@ -152,7 +184,7 @@ class Journal:
             raise ValueError("invalid batch")
         if self.dirty:
             self.recover()
-        self.seen = {k: t for k, t in self.seen.items() if t >= now - WINDOW - 60 * SECOND}
+        self.seen = {k: t for k, t in self.seen.items() if t[0] >= now - WINDOW - 60 * SECOND}
         fresh = {}
         for record in batch:
             if not isinstance(record, dict):
@@ -165,22 +197,34 @@ class Journal:
                 fresh[event["auditID"]] = event
         if not fresh:
             return 0
-        if len(self.seen) + len(fresh) > 2500:
-            raise ValueError("rate limit")
+        remaining = BUDGET.copy()
+        for _, kind in self.seen.values():
+            remaining[kind] -= 1
+        accepted = {}
+        for key, event in fresh.items():
+            kind = category(event)
+            if remaining[kind] > 0:
+                accepted[key] = event
+                remaining[kind] -= 1
+        if not accepted:
+            raise CapacityError
         # Do not accept another append until we know the journal ends on a
         # complete record. Any exception leaves dirty set for recovery.
         self.dirty = True
         if self.path.exists() and self.path.stat().st_size >= 4 * MAX_BODY:
             self.path.replace(self.previous)
         payload = b"".join(json.dumps(v, separators=(",", ":")).encode() + b"\n"
-                           for v in fresh.values())
+                           for v in accepted.values())
         with self.path.open("ab", buffering=0) as output:
             if os.write(output.fileno(), payload) != len(payload):
                 raise OSError("short journal write")
             os.fsync(output.fileno())
-        self.seen.update({k: int(v["auditTimeNs"]) for k, v in fresh.items()})
+        self.seen.update({k: (int(v["auditTimeNs"]), category(v)) for k, v in accepted.items()})
         self.dirty = False
-        return len(fresh)
+        if len(accepted) < len(fresh):
+            # Keep durable progress but signal incomplete coverage for retry and alerting.
+            raise CapacityError
+        return len(accepted)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -197,6 +241,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(data) != size:
                 raise ValueError("incomplete request")
             count = self.server.journal.commit(json.loads(data), time.time_ns())
+        except CapacityError:
+            self.send_error(429)
+            return
         except (TypeError, KeyError, ValueError, RecursionError):
             self.send_error(400)
             return

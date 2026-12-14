@@ -88,14 +88,44 @@ class Delivery(unittest.TestCase):
             reply = target.return_value.getresponse.return_value
             reply.status, reply.read.return_value = 200, b"1"
             with self.assertRaisesRegex(ValueError, "degraded"):
-                audit.poll()
+                audit.deliver("binding", NOW)
             self.assertEqual(loki.return_value.request.call_args.kwargs["headers"], {"X-Scope-OrgID": "1"})
             payload = target.return_value.request.call_args.args[2]
             self.assertEqual(json.loads(payload), [EVENT | {"auditTimeNs": str(NOW)}])
             response.status = 302
             with self.assertRaises(ValueError):
-                audit.poll()
+                audit.deliver("binding", NOW)
             self.assertEqual(target.return_value.request.call_count, 1)
+
+    def test_reserve_binding_capacity_even_after_recovery(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(audit.BUDGET, denial=2, binding=1):
+            path = Path(directory) / "feed.json"
+            journal = audit.Journal(path)
+            binding = audit.select(str(NOW), EVENT, NOW)
+            denials = [binding | {"code": "403", "auditID": f"00000000-0000-4000-8000-{i:012d}"}
+                       for i in range(3)]
+            with self.assertRaises(audit.CapacityError):
+                journal.commit(denials, NOW)
+            journal = audit.Journal(path)
+            with self.assertRaises(audit.CapacityError):
+                journal.commit(denials, NOW)
+            self.assertEqual(journal.commit([binding], NOW), 1)
+            self.assertEqual([json.loads(line) for line in path.read_bytes().splitlines()],
+                             denials[:2] + [binding])
+            self.assertEqual(audit.Journal(path).commit([binding] + denials[:2], NOW), 0)
+            self.assertEqual(journal.commit([denials[2] | {"auditTimeNs": str(NOW + 361 * audit.SECOND)}],
+                                            NOW + 361 * audit.SECOND), 1)
+
+    def test_independent_queries_and_degraded_readiness(self):
+        self.assertEqual(sum(n for _, n in audit.QUERIES.values()), audit.LIMIT)
+        self.assertEqual(sum(audit.BUDGET.values()), 2500)
+        self.assertIn("clusterrolebindings", audit.QUERIES["binding"][0])
+        self.assertNotIn("40[13]", audit.QUERIES["binding"][0])
+        for failures in ([None, ValueError("denial overflow")], [OSError(), None]):
+            with patch.object(audit, "deliver", side_effect=failures) as send:
+                with self.assertRaises((OSError, ValueError)):
+                    audit.poll()
+                self.assertEqual([c.args[0] for c in send.call_args_list], ["binding", "denial"])
 
     def test_rendered_boundaries(self):
         docs = yaml.safe_load_all(subprocess.check_output(["kustomize", "build", APP]))
