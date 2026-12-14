@@ -76,7 +76,8 @@ class Pilot(unittest.TestCase):
         names = {v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
                                  "wazuh-core-dashboard", "wazuh-core-bootstrap", "wazuh-idp",
-                                 "wazuh-admin", "wazuh-core-sync", "wazuh-audit-server"})
+                                 "wazuh-admin", "wazuh-core-sync", "wazuh-audit-server",
+                                 "wazuh-counts", "wazuh-counts-server"})
         self.assertEqual(self.secrets["wazuh-core-bootstrap"]["target"]["name"],
                          "wazuh-core-bootstrap")
         for c in self.pod["containers"]:

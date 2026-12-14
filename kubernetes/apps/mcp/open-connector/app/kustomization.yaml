@@ -12,3 +12,4 @@ resources:
   - ./pvc.yaml
   - ./service.yaml
   - ./service-warpgate-kubernetes-mcp.yaml
+  - ./service-wazuh-read-mcp.yaml
