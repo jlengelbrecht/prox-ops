@@ -48,7 +48,7 @@ metadata:
 spec:
   secretName: wazuh-core-dashboard
   commonName: wazuh-dashboard
-  dnsNames: [localhost]
+  dnsNames: [localhost, wazuh-dashboard.siem.svc]
   ipAddresses: ["127.0.0.1"]
   issuerRef: {name: wazuh-core-ca}
   privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}

@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - wazuh/ks.yaml
+  - dashboard/ks.yaml

@@ -1,0 +1,51 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: wazuh-dashboard
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: wazuh.homelab0.org
+spec:
+  parentRefs:
+    - name: envoy-internal
+      namespace: network
+      sectionName: https
+  hostnames: [wazuh.homelab0.org]
+  rules:
+    # Match both path prefixes so the more specific callback rule cannot
+    # process Basic or Bearer credentials either.
+    - name: deny-authorization
+      matches:
+        - path: {type: PathPrefix, value: /outpost.goauthentik.io/}
+          headers:
+            - {name: Authorization, type: RegularExpression, value: ".+"}
+        - path: {type: PathPrefix, value: /}
+          headers:
+            - {name: Authorization, type: RegularExpression, value: ".+"}
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: wazuh-deny-authorization
+    - name: outpost
+      matches:
+        - path: {type: PathPrefix, value: /outpost.goauthentik.io/}
+      backendRefs:
+        - name: authentik-server
+          namespace: security
+          port: 80
+    - name: dashboard
+      matches:
+        - path: {type: PathPrefix, value: /}
+      backendRefs:
+        - name: wazuh-dashboard
+          port: 5601
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - {name: Strict-Transport-Security, value: "max-age=31536000"}
+              - {name: X-Frame-Options, value: DENY}
+              - {name: X-Content-Type-Options, value: nosniff}
+              - {name: Referrer-Policy, value: same-origin}
