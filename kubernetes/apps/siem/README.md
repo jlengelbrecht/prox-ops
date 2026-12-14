@@ -118,23 +118,35 @@ Neither Wazuh API has a Service or a remote listener.
 
 Open Connector stores the registration separately from Flux. Use
 `wazuh_read_mcp.get_alerts_aggregated` on connection `omarchy-wazuh` with
-`timestamp_start` set to `now-15m`. Grant only that action and connection
-to `omarchy-ai-access`. Review active runtime and OAuth grants whenever
-issuing keys. Verify that an unrelated test key cannot use the connection
-and that raw search and write actions are absent.
+`timestamp_start` set to `now-15m`. For Wazuh, add only this action and
+connection to `omarchy-ai-access`. Preserve every unrelated grant, including
+Lumose and the approval relay, during registration and revocation. Review
+active runtime and OAuth grants whenever issuing keys. Verify that an
+unrelated test key cannot use the connection and that raw search and
+write actions are absent.
 
-The one-time bootstrap from #2360 is retired. After cleanup, check that
-`wazuh-mcp-registration` in `flux-system` and Job `wazuh-mcp-registration-v1`
-in `mcp` are gone, then repeat the count query. Do not revert cleanup to
-re-register. The retired Job used an HTTP administrator request. For
+After Flux reconciles the cleanup of #2360, verify that all five
+temporary resources are absent before repeating the count query.
+
+| Namespace | Kind | Name |
+| --- | --- | --- |
+| `flux-system` | Kustomization | `wazuh-mcp-registration` |
+| `mcp` | Job | `wazuh-mcp-registration-v1` |
+| `mcp` | ConfigMap | `wazuh-mcp-registration-<hash>` (check every suffix) |
+| `mcp` | NetworkPolicy | `wazuh-mcp-registration` |
+| `mcp` | NetworkPolicy | `open-connector-wazuh-registration` |
+
+Do not revert cleanup to re-register. The retired Job used an HTTP
+administrator request. Rotate the Open Connector administrator token
+separately and repeat the count query after the connector restarts. For
 recovery, reconcile any partial state in the authenticated HTTPS console
 before granting access. Pause concurrent policy edits and verify all
 runtime and OAuth grants before and after any change. The provider uses
 Streamable HTTP at `http://wazuh-read-mcp:9090/mcp` with the public header
 above. Keep administrator credentials off this data path.
 
-To revoke access, remove the action and connection grants, disconnect
-`omarchy-wazuh`, then delete the provider in Open Connector. Pruning
+To revoke access, remove only the Wazuh action and connection grants,
+disconnect `omarchy-wazuh`, then delete the Wazuh provider. Pruning
 the bootstrap resources alone leaves the registration in place.
 
 External Secrets generates a dedicated 48-character machine password.
