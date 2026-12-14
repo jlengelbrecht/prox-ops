@@ -1,0 +1,200 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: wazuh
+  annotations:
+    secret.reloader.stakater.com/reload: wazuh-indexer,wazuh-dashboard,wazuh-manager
+spec:
+  serviceName: wazuh
+  replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels: {app.kubernetes.io/name: wazuh}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wazuh}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: indexer
+          # Wazuh 4.14.11. Update the three images and run the smoke test together.
+          image: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:643ee13cf892d8c460d1e8c14f3d71ee43725f6e3c7ab00aa17f267ffe228fde
+          securityContext: &nonroot
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: "1", memory: 2Gi}
+            limits: {memory: 4Gi}
+          env:
+            - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
+          command: [/bin/bash, -ec]
+          args:
+            - |
+              # Keep built-in dashboard roles. Supply only bcrypt hashes to the indexer.
+              echo >> config/opensearch-security/roles.yml
+              cat /run/writer.yml >> config/opensearch-security/roles.yml
+              exec /entrypoint.sh opensearchwrapper
+          volumeMounts:
+            - {name: index, mountPath: /var/lib/wazuh-indexer}
+            - {name: config, subPath: writer.yml, mountPath: /run/writer.yml, readOnly: true}
+            - name: config
+              subPath: opensearch.yml
+              mountPath: /usr/share/wazuh-indexer/config/opensearch.yml
+              readOnly: true
+            - name: hashes
+              subPath: internal_users.yml
+              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/internal_users.yml
+              readOnly: true
+            - {name: indexer-tls, mountPath: /usr/share/wazuh-indexer/config/certs, readOnly: true}
+          readinessProbe:
+            exec:
+              # An uninitialized security plugin returns 503. Anonymous access must fail.
+              command:
+                - /bin/bash
+                - -ec
+                - |
+                  test "$(curl -sS --max-time 4 --cacert config/certs/ca.crt -o /dev/null -w '%{http_code}' https://127.0.0.1:9200/)" = 401
+            periodSeconds: 20
+            timeoutSeconds: 6
+        - name: manager
+          image: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              # s6 seeds state, switches to the wazuh account and chroots daemons.
+              add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, SYS_CHROOT, KILL]
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 2Gi}
+          env:
+            - {name: INDEXER_URL, value: "https://127.0.0.1:9200"}
+            - {name: INDEXER_USERNAME, value: shipper}
+            - name: INDEXER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: wazuh-bootstrap, key: shipper}
+            - {name: FILEBEAT_SSL_VERIFICATION_MODE, value: full}
+            - {name: SSL_CERTIFICATE_AUTHORITIES, value: /etc/ssl/root-ca.pem}
+            - {name: API_USERNAME, value: wazuh-wui}
+            - name: API_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: wazuh-bootstrap, key: api}
+          volumeMounts:
+            - {name: manager-tls, mountPath: /run/manager-tls, readOnly: true}
+            - {name: ca, subPath: ca.crt, mountPath: /etc/ssl/root-ca.pem, readOnly: true}
+            - {name: config, subPath: prepare-input.sh, mountPath: /entrypoint-scripts/10-input.sh, readOnly: true}
+            - {name: config, subPath: api.yml, mountPath: /wazuh-config-mount/api/configuration/api.yaml, readOnly: true}
+            - {name: config, subPath: ossec.conf, mountPath: /wazuh-config-mount/etc/ossec.conf, readOnly: true}
+            - name: config
+              subPath: kubernetes_rules.xml
+              mountPath: /wazuh-config-mount/etc/rules/kubernetes_rules.xml
+              readOnly: true
+            - {name: state, subPath: api, mountPath: /var/ossec/api/configuration}
+            - {name: state, subPath: etc, mountPath: /var/ossec/etc}
+            - {name: state, subPath: logs, mountPath: /var/ossec/logs}
+            - {name: state, subPath: queue, mountPath: /var/ossec/queue}
+            - {name: state, subPath: filebeat, mountPath: /var/lib/filebeat}
+          # The s6 supervisor can stay alive after the Wazuh daemons exit.
+          # Give first boot five minutes. Never restart on indexer connectivity.
+          startupProbe:
+            exec: &managerProcesses
+              command:
+                - /bin/bash
+                - -ec
+                - |
+                  pgrep -r RSD -x wazuh-analysisd >/dev/null
+                  pgrep -r RSD -f '^/var/ossec/bin/wazuh-logcollector( |$)' >/dev/null
+                  pgrep -r RSD -x filebeat >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec: *managerProcesses
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -ec
+                - |
+                  pgrep -r RSD -x wazuh-analysisd >/dev/null
+                  pgrep -r RSD -f '^/var/ossec/bin/wazuh-logcollector( |$)' >/dev/null
+                  pgrep -r RSD -x filebeat >/dev/null
+                  test "$(curl -sS --max-time 4 --cacert /run/manager-tls/ca.crt -o /dev/null -w '%{http_code}' https://127.0.0.1:55000/)" = 401
+                  filebeat test output >/dev/null
+            periodSeconds: 30
+            timeoutSeconds: 10
+        - name: dashboard
+          image: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+          securityContext: *nonroot
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1536Mi}
+          env:
+            - {name: DASHBOARD_USERNAME, value: kibanaserver}
+            - name: DASHBOARD_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: wazuh-bootstrap, key: dashboard}
+            - {name: WAZUH_API_URL, value: "https://127.0.0.1"}
+            - {name: NODE_EXTRA_CA_CERTS, value: /run/tls/ca.crt}
+            - {name: API_USERNAME, value: wazuh-wui}
+            - name: API_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: wazuh-bootstrap, key: api}
+          volumeMounts:
+            - {name: dashboard-tls, mountPath: /run/tls, readOnly: true}
+            - name: config
+              mountPath: /usr/share/wazuh-dashboard/config/opensearch_dashboards.yml
+              subPath: opensearch_dashboards.yml
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: [curl, -fsS, --max-time, "4", --cacert, /run/tls/ca.crt, -o, /dev/null, "https://127.0.0.1:5601/"]
+            periodSeconds: 20
+            timeoutSeconds: 6
+      volumes:
+        - name: config
+          configMap: {name: wazuh-config}
+        - name: hashes
+          secret:
+            secretName: wazuh-bootstrap
+            defaultMode: 0440
+            items: [{key: internal_users.yml, path: internal_users.yml}]
+        - name: ca
+          secret:
+            secretName: wazuh-indexer
+            items: [{key: ca.crt, path: ca.crt}]
+        - name: indexer-tls
+          secret: {secretName: wazuh-indexer, defaultMode: 0440}
+        - name: manager-tls
+          secret: {secretName: wazuh-manager, defaultMode: 0400}
+        - name: dashboard-tls
+          secret: {secretName: wazuh-dashboard, defaultMode: 0440}
+  volumeClaimTemplates:
+    - metadata: {name: index}
+      spec:
+        storageClassName: ceph-block
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 50Gi}
+    - metadata: {name: state}
+      spec:
+        storageClassName: ceph-block
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 10Gi}
