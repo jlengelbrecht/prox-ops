@@ -30,3 +30,5 @@ resources:
   - ./referencegrant-notes.yaml
   - ./referencegrant-network.yaml
   - ./referencegrant-siem.yaml
+  - ./configmap-wazuh.yaml
+  - ./wazuh-signing.yaml

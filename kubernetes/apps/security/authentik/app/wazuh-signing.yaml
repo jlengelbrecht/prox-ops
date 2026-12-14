@@ -1,0 +1,24 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: authentik-wazuh
+  namespace: security
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: authentik-wazuh-signing
+  namespace: security
+spec:
+  commonName: Wazuh SAML signing
+  subject:
+    organizations: [homelab0]
+  secretName: authentik-wazuh-signing
+  issuerRef: {name: authentik-wazuh}
+  privateKey: {algorithm: RSA, size: 3072, encoding: PKCS8, rotationPolicy: Always}
+  duration: 8760h
+  renewBefore: 720h
+  usages: [digital signature]

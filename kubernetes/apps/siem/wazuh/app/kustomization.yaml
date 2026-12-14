@@ -6,6 +6,7 @@ resources:
   - isolation.yaml
   - certificates.yaml
   - credentials.yaml
+  - metadata.yaml
   - statefulset.yaml
 configMapGenerator:
   - name: wazuh-config

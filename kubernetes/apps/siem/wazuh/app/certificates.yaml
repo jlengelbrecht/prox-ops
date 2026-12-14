@@ -70,3 +70,17 @@ spec:
   duration: 2160h
   renewBefore: 720h
   usages: [digital signature, key encipherment, server auth]
+---
+# This identity is trusted only while the init container owns the index.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-core-sync
+spec:
+  secretName: wazuh-core-sync
+  commonName: wazuh-sync
+  issuerRef: {name: wazuh-core-ca}
+  privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
+  duration: 24h
+  renewBefore: 8h
+  usages: [digital signature, client auth]

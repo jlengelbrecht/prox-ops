@@ -195,6 +195,7 @@ spec:
         - authentik-open-connector
         - authentik-open-flow
         - authentik-warpgate-workload
+        - authentik-wazuh
 
     server:
       replicas: 1
@@ -224,8 +225,15 @@ spec:
     worker:
       replicas: 1
       deploymentAnnotations:
-        secret.reloader.stakater.com/reload: authentik-agentgateway,authentik-open-connector,authentik-open-flow
+        secret.reloader.stakater.com/reload: authentik-agentgateway,authentik-open-connector,authentik-open-flow,authentik-wazuh-signing
       env:
+        # A missing leaf must not prevent the worker or other blueprints starting.
+        - name: WAZUH_SAML_CERT
+          valueFrom:
+            secretKeyRef: {name: authentik-wazuh-signing, key: tls.crt, optional: true}
+        - name: WAZUH_SAML_KEY
+          valueFrom:
+            secretKeyRef: {name: authentik-wazuh-signing, key: tls.key, optional: true}
         # Only blueprint reconciliation needs this secret.
         - name: AUTHENTIK_AGENTGATEWAY_CLIENT_SECRET
           valueFrom:
