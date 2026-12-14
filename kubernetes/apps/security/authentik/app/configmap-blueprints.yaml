@@ -1297,7 +1297,14 @@ data:
 
             def name_of(gid):
                 entry = raw.get(gid)
-                return entry.get("displayName") if isinstance(entry, dict) else None
+                if not isinstance(entry, dict):
+                    return None
+                # Authentik 2026.11 uses the Graph SDK's display_name.
+                # 2026.8 passed through the Graph JSON field displayName.
+                name = entry.get("display_name", entry.get("displayName"))
+                if not isinstance(name, str) or entry.get("displayName", name) != name:
+                    return None
+                return name
 
             groups = properties.get("groups")
             if isinstance(groups, list):
