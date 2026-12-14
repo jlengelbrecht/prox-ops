@@ -1,0 +1,114 @@
+---
+# GitHub accepts neutral and skipped required checks. Verify the reason on the PR
+# head separately. Never check out a PR ref or use PR text in a shell command.
+name: CodeRabbit review evidence
+on:
+  check_run:
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number to evaluate, or 0 to backfill successful and Renovate checks"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  evaluate:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.check_run.app.id == 347564 && github.event.check_run.name == 'CodeRabbit'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: merge-steward
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      pr: ${{ steps.gate.outputs.pr }}
+      sha: ${{ steps.gate.outputs.sha }}
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/merge-steward
+            .github/actions/merge-steward-review
+      - run: python -m pip install PyYAML==6.0.3
+      - id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.STEWARD_APP_ID }}
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STEWARD_APP_TOKEN: ${{ steps.app.outputs.token }}
+        run: python scripts/merge-steward/coderabbit_gate.py evaluate
+
+  review:
+    needs: evaluate
+    if: needs.evaluate.outputs.sha != '' && vars.MERGE_STEWARD_AI == 'true'
+    runs-on: gha-prox-ops-steward
+    environment: merge-steward-review
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/merge-steward
+            .github/actions/merge-steward-review
+      - uses: ./.github/actions/merge-steward-review
+        with:
+          pr: ${{ needs.evaluate.outputs.pr }}
+          coderabbit-sha: ${{ needs.evaluate.outputs.sha }}
+          llm-key: ${{ secrets.MERGE_STEWARD_LLM_KEY }}
+
+  finish:
+    needs: [evaluate, review]
+    if: needs.review.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: merge-steward
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/merge-steward
+            .github/actions/merge-steward-review
+      - run: python -m pip install PyYAML==6.0.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: merge-steward-review
+          path: ${{ runner.temp }}/review
+      - id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.STEWARD_APP_ID }}
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STEWARD_APP_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ needs.evaluate.outputs.pr }}
+          REVIEW_SHA: ${{ needs.evaluate.outputs.sha }}
+          RUN_ID: ${{ needs.evaluate.outputs.run }}
+        run: python scripts/merge-steward/coderabbit_gate.py finish "$RUNNER_TEMP/review"

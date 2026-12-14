@@ -78,7 +78,8 @@ def test_a_steward_runner_job_cannot_write_or_touch_pr_code(name):
 def test_the_key_is_referenced_once_per_review_job_and_used_in_one_step():
     named = re.compile(r"""secrets\s*(?:\.|\[\s*['"])\s*merge_steward_llm_key""", re.IGNORECASE)
     counts = {p.name: len(named.findall(p.read_text())) for p in WORKFLOWS}
-    assert {k: v for k, v in counts.items() if v} == {"merge-steward.yaml": 2, "merge-steward-ask.yaml": 1}
+    assert {k: v for k, v in counts.items() if v} == {"merge-steward.yaml": 2, "merge-steward-ask.yaml": 1,
+                                                       "merge-steward-coderabbit.yaml": 1}
     for name, job in JOBS.items():
         assert not re.search(r"toJSON\(\s*secrets|secrets:\s*inherit", yaml.safe_dump(job), re.IGNORECASE), name
     assert "secrets.MERGE_STEWARD_LLM_KEY" not in ACTION_FILE.read_text()

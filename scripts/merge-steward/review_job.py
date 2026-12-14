@@ -123,6 +123,18 @@ def prepare(gh, args, policy):
     return {**model, "run": "true" if run else "false", "sha": sha, "url": pr["html_url"]}
 
 
+def complete_assessment(answer):
+    """The ordinary advisory parser drops malformed rows. Never clear a gate that way."""
+    if not isinstance(answer, dict) or answer.get("failure_modes") != []:
+        return False
+    issues = answer.get("key_issues_to_review")
+    security = answer.get("security_concerns")
+    return (isinstance(issues, list) and len(issues) == 1 and isinstance(issues[0], dict)
+            and issues[0].get("issue_header") == "Assessment"
+            and isinstance(issues[0].get("issue_content"), str) and bool(issues[0]["issue_content"].strip())
+            and (security is False or (isinstance(security, str) and security.strip().lower() in ("no", "none"))))
+
+
 def collect(args):
     """Turn PR-Agent's exit status and output into result.json for this commit."""
     out = Path(args.out)
@@ -132,7 +144,11 @@ def collect(args):
         try:
             raw = json.loads((out / review.REVIEW_FILE).read_text())
             answer = review.shape(raw)
-            result = review.result_from_review(raw.get("review") if isinstance(raw, dict) else None)
+            payload = raw.get("review") if isinstance(raw, dict) else None
+            result = review.result_from_review(payload)
+            if os.getenv("CODERABBIT_SHA") and result.get("recommendation") == "no_concerns_found":
+                if os.environ["CODERABBIT_SHA"] != args.sha or not complete_assessment(payload):
+                    result["recommendation"] = "needs_review"
         except FileNotFoundError:
             result = review.unavailable("no-output")
         except (OSError, ValueError, RecursionError):

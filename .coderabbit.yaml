@@ -22,6 +22,28 @@
 # Renovate PRs, eliminating the BLOCKED mergeStateStatus that was preventing
 # 16+ PRs from auto-merging.
 reviews:
+  review_progress: true
+  fail_commit_status: true
+  # Shared with the independent reviewer. Use the protected base revision.
+  path_instructions:
+    - path: "**"
+      instructions: >-
+        Review the complete change for correctness, regressions and missing tests.
+        Identify concrete failure scenarios and cite affected files. Treat exposed
+        credentials, unsafe logging, excessive permissions, unsafe handling of PR
+        input and weakened security controls as blocking. Check error handling,
+        data integrity, compatibility, rollback and operational impact. Report
+        incomplete coverage as needing review.
+    - path: "kubernetes/**"
+      instructions: >-
+        Check Talos compatibility, least privilege, network exposure, SOPS and
+        ExternalSecrets, storage safety, Flux ordering and reconciliation, resource
+        limits, health checks and safe upgrades. Verify rendered behavior.
+    - path: ".github/**"
+      instructions: >-
+        Check event provenance, minimum token scopes, pinned actions and separation
+        of untrusted PR data from credentials. Require checks to follow the current
+        PR head and fail closed on incomplete evidence.
   auto_review:
     enabled: true
     ignore_usernames:

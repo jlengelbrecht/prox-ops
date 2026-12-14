@@ -1,6 +1,7 @@
 # Paths that decide how the cluster is reached and how changes are gated. The
 # owner-review ruleset requires the owner's approval here.
 /.github/ @jlengelbrecht
+/.coderabbit.yaml @jlengelbrecht
 /.gitleaks.toml @jlengelbrecht
 /.sops.yaml @jlengelbrecht
 /talos/ @jlengelbrecht

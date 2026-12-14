@@ -12,6 +12,7 @@ on:
       - .github/actions/merge-steward-review/**
       - .github/actions/merge-steward-ask/**
       - .github/workflows/merge-steward*.yaml
+      - .coderabbit.yaml
       - .github/renovate.json5
       - .github/renovate/**
 

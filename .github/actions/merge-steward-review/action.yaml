@@ -22,6 +22,10 @@ inputs:
   pr:
     description: "Pull request number"
     required: true
+  coderabbit-sha:
+    description: "Review this exact rate-limited head against the trusted CodeRabbit policy"
+    required: false
+    default: ""
   rendered:
     description: "This run has a render artifact"
     required: false
@@ -57,7 +61,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ inputs.pr }}
-        SHA: ${{ github.event.pull_request.head.sha || '' }}
+        SHA: ${{ inputs.coderabbit-sha || github.event.pull_request.head.sha || '' }}
         RENDERED: ${{ inputs.rendered }}
       run: |
         set -euo pipefail
@@ -79,6 +83,7 @@ runs:
       shell: bash
       env:
         PR_URL: ${{ steps.prepare.outputs.url }}
+        CODERABBIT_SHA: ${{ inputs.coderabbit-sha }}
         OPENAI__KEY: ${{ inputs.llm-key }}
         OPENAI__API_BASE: http://litellm.ai.svc.cluster.local:4000/v1
         GITHUB__USER_TOKEN: ${{ github.token }}
@@ -139,6 +144,10 @@ runs:
         fi
         TIKTOKEN_CACHE_DIR=$(echo /opt/pr-agent/lib/python*/site-packages/litellm/litellm_core_utils/tokenizers)
         export TIKTOKEN_CACHE_DIR
+        if [ -n "${CODERABBIT_SHA:-}" ]; then
+          PR_REVIEWER__EXTRA_INSTRUCTIONS=$(/opt/pr-agent/bin/python scripts/merge-steward/coderabbit_gate.py instructions) || exit 1
+          export PR_REVIEWER__EXTRA_INSTRUCTIONS
+        fi
         export ARTIFACT_PATH="$out/context.md"
         log="$RUNNER_TEMP/pr-agent.log"
         rc=0
@@ -168,6 +177,7 @@ runs:
       if: ${{ !cancelled() && steps.prepare.outputs.run == 'true' }}
       shell: bash
       env:
+        CODERABBIT_SHA: ${{ inputs.coderabbit-sha }}
         STATUS: ${{ steps.agent.outputs.status }}
         SHA: ${{ steps.prepare.outputs.sha }}
         MODEL: ${{ steps.prepare.outputs.alias }}

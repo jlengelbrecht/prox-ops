@@ -336,8 +336,14 @@ Every change to a workload is a pull request:
 
 1. Edit YAML under `kubernetes/`.
 2. Open a PR — CI runs Flux local validation, secret scanning, and CodeRabbit review.
-3. Merge to `main` → Flux reconciles within ~30 seconds.
-4. Renovate keeps Helm charts, container images, and Talos and Kubernetes versions current via automated PRs.
+3. Check the latest commit for both **CodeRabbit** and **CodeRabbit review evidence**.
+   Read the findings and address actionable comments before merging. A green check alone does not mean zero findings.
+   If CodeRabbit reports a rate limit, PR-Agent independently reviews same-repository changes using
+   [the review criteria on main](.coderabbit.yaml). Findings, uncertainty or a missing result block the merge.
+   Forks need CodeRabbit to finish. The existing Renovate bot exclusion still applies.
+   To retry the evidence check, run `gh workflow run merge-steward-coderabbit.yaml --ref main -f pr=NUMBER`.
+4. Merge to `main` → Flux reconciles within ~30 seconds.
+5. Renovate keeps Helm charts, container images, and Talos and Kubernetes versions current via automated PRs.
 
 Use GitOps for workload and configuration changes. Use direct `kubectl` for inspection and explicitly approved emergency rollbacks. The [LiteLLM subscription workflow](scripts/litellm/README.md) also uses short-lived Jobs and Secrets for live OAuth operations and a Deployment annotation for credential activation. Deploy changes to that workflow through GitOps.
 
