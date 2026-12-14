@@ -9,6 +9,7 @@ resources:
   - metadata.yaml
   - statefulset.yaml
   - audit-feed.yaml
+  - mcp.yaml
 configMapGenerator:
   - name: wazuh-config
     files:
@@ -26,3 +27,7 @@ configMapGenerator:
   - name: wazuh-audit-code
     files:
       - audit.py
+  - name: wazuh-counts-code
+    files: [counts.py]
+  - name: wazuh-mcp-envoy
+    files: [mcp-envoy.yaml]
