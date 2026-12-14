@@ -3,8 +3,9 @@ import base64
 import http.client
 import json
 import ssl
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import BoundedSemaphore
 
 RULES = ("100101", "100102")
 WINDOWS = ("now-5m", "now-15m", "now-30m", "now-1h", "now-6h", "now-12h", "now-24h")
@@ -92,19 +93,33 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-class Server(HTTPServer):
-    def get_request(self):
-        raw, addr = super().get_request()
-        raw.settimeout(5)
+class Server(ThreadingHTTPServer):
+    # Bound simultaneous handshakes and searches inside the small sidecar.
+    slots = BoundedSemaphore(8)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
         try:
-            client = self.context.wrap_socket(raw, server_side=True)
-            if client.getpeercert()["subject"] != ((("commonName", "wazuh-read-mcp"),),):
-                client.close()
-                raise ssl.SSLError("unexpected identity")
-            return client, addr
+            super().process_request(request, client_address)
         except Exception:
-            raw.close()
+            self.slots.release()
             raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def finish_request(self, request, client_address):
+        # Wrap and authenticate only in the worker, never in the accept loop.
+        request.settimeout(5)
+        with self.context.wrap_socket(request, server_side=True) as client:
+            if client.getpeercert()["subject"] != ((("commonName", "wazuh-read-mcp"),),):
+                raise ssl.SSLError("unexpected identity")
+            super().finish_request(client, client_address)
 
     def handle_error(self, *args):
         print("Wazuh count request failed", flush=True)

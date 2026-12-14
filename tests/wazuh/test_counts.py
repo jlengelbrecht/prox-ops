@@ -1,6 +1,5 @@
 """Test both output minimization and the rendered MCP access boundary."""
 import importlib.util
-import json
 from pathlib import Path
 import subprocess
 import unittest
@@ -44,7 +43,10 @@ class Counts(unittest.TestCase):
         buckets = [{"key": "100101", "doc_count": 2, "extra": "private"}]
         data = {"timed_out": False, "_shards": shard, "hits": {"total": 2, "hits": ["private"]},
                 "aggregations": {"by_rule": {"buckets": buckets}}}
-        self.assertNotIn("private", json.dumps(adapter.counts(data)))
+        self.assertEqual(adapter.counts(data), {
+            "hits": {"total": {"value": 2, "relation": "eq"}},
+            "aggregations": {"by_rule": {"buckets": [{"key": "100101", "doc_count": 2}]}},
+        })
         for change in ({"timed_out": True}, {"_shards": shard | {"failed": 1}},
                        {"_shards": shard | {"total": 0}}, {"hits": {"total": 3}},
                        {"hits": {"total": {"relation": "gte", "value": 2}}}):
