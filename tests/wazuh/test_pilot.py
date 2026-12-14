@@ -15,16 +15,31 @@ class Pilot(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         objects = yaml.safe_load_all(subprocess.check_output(["kustomize", "build", APP]))
-        cls.resources = {obj["kind"]: obj for obj in objects}
+        cls.resources = {}
+        cls.secrets = {}
+        for obj in objects:
+            if obj["kind"] == "ExternalSecret":
+                cls.secrets[obj["metadata"]["name"]] = obj["spec"]
+            else:
+                cls.resources[obj["kind"]] = obj
         cls.pod = cls.resources["StatefulSet"]["spec"]["template"]["spec"]
 
     def test_reinstall_preserves_accounts(self):
-        spec = self.resources["ExternalSecret"]["spec"]
+        spec = self.secrets["wazuh-core-bootstrap"]
         self.assertEqual(spec["refreshPolicy"], "CreatedOnce")
         self.assertEqual(spec["target"]["creationPolicy"], "Orphan")
         self.assertTrue(spec["target"]["immutable"])
         policy = self.resources["StatefulSet"]["spec"]["persistentVolumeClaimRetentionPolicy"]
         self.assertEqual(policy, {"whenDeleted": "Retain", "whenScaled": "Retain"})
+
+    def test_vault_only_manages_the_human_password(self):
+        spec = self.secrets["wazuh-admin"]
+        self.assertEqual(spec["target"]["name"], "wazuh-admin")
+        self.assertEqual(spec["refreshPolicy"], "Periodic")
+        self.assertEqual(spec["secretStoreRef"], {"kind": "ClusterSecretStore", "name": "onepassword-connect"})
+        self.assertNotIn("dataFrom", spec)
+        self.assertEqual(spec["data"], [{"secretKey": "password", "remoteRef": {
+            "key": "wazuh-core-bootstrap", "property": "password"}}])
 
     def test_isolation(self):
         policy = self.resources["NetworkPolicy"]["spec"]
@@ -52,7 +67,7 @@ class Pilot(unittest.TestCase):
         names = {v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
                                  "wazuh-core-dashboard", "wazuh-core-bootstrap"})
-        self.assertEqual(self.resources["ExternalSecret"]["spec"]["target"]["name"],
+        self.assertEqual(self.secrets["wazuh-core-bootstrap"]["target"]["name"],
                          "wazuh-core-bootstrap")
         for c in self.pod["containers"]:
             for env in c["env"]:

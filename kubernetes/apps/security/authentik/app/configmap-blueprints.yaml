@@ -1136,6 +1136,58 @@ data:
         attrs:
           group: !Find [authentik_core.group, [name, "authentik Admins"]]
           enabled: true
+      # Separate SP login behind the same forward-auth boundary. Keep the
+      # immutable subject distinct from all internal OpenSearch accounts.
+      - model: authentik_providers_saml.samlpropertymapping
+        id: wazuh-subject
+        identifiers: {name: Wazuh subject}
+        attrs:
+          saml_name: subject
+          expression: |
+            return "ak-" + str(request.user.pk)
+      - model: authentik_providers_saml.samlpropertymapping
+        id: wazuh-roles
+        identifiers: {name: Wazuh roles}
+        attrs:
+          saml_name: Roles
+          expression: |
+            if ak_is_group_member(request.user, name="authentik Admins"):
+                return ["wazuh-sso-operators"]
+            return []
+      - model: authentik_providers_saml.samlprovider
+        id: provider-wazuh-sso
+        identifiers: {name: Wazuh SSO}
+        attrs:
+          authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+          invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+          acs_url: https://wazuh.homelab0.org/_opendistro/_security/saml/acs
+          audience: https://wazuh.homelab0.org/
+          issuer_override: https://authentik.homelab0.org/application/saml/wazuh-sso/metadata/
+          sp_binding: post
+          signing_kp: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+          sign_assertion: true
+          sign_response: true
+          name_id_mapping: !KeyOf wazuh-subject
+          property_mappings:
+            - !KeyOf wazuh-roles
+      - model: authentik_core.application
+        id: app-wazuh-sso
+        identifiers: {slug: wazuh-sso}
+        attrs:
+          name: Wazuh SSO
+          slug: wazuh-sso
+          group: Monitoring
+          policy_engine_mode: all
+          meta_launch_url: blank://blank
+          provider: !KeyOf provider-wazuh-sso
+      - model: authentik_policies.policybinding
+        id: binding-wazuh-sso-admins
+        identifiers:
+          target: !Find [authentik_core.application, [slug, wazuh-sso]]
+          order: 0
+        attrs:
+          group: !Find [authentik_core.group, [name, "authentik Admins"]]
+          enabled: true
       # Grafana: admins and grafana-viewers only. One expression policy covers
       # both groups, because with policy_engine_mode all two group bindings
       # would require membership in both. Grafana itself then maps admins to
@@ -1212,6 +1264,9 @@ data:
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, wazuh]], order: 90}
+        attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
+      - model: authentik_policies.policybinding
+        identifiers: {target: !Find [authentik_core.application, [slug, wazuh-sso]], order: 90}
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       # OpenClaw retirement tombstones, co-located so authentik applies them in file
       # order inside one transaction: the application goes before the provider it

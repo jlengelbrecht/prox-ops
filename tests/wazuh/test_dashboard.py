@@ -117,3 +117,17 @@ class Dashboard(unittest.TestCase):
         self.assertCountEqual(bindings, [
             {"group": ("Find", ["authentik_core.group", ["name", "authentik Admins"]]), "enabled": True},
             {"policy": ("KeyOf", "policy-deny-ungranted-ai-browser-test"), "enabled": True}])
+
+        sso = {e["id"]: e["attrs"] for e in apps if e.get("id") and "attrs" in e}
+        self.assertEqual(sso["app-wazuh-sso"]["policy_engine_mode"], "all")
+        self.assertEqual(sso["app-wazuh-sso"]["provider"], ("KeyOf", "provider-wazuh-sso"))
+        saml_target = ("Find", ["authentik_core.application", ["slug", "wazuh-sso"]])
+        self.assertCountEqual([e["attrs"] for e in apps if e.get("identifiers", {}).get("target") == saml_target],
+                              bindings)
+        saml = sso["provider-wazuh-sso"]
+        self.assertEqual(saml["audience"], "https://" + HOST + "/")
+        self.assertEqual(saml["acs_url"], saml["audience"] + "_opendistro/_security/saml/acs")
+        self.assertTrue(saml["sign_response"] and saml["sign_assertion"])
+        self.assertEqual(saml["name_id_mapping"], ("KeyOf", "wazuh-subject"))
+        self.assertEqual(saml["property_mappings"], [("KeyOf", "wazuh-roles")])
+        self.assertEqual(sso["wazuh-roles"]["saml_name"], "Roles")
