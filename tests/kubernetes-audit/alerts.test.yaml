@@ -1,0 +1,41 @@
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_info{namespace="kube-system",pod="kube-apiserver-a",node="a"}'
+        values: '1x30'
+      - series: 'kube_pod_info{namespace="kube-system",pod="kube-apiserver-b",node="b"}'
+        values: '1x30'
+      - series: 'loki_write_sent_entries_total{component_id="loki.write.audit",node="a"}'
+        values: '0+50x30'
+      - series: 'loki_write_sent_entries_total{component_id="loki.write.default",node="b"}'
+        values: '0+50x30'
+      - series: 'loki_write_sent_entries_total{component_id="loki.write.audit",node="b"}'
+        values: '0x9 0+10x20'
+      - series: 'loki_write_dropped_entries_total{component_id="loki.write.audit",node="a"}'
+        values: '0 1x29'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KubernetesAuditFeedMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KubernetesAuditFeedMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, component: kubernetes-audit, node: b}
+            exp_annotations:
+              summary: No Kubernetes audit deliveries observed on b
+              description: Check audit activity, collector file access, rejected records, Prometheus scrapes and Loki writes.
+      - eval_time: 13m
+        alertname: KubernetesAuditFeedMissing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: KubernetesAuditWriteDrops
+        exp_alerts:
+          - exp_labels: {severity: warning, component: kubernetes-audit, node: a}
+            exp_annotations:
+              summary: Alloy dropped Kubernetes audit records on a
+              description: Check Loki limits, rejected timestamps and collector retry failures.
+      - eval_time: 14m
+        alertname: KubernetesAuditWriteDrops
+        exp_alerts: []

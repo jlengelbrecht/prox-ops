@@ -1,0 +1,195 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: alloy-audit
+  namespace: observability
+spec:
+  interval: 1h
+  chart:
+    spec:
+      chart: alloy
+      version: 1.13.1
+      sourceRef:
+        kind: HelmRepository
+        name: grafana
+        namespace: observability
+  install:
+    remediation:
+      retries: 2
+  upgrade:
+    remediation:
+      retries: 2
+  values:
+    fullnameOverride: alloy-audit
+    crds:
+      create: false
+    rbac:
+      create: false
+    serviceAccount:
+      create: true
+      automountServiceAccountToken: false
+    image:
+      registry: docker.io
+      repository: grafana/alloy
+      tag: v1.20.1
+    configReloader:
+      enabled: false
+    controller:
+      type: daemonset
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      volumes:
+        extra:
+          - name: audit
+            hostPath:
+              # Match the Talos API server mount. The runtime sees this
+              # directory but the kubelet's separate filesystem view does not.
+              path: /var/log/audit/kube
+              type: ""
+          - name: positions
+            emptyDir:
+              sizeLimit: 16Mi
+    alloy:
+      enableReporting: false
+      storagePath: /var/lib/alloy
+      mounts:
+        varlog: false
+        extra:
+          - name: audit
+            mountPath: /audit
+            readOnly: true
+          - name: positions
+            mountPath: /var/lib/alloy
+      securityContext:
+        # Talos keeps this directory mode 0700, owned by the API server UID.
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: 50m
+          memory: 96Mi
+        limits:
+          cpu: 400m
+          memory: 384Mi
+      configMap:
+        content: |-
+          logging {
+            level = "warn"
+          }
+          livedebugging {
+            enabled = false
+          }
+          // Only follow the active JSONL file. Never glob rotated archives.
+          loki.source.file "audit" {
+            targets = [{
+              __path__  = "/audit/kube-apiserver.log",
+              job       = "kubernetes-audit",
+              node_name = sys.env("HOSTNAME"),
+            }]
+            tail_from_end           = true
+            on_positions_file_error = "restart_from_end"
+            forward_to              = [loki.process.audit.receiver]
+          }
+          loki.process "audit" {
+            forward_to = [loki.write.audit.receiver]
+            stage.drop {
+              longer_than         = "256KiB"
+              drop_counter_reason = "audit_oversized"
+            }
+            stage.json {
+              drop_malformed = true
+              expressions = {
+                kind      = "kind",
+                version   = "apiVersion",
+                audit_id  = "auditID",
+                stamp     = "stageTimestamp",
+                phase     = "stage",
+                verb      = "verb",
+                actor     = "user.username",
+                code      = "to_string(responseStatus.code)",
+                ns        = "objectRef.namespace || ''",
+                group     = "objectRef.apiGroup || ''",
+                resource  = "objectRef.resource || ''",
+                sub       = "objectRef.subresource || ''",
+              }
+            }
+            // Build a new record. No original line, URI, object name, body,
+            // annotation, addresses or free-form messages belong in Loki.
+            stage.template {
+              source   = "summary"
+              template = `{{`{{- if and (eq .kind "Event") (eq .version "audit.k8s.io/v1")
+                (regexMatch "^(ResponseComplete|ResponseStarted|Panic)$" .phase)
+                (regexMatch "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" .audit_id)
+                (regexMatch "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?Z$" .stamp)
+                (regexMatch "^[a-z]{1,24}$" .verb)
+                (regexMatch "^[1-5][0-9]{2}$" .code)
+                (regexMatch "^[a-z0-9-]{0,63}$" .ns)
+                (regexMatch "^[a-z0-9.-]{0,253}$" .group)
+                (regexMatch "^[a-z0-9.-]{0,253}$" .resource)
+                (regexMatch "^[a-z0-9.-]{0,63}$" .sub) -}}
+                {{- dict "auditID" .audit_id "stage" .phase "verb" .verb "code" .code
+                  "namespace" .ns "apiGroup" .group "resource" .resource "subresource" .sub
+                  "actor" (Sha2Hash (default "" .actor) "kubernetes-audit-v1") | toJson -}}
+              {{- else -}}drop{{- end -}}`}}`
+            }
+            // Only emit a successfully constructed summary. A template error
+            // or a missing field must never fall back to the raw input.
+            stage.regex {
+              source     = "summary"
+              expression = "^(?P<valid>[{])"
+            }
+            stage.labels {
+              values = {valid = ""}
+            }
+            stage.match {
+              selector            = "{job=\"kubernetes-audit\", valid!=\"{\"}"
+              action              = "drop"
+              drop_counter_reason = "audit_unselected"
+            }
+            stage.output {
+              source = "summary"
+            }
+            stage.timestamp {
+              source            = "stamp"
+              format            = "RFC3339Nano"
+              action_on_failure = "skip"
+            }
+            stage.label_keep {
+              values = ["job", "node_name"]
+            }
+            stage.metrics {
+              metric.counter {
+                name              = "kubernetes_audit_events_total"
+                description       = "Sanitized Kubernetes audit records before delivery to Loki"
+                match_all         = true
+                action            = "inc"
+                max_idle_duration = "1h"
+              }
+            }
+          }
+          loki.write "audit" {
+            endpoint {
+              url       = "http://loki:3100/loki/api/v1/push"
+              tenant_id = "1"
+            }
+          }
+    serviceMonitor:
+      enabled: true
+      additionalLabels:
+        prometheus: kube-prometheus-stack
+      interval: 30s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node

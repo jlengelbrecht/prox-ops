@@ -1,0 +1,37 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kubernetes-audit-delivery
+  namespace: observability
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: kubernetes-audit-delivery
+      interval: 1m
+      rules:
+        # Track acknowledged pushes independently of container readiness.
+        - alert: KubernetesAuditFeedMissing
+          expr: |
+            max by (node) (kube_pod_info{namespace="kube-system",pod=~"kube-apiserver-.+",node!=""} == 1)
+            unless on (node)
+            sum by (node) (increase(loki_write_sent_entries_total{component_id="loki.write.audit",node!=""}[10m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            component: kubernetes-audit
+          annotations:
+            summary: "No Kubernetes audit deliveries observed on {{ $labels.node }}"
+            description: "Check audit activity, collector file access, rejected records, Prometheus scrapes and Loki writes."
+        - alert: KubernetesAuditWriteDrops
+          expr: |
+            sum by (node) (increase(loki_write_dropped_entries_total{component_id="loki.write.audit"}[10m])) > 0
+          for: 2m
+          labels:
+            severity: warning
+            component: kubernetes-audit
+          annotations:
+            summary: "Alloy dropped Kubernetes audit records on {{ $labels.node }}"
+            description: "Check Loki limits, rejected timestamps and collector retry failures."
