@@ -116,12 +116,26 @@ loopback, rejects other identities and returns only validated counts.
 The separate indexer role restricts searches by index, document and field.
 Neither Wazuh API has a Service or a remote listener.
 
-Deploying this route does not register a provider. Separately review
-all runtime and OAuth grants before registering `wazuh_read_mcp` at
-`http://wazuh-read-mcp:9090/mcp` using Streamable HTTP. Stop if any
-unrelated credential can inherit access. Grant only the aggregate action
-and its named connection to `omarchy-ai-access`. Confirm the allowed
-call and denial of raw search and writes. Recheck grants on key creation.
+Open Connector stores the registration separately from Flux. Use
+`wazuh_read_mcp.get_alerts_aggregated` on connection `omarchy-wazuh` with
+`timestamp_start` set to `now-15m`. Grant only that action and connection
+to `omarchy-ai-access`. Review active runtime and OAuth grants whenever
+issuing keys. Verify that an unrelated test key cannot use the connection
+and that raw search and write actions are absent.
+
+The one-time bootstrap from #2360 is retired. After cleanup, check that
+`wazuh-mcp-registration` in `flux-system` and Job `wazuh-mcp-registration-v1`
+in `mcp` are gone, then repeat the count query. Do not revert cleanup to
+re-register. The retired Job used an HTTP administrator request. For
+recovery, reconcile any partial state in the authenticated HTTPS console
+before granting access. Pause concurrent policy edits and verify all
+runtime and OAuth grants before and after any change. The provider uses
+Streamable HTTP at `http://wazuh-read-mcp:9090/mcp` with the public header
+above. Keep administrator credentials off this data path.
+
+To revoke access, remove the action and connection grants, disconnect
+`omarchy-wazuh`, then delete the provider in Open Connector. Pruning
+the bootstrap resources alone leaves the registration in place.
 
 External Secrets generates a dedicated 48-character machine password.
 Only security-sync and audit-counts mount it. Replacing the generated
