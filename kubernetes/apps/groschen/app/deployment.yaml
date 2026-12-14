@@ -45,7 +45,7 @@ spec:
             - {name: ready, mountPath: /ready}
       containers:
         - name: api
-          image: ghcr.io/jlengelbrecht/groschen:main@sha256:7357153c8a5198e6243e541e36f588aa87d5b0d8441e4bcc99ec80e6b2fc643c
+          image: ghcr.io/jlengelbrecht/groschen:main@sha256:4886bad0a9adc449ce01f99acbc789dd8a5915b9206e4ba9ab78e29c8e5e812d
           imagePullPolicy: IfNotPresent
           command: [/app/api]
           env:
@@ -145,7 +145,7 @@ spec:
             - {name: ready, mountPath: /ready}
       containers:
         - name: worker
-          image: ghcr.io/jlengelbrecht/groschen:main@sha256:7357153c8a5198e6243e541e36f588aa87d5b0d8441e4bcc99ec80e6b2fc643c
+          image: ghcr.io/jlengelbrecht/groschen:main@sha256:4886bad0a9adc449ce01f99acbc789dd8a5915b9206e4ba9ab78e29c8e5e812d
           imagePullPolicy: IfNotPresent
           command: [/app/worker]
           env:
