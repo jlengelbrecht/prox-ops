@@ -4,7 +4,7 @@ kind: StatefulSet
 metadata:
   name: wazuh-core
   annotations:
-    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager
+    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp
 spec:
   serviceName: wazuh
   replicas: 1
@@ -24,16 +24,37 @@ spec:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
-      containers:
-        - name: indexer
-          # Wazuh 4.14.11. Update the three images and run the smoke test together.
-          image: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:643ee13cf892d8c460d1e8c14f3d71ee43725f6e3c7ab00aa17f267ffe228fde
+      initContainers:
+        - name: security-sync
+          image: &indexerImage docker.io/wazuh/wazuh-indexer:4.14.11@sha256:643ee13cf892d8c460d1e8c14f3d71ee43725f6e3c7ab00aa17f267ffe228fde
           securityContext: &nonroot
             runAsNonRoot: true
             runAsUser: 1000
             runAsGroup: 1000
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: "1", memory: 2Gi}
+            limits: {memory: 4Gi}
+          env:
+            - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
+          command: [/bin/bash, /run/config/sync.sh]
+          volumeMounts:
+            - {name: index, mountPath: /var/lib/wazuh-indexer}
+            - {name: config, mountPath: /run/config, readOnly: true}
+            - {name: admin, mountPath: /run/admin, readOnly: true}
+            - {name: sync-tls, mountPath: /run/sync, readOnly: true}
+            - {name: idp, mountPath: /run/idp, readOnly: true}
+            - {name: indexer-tls, mountPath: /usr/share/wazuh-indexer/config/certs, readOnly: true}
+            - name: hashes
+              subPath: internal_users.yml
+              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/internal_users.yml
+              readOnly: true
+      containers:
+        - name: indexer
+          # Wazuh 4.14.11. Update the three images and run the smoke test together.
+          image: *indexerImage
+          securityContext: *nonroot
           resources:
             requests: {cpu: "1", memory: 2Gi}
             limits: {memory: 4Gi}
@@ -48,6 +69,10 @@ spec:
               exec /entrypoint.sh opensearchwrapper
           volumeMounts:
             - {name: index, mountPath: /var/lib/wazuh-indexer}
+            - name: idp
+              subPath: authentik.xml
+              mountPath: /usr/share/wazuh-indexer/config/authentik.xml
+              readOnly: true
             - {name: config, subPath: writer.yml, mountPath: /run/writer.yml, readOnly: true}
             - name: config
               subPath: opensearch.yml
@@ -93,6 +118,7 @@ spec:
               valueFrom:
                 secretKeyRef: {name: wazuh-core-bootstrap, key: api}
           volumeMounts:
+            - {name: config, subPath: manager-rbac.py, mountPath: /run/manager-rbac.py, readOnly: true}
             - {name: manager-tls, mountPath: /run/manager-tls, readOnly: true}
             - {name: ca, subPath: ca.crt, mountPath: /etc/ssl/root-ca.pem, readOnly: true}
             - {name: config, subPath: prepare-input.sh, mountPath: /entrypoint-scripts/10-input.sh, readOnly: true}
@@ -107,6 +133,10 @@ spec:
             - {name: state, subPath: logs, mountPath: /var/ossec/logs}
             - {name: state, subPath: queue, mountPath: /var/ossec/queue}
             - {name: state, subPath: filebeat, mountPath: /var/lib/filebeat}
+          lifecycle:
+            postStart:
+              exec:
+                command: [/var/ossec/framework/python/bin/python3, /run/manager-rbac.py]
           # The s6 supervisor can stay alive after the Wazuh daemons exit.
           # Give first boot five minutes. Never restart on indexer connectivity.
           startupProbe:
@@ -150,6 +180,7 @@ spec:
             - name: DASHBOARD_PASSWORD
               valueFrom:
                 secretKeyRef: {name: wazuh-core-bootstrap, key: dashboard}
+            - {name: RUN_AS, value: "true"}
             - {name: WAZUH_API_URL, value: "https://127.0.0.1"}
             - {name: NODE_EXTRA_CA_CERTS, value: /run/tls/ca.crt}
             - {name: API_USERNAME, value: wazuh-wui}
@@ -170,6 +201,12 @@ spec:
       volumes:
         - name: config
           configMap: {name: wazuh-config}
+        - name: admin
+          secret: {secretName: wazuh-admin, defaultMode: 0440}
+        - name: sync-tls
+          secret: {secretName: wazuh-core-sync, defaultMode: 0440}
+        - name: idp
+          secret: {secretName: wazuh-idp, defaultMode: 0440}
         - name: hashes
           secret:
             secretName: wazuh-core-bootstrap

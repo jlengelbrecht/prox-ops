@@ -1,0 +1,17 @@
+http_enabled: true
+transport_enabled: false
+order: 1
+http_authenticator:
+  type: saml
+  challenge: true
+  config:
+    idp:
+      metadata_file: authentik.xml
+      entity_id: https://authentik.homelab0.org/application/saml/wazuh-sso/metadata/
+    sp:
+      forceAuthn: false
+      entity_id: https://wazuh.homelab0.org/
+    kibana_url: https://wazuh.homelab0.org
+    roles_key: Roles
+authentication_backend:
+  type: noop

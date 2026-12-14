@@ -48,9 +48,12 @@ class Pilot(unittest.TestCase):
         self.assertEqual((policy["ingress"], policy["egress"]), ([], []))
         self.assertFalse(self.pod["automountServiceAccountToken"])
         self.assertFalse(self.pod.get("hostNetwork"))
-        self.assertFalse(self.pod.get("initContainers"))
+        init, = self.pod["initContainers"]
+        self.assertEqual(init["name"], "security-sync")
+        self.assertTrue(init["securityContext"]["runAsNonRoot"])
+        self.assertEqual(init["securityContext"]["capabilities"]["drop"], ["ALL"])
         self.assertFalse(any("hostPath" in v for v in self.pod["volumes"]))
-        for c in self.pod["containers"]:
+        for c in self.pod["containers"] + [init]:
             self.assertRegex(c["image"], r"@sha256:[0-9a-f]{64}$")
             self.assertFalse(c["securityContext"]["allowPrivilegeEscalation"])
             self.assertFalse(c["securityContext"].get("privileged"))
@@ -66,13 +69,33 @@ class Pilot(unittest.TestCase):
         self.assertFalse(any("persistentVolumeClaim" in v for v in self.pod["volumes"]))
         names = {v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
-                                 "wazuh-core-dashboard", "wazuh-core-bootstrap"})
+                                 "wazuh-core-dashboard", "wazuh-core-bootstrap", "wazuh-idp",
+                                 "wazuh-admin", "wazuh-core-sync"})
         self.assertEqual(self.secrets["wazuh-core-bootstrap"]["target"]["name"],
                          "wazuh-core-bootstrap")
         for c in self.pod["containers"]:
             for env in c["env"]:
                 if "valueFrom" in env:
                     self.assertEqual(env["valueFrom"]["secretKeyRef"]["name"], "wazuh-core-bootstrap")
+
+    def test_sync_identity_is_offline_only(self):
+        init, = self.pod["initContainers"]
+        indexer = next(c for c in self.pod["containers"] if c["name"] == "indexer")
+        self.assertEqual(init["image"], indexer["image"])
+        self.assertEqual(init["command"], ["/bin/bash", "/run/config/sync.sh"])
+        secrets = {v["name"]: v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
+        isolated = {v for v, name in secrets.items() if name in ("wazuh-admin", "wazuh-core-sync")}
+        self.assertEqual({m["name"] for m in init["volumeMounts"] if m.get("readOnly")} & isolated, isolated)
+        for c in self.pod["containers"]:
+            self.assertTrue(isolated.isdisjoint(m["name"] for m in c["volumeMounts"]))
+        config = self.resources["ConfigMap"]["data"]
+        self.assertNotIn("admin_dn", config["opensearch.yml"])
+        self.assertIn("CN=wazuh-sync", config["sync.sh"])
+        self.assertNotIn("-nhnv", config["sync.sh"])
+        self.assertIn('securityadmin -backup', config["sync.sh"])
+        watched = self.resources["StatefulSet"]["metadata"]["annotations"]["secret.reloader.stakater.com/reload"]
+        self.assertTrue({"wazuh-admin", "wazuh-idp"} <= set(watched.split(",")))
+        self.assertNotIn("wazuh-core-sync", watched)
 
     def test_only_filebeat_receives_shipper_settings(self):
         manager = next(c for c in self.pod["containers"] if c["name"] == "manager")

@@ -14,3 +14,7 @@ opensearch_security.cookie.ttl: 900000
 opensearch_security.session.ttl: 900000
 opensearch_security.session.keepalive: true
 uiSettings.overrides.defaultRoute: /app/wz-home
+opensearch_security.auth.multiple_auth_enabled: true
+opensearch_security.auth.type: ["basicauth", "saml"]
+opensearch_security.ui.saml.login.buttonname: Sign in with Authentik
+server.xsrf.allowlist: ["/_opendistro/_security/saml/acs"]
