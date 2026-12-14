@@ -91,3 +91,37 @@ class Counts(unittest.TestCase):
         env = oc["Deployment", "open-connector"]["template"]["spec"]["containers"][0]["env"]
         self.assertIn("wazuh-read-mcp", next(e["value"] for e in env
                                            if e["name"] == "OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS").split(","))
+
+    def test_real_tool_inventory(self):
+        # Check each image update against the actual MCP server with no external network.
+        pod = render(APP)["Deployment", "wazuh-read-mcp"]["template"]["spec"]
+        gen = pod["containers"][0]
+        env = [arg for e in gen["env"] for arg in ("-e", f"{e['name']}={e['value']}")]
+        script = """
+from fastapi.testclient import TestClient
+from wazuh_mcp_server.server import app
+
+with TestClient(app, base_url="http://127.0.0.1:3000") as client:
+    headers = {"Accept": "application/json, text/event-stream"}
+    def call(method, params):
+        body = {"jsonrpc": "2.0", "method": method, "params": params}
+        if not method.startswith("notifications/"):
+            body["id"] = 1
+        response = client.post("/mcp", json=body, headers=headers)
+        response.raise_for_status()
+        if method == "initialize":
+            headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
+            headers["MCP-Protocol-Version"] = response.json()["result"]["protocolVersion"]
+        if response.content:
+            return response.json()["result"]
+    call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                        "clientInfo": {"name": "smoke", "version": "1"}})
+    call("notifications/initialized", {})
+    tools = call("tools/list", {})["tools"]
+    assert [t["name"] for t in tools] == ["get_alerts_aggregated"]
+    assert tools[0]["annotations"]["readOnlyHint"] is True
+    assert call("tools/call", {"name": "get_wazuh_alerts", "arguments": {}})["isError"]
+"""
+        subprocess.run(["podman", "run", "--rm", "-i", "--network", "none", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", "--read-only", *env, gen["image"], "python", "-"],
+                       input=script, text=True, check=True, timeout=90)
