@@ -18,3 +18,7 @@ configMapGenerator:
       - api.yml
       - prepare-input.sh
       - kubernetes_rules.xml
+      - manager-rbac.py
+      - sync.sh
+      - SecuritySync.java
+      - saml.yml

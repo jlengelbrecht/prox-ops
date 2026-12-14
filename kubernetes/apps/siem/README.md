@@ -15,7 +15,7 @@ They share Kubernetes and storage failure modes with Wazuh.
   These are pilot allocations. Daily index growth and snapshot size must
   be measured before agreeing a retention window.
 - Baseline admission allows the manager to start as root, change identity
-  and chroot. The other two containers run as UID 1000. No host namespaces,
+  and chroot. The init container, indexer and dashboard run as UID 1000. No host namespaces,
   host mounts, privileged sysctls, Kubernetes API token or cluster RBAC.
   The single-node indexer disables mmap. The three containers share one
   network trust boundary. The default deny policy blocks pod ingress and
@@ -43,10 +43,20 @@ They share Kubernetes and storage failure modes with Wazuh.
 ## Dashboard access
 
 Open **Monitoring → Wazuh** on Homepage or use [the internal dashboard](https://wazuh.homelab0.org).
-Sign in to Authentik with an account in `authentik Admins`, then sign in
-to Wazuh. Forward auth grants no Wazuh privileges. The callback prefix
-routes only to Authentik. The gateway rejects Authorization headers on
-both paths. Envoy verifies the pod certificate against the Wazuh CA.
+Sign in with an account in `authentik Admins`, then choose **Sign in with
+Authentik**. The gateway still enforces forward auth. The separate SAML
+application requires the same group and agent exclusion. It signs an
+`ak-<user ID>` subject and only the `wazuh-sso-operators` backend role.
+This grants OpenSearch `all_access` and Wazuh manager `administrator`.
+Group removal prevents fresh grants. Revoke active sessions separately
+for immediate offboarding. No automatic analyst or agent grant exists.
+
+Use local username `admin` with the Automation vault item
+`wazuh-core-bootstrap` for recovery. It works behind the gateway when
+SAML is unavailable. If Authentik itself is unavailable, use the authorized
+port forward below. The gateway rejects Authorization headers, routes the
+outpost callback only to Authentik and verifies dashboard TLS. Only the
+exact SAML assertion consumer path skips the dashboard XSRF check.
 
 The separate `wazuh-dashboard` Flux Kustomization waits for Authentik and
 the Wazuh core. To withdraw browser access remove that Kustomization
@@ -57,7 +67,9 @@ After rollout check that internal DNS follows `internal.homelab0.org`.
 If an unmanaged record already exists, reconcile only the Wazuh name
 with the internal DNS owner. Verify a signed-out browser starts Authentik
 login, an unauthorized account is denied and an admin still sees the
-native Wazuh login. Never publish the route through the external gateway.
+login selector. Verify SAML reaches Wazuh with the named subject, confirm
+manager and indexer administrator access and test local login in a separate
+browser session. Never publish the route through the external gateway.
 
 ## Verification
 
@@ -73,8 +85,9 @@ kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
-Expect three ready containers, four issued certificates, a synced
-ExternalSecret, two active bound claims and a verified TLS handshake. For an
+Expect a completed security-sync init container, three ready containers,
+five issued certificates, three synced ExternalSecrets, two active bound
+claims and a verified TLS handshake. For an
 approved end-to-end test, append a single synthetic line in the manager.
 
 ```sh
@@ -89,8 +102,7 @@ including in the index. No real permission change is necessary.
 For local diagnostics use an authorized session and `kubectl -n siem port-forward pod/wazuh-core-0 5601:5601`
 for the dashboard at `https://127.0.0.1:5601`. Verify the dashboard with the
 public CA certificate in a dedicated trust store. Keep the CA private key
-inside the cluster. Use the generated admin credential only for commissioning
-through an approved secret-handling path. Never print Secret contents in
+inside the cluster. Use the vault password only for recovery and verification. Never print Secret contents in
 logs or attach them to issues. Give analysts named read-only access before
 onboarding them.
 
@@ -101,6 +113,40 @@ Recreating the ExternalSecret preserves existing Secret data. Only the
 hashes are mounted in the indexer. Its security index persists accounts
 across restarts. Editing the seed file or regenerating the Secret will
 not rotate those accounts.
+
+### Local administrator and SAML reconciliation
+
+Change only the `password` field in Automation / `wazuh-core-bootstrap`.
+Use 32 random alphanumeric characters. The sync accepts 24–72 printable
+ASCII characters without spaces and permits symbols. This local account
+uses bcrypt. The separate manager API credential retains its own rules.
+The original Kubernetes bootstrap Secret's `admin` value is a seed only.
+
+External Secrets checks the password and public Authentik metadata every
+15 minutes. Changes restart this single pod, briefly interrupting access
+and Filebeat. The dedicated IdP signing key stays in security. Check the
+`authentik-wazuh-signing` Certificate and worker blueprint on renewal.
+Allow for propagation before testing. A stale descriptor can temporarily
+break SSO while the local login continues to work.
+
+Before serving traffic, the init container runs the pinned indexer on
+loopback against the retained index, trusts a separate client identity
+and backs up the current security documents to private temporary storage.
+It updates changed documents only, preserving unrelated accounts, roles
+and the exchange key. It checks the new login over verified TLS, then
+stops the private process. The serving indexer has no sync admin DN,
+client key or plaintext password. The manager startup hook binds the
+exact backend role via its local API. A conflicting rule blocks startup.
+
+Check ExternalSecret conditions and the init container's last completed
+step without dumping data. For a bad vault update, restore its previous
+field version and let reconciliation run again. For a failed rollout,
+repair the configuration and replace the failed pod after the template
+is corrected. A Git revert alone does not revert the persisted security
+index. Keep the descriptor mounted until the SAML domain has been removed
+using the maintenance process below. To retire SSO, disable the IdP grant,
+revoke sessions, remove the manager rule and indexer mapping, restore
+basic challenge and verify local login before removing the SAML files.
 
 ### Pilot replacement
 
@@ -113,7 +159,7 @@ the new one. Check the pod volume references and both claim identities
 before commissioning. If the replacement fails, stop the new workload
 through Flux and repair it in place. Do not roll back to the retired pod.
 
-### Indexer password rotation
+### Manual indexer service account maintenance
 
 Use the bundled [securityadmin.sh](https://docs.opensearch.org/latest/security/configuration/security-admin/)
 during an approved maintenance window. Expect a brief interruption to
@@ -122,7 +168,7 @@ Filebeat and dashboard access. Rehearse on an isolated restore first.
 1. Stage a separately named immutable Secret. Keep the current Secret,
    PVCs and client references intact. Preserve the manager API password
    for this operation. Its rotation is separate from indexer passwords.
-2. The pilot has no standing admin certificate. A temporary reviewed Flux
+2. The serving indexer has no admin DN. A temporary reviewed Flux
    change must authorize the exact DN of a dedicated short-lived client
    certificate under `plugins.security.authcz.admin_dn` and restart the
    indexer. Use the trusted CA, a separate key and a protected maintenance
@@ -132,7 +178,7 @@ Filebeat and dashboard access. Rehearse on an isolated restore first.
    name `wazuh` and verified TLS (`-cacert`, `-cert`, `-key`). Protect the
    backup outside the pod. Start with its current internal user database.
    Replace only the intended bcrypt hashes for `shipper`, `kibanaserver`
-   (Secret key `dashboard`) and, if rotating it, `admin`. Keep every other
+   (Secret key `dashboard`). Leave `admin` under vault control. Keep every other
    user, role mapping and reserved flag. Do not commit hashes or passwords.
 4. With the same connection settings apply just that database using
    `securityadmin.sh -f <updated-internal-users.yml> -t internalusers`.
@@ -148,7 +194,8 @@ Filebeat and dashboard access. Rehearse on an isolated restore first.
 
 ### Certificates and rollback
 
-Reloader restarts the pod after leaf certificate renewal.
+Reloader watches the three serving certificates. The init-only client
+certificate renews independently without forcing a restart.
 Reissue all leaves together during a CA rollover and verify all three probes.
 
 Set replicas to zero through Flux to stop the pilot. The namespace is protected

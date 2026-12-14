@@ -155,3 +155,24 @@ class Dashboard(unittest.TestCase):
         self.assertNotIn(secret, str(release["server"]))
         self.assertNotIn(secret, str(release["global"]))
         self.assertNotIn(secret, str(self.core))
+
+    def test_saml_and_local_recovery(self):
+        config = next(o["data"] for (k, _), o in self.core.items() if k == "ConfigMap")
+        ui = yaml.safe_load(config["opensearch_dashboards.yml"])
+        self.assertTrue(ui["opensearch_security.auth.multiple_auth_enabled"])
+        self.assertCountEqual(ui["opensearch_security.auth.type"], ["basicauth", "saml"])
+        blueprint = self.auth["ConfigMap", "authentik-wazuh"]["data"]["wazuh-saml.yaml"]
+        entries = yaml.load(blueprint, Loader=BlueprintLoader)["entries"]
+        provider = next(e["attrs"] for e in entries if e.get("id") == "provider-wazuh-sso")
+        self.assertEqual(ui["server.xsrf.allowlist"], [provider["acs_url"].removeprefix("https://" + HOST)])
+        settings = yaml.safe_load(config["saml.yml"])["http_authenticator"]["config"]
+        self.assertEqual(settings["sp"]["entity_id"], provider["audience"])
+        self.assertFalse(settings["sp"]["forceAuthn"])
+        self.assertEqual(settings["idp"]["entity_id"], provider["issuer_override"])
+        store = self.core["SecretStore", "wazuh-idp"]["spec"]["provider"]["webhook"]
+        self.assertEqual(store["url"], settings["idp"]["entity_id"])
+        self.assertNotIn("exchange_key", settings)
+        mapping = next(e["attrs"] for e in entries if e.get("id") == "wazuh-roles")
+        self.assertEqual(settings["roles_key"], mapping["saml_name"])
+        for source in (mapping["expression"], config["manager-rbac.py"], config["SecuritySync.java"]):
+            self.assertIn("wazuh-sso-operators", source)
