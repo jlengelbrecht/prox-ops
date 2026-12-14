@@ -49,10 +49,29 @@ class SecuritySync {
         var users = read(dir.resolve("internal_users.yml"));
         var admin = child(users, "admin");
         String hash = (String) admin.get("hash");
+        // No cluster permissions, no writes, and no dashboard/manager login.
+        String reader = "mcp_audit_counts";
+        String secret = Files.readString(Path.of("/run/counts/password"));
+        if (!secret.matches("[A-Za-z0-9]{48}")) throw new IllegalArgumentException("Invalid reader key");
+        var definitions = read(dir.resolve("roles.yml"));
+        var scope = Map.of("index_patterns", List.of("wazuh-alerts-4.x-*"),
+                           "dls", "{\"terms\":{\"rule.id\":[\"100101\",\"100102\"]}}",
+                           "fls", List.of("timestamp", "rule.id"),
+                           "allowed_actions", List.of("indices:data/read/search*"));
+        var role = Map.of("reserved", true, "index_permissions", List.of(scope));
+        if (!role.equals(definitions.put(reader, role))) update(dir, "roles", definitions);
+
+        var existing = child(users, reader);
+        String oldHash = existing == null ? null : (String) existing.get("hash");
+        boolean rotate = oldHash == null || !BcryptFunction.getInstanceFromHash(oldHash).check(secret, oldHash);
+        var user = Map.of("reserved", true, "opendistro_security_roles", List.of(reader),
+                          "hash", rotate ? BcryptFunction.getInstance(12).hash(secret).getResult() : oldHash);
+        boolean changed = !user.equals(users.put(reader, user));
         if (!BcryptFunction.getInstanceFromHash(hash).check(password, hash)) {
             admin.put("hash", BcryptFunction.getInstance(12).hash(password).getResult());
-            update(dir, "internalusers", users);
+            changed = true;
         }
+        if (changed) update(dir, "internalusers", users);
 
         var mappings = read(dir.resolve("roles_mapping.yml"));
         var roles = (List<String>) child(mappings, "all_access").get("backend_roles");

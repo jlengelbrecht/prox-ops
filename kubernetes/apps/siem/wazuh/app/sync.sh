@@ -38,7 +38,7 @@ echo "Reading security configuration"
 securityadmin -backup "$work"
 echo "Preparing scoped security updates"
 sync_config "$work"
-for type in rolesmapping config internalusers; do
+for type in roles rolesmapping config internalusers; do
     if [[ -f "$work/$type.new.yml" ]]; then
         echo "Updating $type"
         securityadmin -f "$work/$type.new.yml" -t "$type"

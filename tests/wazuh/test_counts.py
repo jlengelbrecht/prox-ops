@@ -1,0 +1,148 @@
+"""Test both output minimization and the rendered MCP access boundary."""
+import importlib.util
+from pathlib import Path
+import ssl
+import subprocess
+import unittest
+from unittest.mock import MagicMock
+
+import yaml
+
+APPS = Path(__file__).resolve().parents[2] / "kubernetes/apps"
+APP = APPS / "siem/wazuh/app"
+spec = importlib.util.spec_from_file_location("counts", APP / "counts.py")
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+
+
+def render(path):
+    return {(o["kind"], o["metadata"]["name"]): o["spec"] for o in
+            yaml.safe_load_all(subprocess.check_output(["kustomize", "build", path])) if "spec" in o}
+
+
+def request(start="now-15m", end="now"):
+    return {"query": {"bool": {"must": [{"range": {"timestamp": {"gte": start, "lte": end}}}]}},
+            "size": 0, "aggs": {"by_rule": {"terms": {"size": 50}}}}
+
+
+class Counts(unittest.TestCase):
+    def test_build_fixed_queries(self):
+        body = request()
+        body["query"]["bool"]["must"].append({"script": "untrusted"})
+        body["aggs"]["private"] = {"top_hits": {}}
+        actual = adapter.query(body)
+        self.assertEqual(actual["size"], 0)
+        self.assertEqual(actual["query"]["bool"]["filter"], [
+            {"range": {"timestamp": {"gte": "now-15m", "lte": "now"}}},
+            {"terms": {"rule.id": ["100101", "100102"]}}])
+        self.assertEqual(actual["aggs"], {"by_rule": {"terms": {"field": "rule.id", "size": 2}}})
+        for bad in (request("now-5y"), request(end="now+1h"), request() | {"size": 1}):
+            with self.assertRaises(ValueError):
+                adapter.query(bad)
+
+    def test_partial_results_are_not_counts(self):
+        shard = {"total": 1, "successful": 1, "failed": 0}
+        buckets = [{"key": "100101", "doc_count": 2, "extra": "private"}]
+        data = {"timed_out": False, "_shards": shard, "hits": {"total": 2, "hits": ["private"]},
+                "aggregations": {"by_rule": {"buckets": buckets}}}
+        self.assertEqual(adapter.counts(data), {
+            "hits": {"total": {"value": 2, "relation": "eq"}},
+            "aggregations": {"by_rule": {"buckets": [{"key": "100101", "doc_count": 2}]}},
+        })
+        for change in ({"timed_out": True}, {"_shards": shard | {"failed": 1}},
+                       {"_shards": shard | {"total": 0}}, {"hits": {"total": 3}},
+                       {"hits": {"total": {"relation": "gte", "value": 2}}}):
+            with self.assertRaises(ValueError):
+                adapter.counts(data | change)
+        buckets[0]["key"] = "another-rule"
+        with self.assertRaises(ValueError):
+            adapter.counts(data)
+
+    def test_rendered_identity(self):
+        objects = render(APP)
+        pod = objects["Deployment", "wazuh-read-mcp"]["template"]["spec"]
+        self.assertFalse(pod["automountServiceAccountToken"])
+        gen, envoy = pod["containers"]
+        for c in [gen, envoy]:
+            self.assertRegex(c["image"], "@sha256:[0-9a-f]{64}$")
+            self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
+        env = {e["name"]: e["value"] for e in gen["env"]}
+        self.assertEqual(env["MCP_HOST"], "127.0.0.1")
+        self.assertEqual(env["AUTHLESS_ALLOW_WRITE"], "false")
+        self.assertEqual(env["WAZUH_TOOLSETS"], "alerts")
+        self.assertEqual(set(env["WAZUH_DISABLED_TOOLS"].split(",")), {
+            "get_wazuh_alerts", "get_wazuh_alert_summary", "analyze_alert_patterns", "search_security_events"})
+        self.assertEqual([v["name"] for v in gen["volumeMounts"]], ["temp"])
+        core = objects["StatefulSet", "wazuh-core"]["template"]["spec"]
+        readers = {c["name"] for c in core["containers"] + core["initContainers"]
+                   if any(v["name"] == "counts" for v in c["volumeMounts"])}
+        self.assertEqual(readers, {"security-sync", "audit-counts"})
+        server = next(c for c in core["containers"] if c["name"] == "audit-counts")
+        self.assertEqual({v["name"] for v in server["volumeMounts"]}, {"counts-code", "counts", "counts-tls"})
+
+    def test_only_open_connector(self):
+        objects = render(APP)
+        policy = objects["NetworkPolicy", "wazuh-read-mcp"]
+        self.assertEqual(policy["ingress"], [{"from": [{
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "mcp"}},
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "open-connector"}}}],
+            "ports": [{"port": 9090, "protocol": "TCP"}]}])
+        self.assertEqual({p["port"] for r in policy["egress"] for p in r["ports"]}, {53, 9443})
+        self.assertEqual(objects["Certificate", "wazuh-read-mcp"]["commonName"], "wazuh-read-mcp")
+        oc = render(APPS / "mcp/open-connector/app")
+        self.assertEqual(oc["Service", "wazuh-read-mcp"]["externalName"],
+                         "wazuh-read-mcp.siem.svc.cluster.local")
+        env = oc["Deployment", "open-connector"]["template"]["spec"]["containers"][0]["env"]
+        self.assertIn("wazuh-read-mcp", next(e["value"] for e in env
+                                           if e["name"] == "OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS").split(","))
+
+    def test_only_the_counts_client_can_send_queries(self):
+        server = adapter.Server(("127.0.0.1", 0), MagicMock(), bind_and_activate=False)
+        self.addCleanup(server.server_close)
+        server.context = MagicMock()
+        socket = MagicMock()
+        client = server.context.wrap_socket.return_value.__enter__.return_value
+        for name in ("wazuh-audit-reader", "wazuh-sync"):
+            client.getpeercert.return_value = {"subject": ((("commonName", name),),)}
+            with self.assertRaises(ssl.SSLError):
+                server.finish_request(socket, ("127.0.0.1", 1234))
+            server.RequestHandlerClass.assert_not_called()
+        client.getpeercert.return_value = {"subject": ((("commonName", "wazuh-read-mcp"),),)}
+        server.finish_request(socket, ("127.0.0.1", 1234))
+        server.RequestHandlerClass.assert_called_once_with(client, ("127.0.0.1", 1234), server)
+
+    def test_real_tool_inventory(self):
+        # Check each image update against the actual MCP server with no external network.
+        pod = render(APP)["Deployment", "wazuh-read-mcp"]["template"]["spec"]
+        gen = pod["containers"][0]
+        env = [arg for e in gen["env"] for arg in ("-e", f"{e['name']}={e['value']}")]
+        script = """
+from fastapi.testclient import TestClient
+from wazuh_mcp_server.server import app
+
+with TestClient(app, base_url="http://127.0.0.1:3000") as client:
+    headers = {"Accept": "application/json, text/event-stream"}
+    def call(method, params):
+        body = {"jsonrpc": "2.0", "method": method, "params": params}
+        if not method.startswith("notifications/"):
+            body["id"] = 1
+        response = client.post("/mcp", json=body, headers=headers)
+        response.raise_for_status()
+        if method == "initialize":
+            headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
+            headers["MCP-Protocol-Version"] = response.json()["result"]["protocolVersion"]
+        if response.content:
+            return response.json()["result"]
+    call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                        "clientInfo": {"name": "smoke", "version": "1"}})
+    call("notifications/initialized", {})
+    tools = call("tools/list", {})["tools"]
+    assert [t["name"] for t in tools] == ["get_alerts_aggregated"]
+    assert tools[0]["annotations"]["readOnlyHint"] is True
+    refusal = call("tools/call", {"name": "get_wazuh_alerts", "arguments": {}})
+    assert refusal["isError"] is True
+    assert "Tool 'get_wazuh_alerts' is disabled on this server" in refusal["content"][0]["text"]
+"""
+        subprocess.run(["podman", "run", "--rm", "-i", "--network", "none", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", "--read-only", *env, gen["image"], "python", "-"],
+                       input=script, text=True, check=True, timeout=90)
