@@ -118,15 +118,22 @@ class Dashboard(unittest.TestCase):
             {"group": ("Find", ["authentik_core.group", ["name", "authentik Admins"]]), "enabled": True},
             {"policy": ("KeyOf", "policy-deny-ungranted-ai-browser-test"), "enabled": True}])
 
-        sso = {e["id"]: e["attrs"] for e in apps if e.get("id") and "attrs" in e}
+        blueprint = self.auth["ConfigMap", "authentik-wazuh"]["data"]["wazuh-saml.yaml"]
+        entries_sso = yaml.load(blueprint, Loader=BlueprintLoader)["entries"]
+        sso = {e["id"]: e["attrs"] for e in entries_sso if e.get("id") and "attrs" in e}
         self.assertEqual(sso["app-wazuh-sso"]["policy_engine_mode"], "all")
         self.assertEqual(sso["app-wazuh-sso"]["provider"], ("KeyOf", "provider-wazuh-sso"))
         saml_target = ("Find", ["authentik_core.application", ["slug", "wazuh-sso"]])
-        self.assertCountEqual([e["attrs"] for e in apps if e.get("identifiers", {}).get("target") == saml_target],
-                              bindings)
+        self.assertCountEqual([e["attrs"] for e in entries_sso
+                               if e.get("identifiers", {}).get("target") == saml_target], [
+            {"group": ("Find", ["authentik_core.group", ["name", "authentik Admins"]]), "enabled": True},
+            {"policy": ("Find", ["authentik_policies_expression.expressionpolicy",
+                                 ["name", "deny-ungranted-ai-browser-test"]]), "enabled": True}])
         saml = sso["provider-wazuh-sso"]
         self.assertEqual(saml["audience"], "https://" + HOST + "/")
         self.assertEqual(saml["acs_url"], saml["audience"] + "_opendistro/_security/saml/acs")
+        self.assertEqual(saml["signing_kp"], ("KeyOf", "wazuh-signer"))
+        self.assertEqual(sso["wazuh-signer"]["key_data"], ("Env", "WAZUH_SAML_KEY"))
         self.assertTrue(saml["sign_response"] and saml["sign_assertion"])
         self.assertEqual(saml["name_id_mapping"], ("KeyOf", "wazuh-subject"))
         self.assertEqual(saml["property_mappings"], [("KeyOf", "wazuh-roles")])
