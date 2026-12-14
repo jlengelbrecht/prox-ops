@@ -106,6 +106,8 @@ spec:
       interval: 1m
       rules:
         # Catch the first nonzero sample of a new series as well as increments.
+        # Match the workload pod across agent replacements. A restarted agent
+        # inventories existing processes, including long-running su processes.
         # Keep paths, arguments and per-process labels out of notifications.
         - alert: TetragonPrivilegeEscalation
           expr: |
@@ -113,7 +115,7 @@ spec:
               increase(tetragon_events_total{job="tetragon",namespace=~"media|iot|downloads",type="PROCESS_EXEC",binary=~"(.*/)?(sudo|su)"}[10m]) > 0
               or
               (tetragon_events_total{job="tetragon",namespace=~"media|iot|downloads",type="PROCESS_EXEC",binary=~"(.*/)?(sudo|su)"} > 0
-                unless tetragon_events_total{job="tetragon",namespace=~"media|iot|downloads",type="PROCESS_EXEC",binary=~"(.*/)?(sudo|su)"} offset 10m)
+                unless on (namespace, workload, pod, binary, node) tetragon_events_total{job="tetragon",namespace=~"media|iot|downloads",type="PROCESS_EXEC",binary=~"(.*/)?(sudo|su)"} offset 10m)
             ) > 0
           labels:
             severity: warning

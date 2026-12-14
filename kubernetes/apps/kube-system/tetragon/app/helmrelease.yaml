@@ -6,6 +6,23 @@ metadata:
   namespace: kube-system
 spec:
   interval: 30m
+  # A powered-off worker retains its DaemonSet slot, potentially with a
+  # terminating old pod. Require the current generation and at most one
+  # unavailable slot. Reject a stale revision when all pods are available.
+  # Remove this maintenance allowance once the worker returns.
+  healthCheckExprs:
+    - apiVersion: apps/v1
+      kind: DaemonSet
+      current: >-
+        metadata.name == "tetragon" &&
+        status.observedGeneration == metadata.generation &&
+        status.desiredNumberScheduled > 0 &&
+        status.currentNumberScheduled == status.desiredNumberScheduled &&
+        status.numberMisscheduled == 0 &&
+        status.numberReady > 0 &&
+        status.numberReady >= status.desiredNumberScheduled - 1 &&
+        status.numberAvailable >= status.desiredNumberScheduled - 1 &&
+        status.updatedNumberScheduled >= status.numberReady
   timeout: 15m
   chart:
     spec:
