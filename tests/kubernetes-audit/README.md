@@ -2,6 +2,8 @@
 
 The control-plane DaemonSet reads the active API server audit file through a dedicated read-only mount. It runs as the existing directory owner with no service account token or API permissions. The separate pod-log collector retains its original configuration. Apply the two network policies before starting any reader. The validation label gets no ingress or egress. Keep it separate from the collector instance label and check for overlapping allow policies.
 
+Use the same hostPath declaration as the Talos API server. The separate kubelet filesystem view reported the existing directory missing with `type: Directory`. With the API server’s empty type, isolated UID 65534 readers opened the active file read-only on all three control planes. Keep the mount scoped to this exact directory. When platform versions change, recheck ownership and readability before rollout.
+
 ## What reaches Loki
 
 The audit stream in tenant 1 has only `job="kubernetes-audit"` and `node_name` labels. A new JSON line records the audit ID, stage, verb, response code, namespace, resource, subresource, API group and a pseudonymous hash of the actor. The timestamp comes from the audit stage. The fixed hash is linkable and guessable. Limit access to authorized readers. No request or response bodies, URI, object name, command arguments, user agent, headers or arbitrary annotations are included.

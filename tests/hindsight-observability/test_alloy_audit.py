@@ -71,7 +71,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(spec["serviceAccountName"], self.docs["ServiceAccount"]["metadata"]["name"])
         self.assertEqual(spec["nodeSelector"], {"node-role.kubernetes.io/control-plane": ""})
         self.assertEqual([v["hostPath"] for v in spec["volumes"] if "hostPath" in v],
-                         [{"path": "/var/log/audit/kube", "type": "Directory"}])
+                         [{"path": "/var/log/audit/kube", "type": ""}])
         container, = spec["containers"]
         self.assertFalse(spec.get("initContainers"))
         self.assertIn({"name": "audit", "mountPath": "/audit", "readOnly": True}, container["volumeMounts"])

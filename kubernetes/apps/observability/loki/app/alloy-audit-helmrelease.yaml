@@ -47,8 +47,10 @@ spec:
         extra:
           - name: audit
             hostPath:
+              # Match the Talos API server mount. The runtime sees this
+              # directory but the kubelet's separate filesystem view does not.
               path: /var/log/audit/kube
-              type: Directory
+              type: ""
           - name: positions
             emptyDir:
               sizeLimit: 16Mi
