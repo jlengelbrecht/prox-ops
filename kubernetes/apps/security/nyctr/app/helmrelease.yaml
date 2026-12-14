@@ -156,7 +156,7 @@ spec:
 
     # Setup chooses the model alias and /v1 endpoint. Only this HTTPS origin
     # may receive this dedicated key; no default model or paid fallback.
-    # Provision Automation/nyctr-model/api-key before merging (see operations).
+    # Key: Automation/nyctr-model/api-key (see docs/operations/nyctr-self-service.md).
     assistant:
       hosts:
         - https://ai-api.homelab0.org

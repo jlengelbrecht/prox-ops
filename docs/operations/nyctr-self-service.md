@@ -5,24 +5,22 @@ NextDNS changes and the existing HTTPS model gateway, and adds registration
 lookup egress. The owner decides when to merge and which console rules to enable.
 It does not save a model, enable recognition, or change stored access rules.
 
-## Credential prerequisite: keep the PR in draft
+## Credential prerequisite
 
-Before merge, an operator must provision a dedicated Nyctr LiteLLM virtual key
-and store it in the existing Connect store's **Automation** vault, item
-**nyctr-model**, field **api-key** (`op://Automation/nyctr-model/api-key`).
-Restrict that key to the administrator's chosen, existing chat-completions
-subscription alias, with no metered fallback. Use existing subscription capacity;
-do not grant new paid inference, quota, funds, or wildcard model access. Never
-reuse the gateway master key, a source credential, or another application's key.
-This change creates neither the external key nor the 1Password item.
+Nyctr uses its own LiteLLM virtual key, stored in the Connect store's
+**Automation** vault, item **nyctr-model**, field **api-key**
+(`op://Automation/nyctr-model/api-key`). The owner provisioned it on
+2026-12-13, restricted to the `chatgpt-gpt-6-luna` subscription alias with no
+metered fallback. When rotating it, keep the same scope: one existing
+chat-completions subscription alias, no new paid inference, quota, funds or
+wildcard model access. Never reuse the gateway master key, a source credential
+or another application's key. This repository creates neither the external key
+nor the 1Password item.
 
 The reference is ExternalSecret `security/nyctr-model`, target Secret
 `security/nyctr-model`, key `api-key`, exposed only as
 `NYCTR_MODEL_SECRET_LITELLM`. It uses `onepassword-connect` with hourly refresh
-and the existing reloader annotation. The service account used for the metadata
-audit could read only AI-Access: no Nyctr item appeared among relevant titles,
-and the existing `nyctr` item could not be read. That does not prove absence
-in Automation. Provisioning there and key scope remain unverified.
+and the existing reloader annotation.
 The nonoptional Secret reference prevents a new pod from starting without it.
 Before merge, review existing stored rules and tier states: the new provider
 permission can let an already-enabled rule act on the next request or collection.
@@ -31,7 +29,7 @@ effect until an administrator saves a schedule; zero does not disable collection
 
 ## Administrator handoff
 
-After the prerequisite is confirmed and the owner merges through normal GitOps,
+After the owner merges through normal GitOps,
 check that the model ExternalSecret is Ready and the workload is healthy using
 normal operator procedures. Do not expose secret bytes to verify delivery.
 In **Setup, This installation, Model**, enter:
