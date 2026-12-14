@@ -10,4 +10,5 @@ resources:
   - ./alloy-audit-helmrelease.yaml
   - ./audit-alerts.yaml
   - ./alloy-rbac.yaml
+  - ./audit-networkpolicy.yaml
   - ./upgrade-snapshots.yaml
