@@ -4,6 +4,7 @@ import re
 import subprocess
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 import yaml
 
@@ -41,6 +42,19 @@ class Pilot(unittest.TestCase):
             for env in c["env"]:
                 if "PASSWORD" in env["name"]:
                     self.assertNotEqual(env["valueFrom"]["secretKeyRef"]["key"], "admin")
+
+    def test_only_filebeat_receives_shipper_settings(self):
+        manager = next(c for c in self.pod["containers"] if c["name"] == "manager")
+        env = {e["name"]: e for e in manager["env"]}
+        self.assertNotIn("INDEXER_PASSWORD", env)
+        self.assertEqual(env["FILEBEAT_PASSWORD"]["valueFrom"]["secretKeyRef"]["key"], "shipper")
+        self.assertEqual(env["INDEXER_URL"]["value"], "https://127.0.0.1:9200")
+        self.assertEqual(env["FILEBEAT_SSL_VERIFICATION_MODE"]["value"], "full")
+        config = self.resources["ConfigMap"]["data"]
+        self.assertIn("${FILEBEAT_PASSWORD:?", config["prepare-input.sh"])
+        indexer = ElementTree.fromstring(config["ossec.conf"]).find("indexer")
+        self.assertEqual(indexer.findtext("enabled"), "no")
+        self.assertEqual(indexer.findtext("hosts/host"), "https://127.0.0.1:1")
 
     def test_manager_recovery_does_not_depend_on_indexer(self):
         manager = next(c for c in self.pod["containers"] if c["name"] == "manager")

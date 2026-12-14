@@ -26,9 +26,15 @@ They share Kubernetes and storage failure modes with Wazuh.
   successful response alone cannot establish a persisted change. Neither
   rule identifies a person or triggers containment.
 - Filebeat loads templates and pipelines and writes alert indices. The
-  manager's inventory connector is disabled. Wazuh 4.14.11 can still report
-  startup warnings for the unused inventory indices. Validate alert
-  delivery independently. Investigate any Filebeat output errors.
+  manager's inventory connector is disabled. Wazuh 4.14.11 still starts
+  its inventory harvester. The unused TLS endpoint on loopback port 1
+  prevents it from contacting the indexer. Keep that port unused. Expect
+  inventory initialization warnings until inventory is configured.
+  Filebeat resolves its own password at runtime. Avoid the image's
+  INDEXER_PASSWORD variable, which also populates the manager keystore.
+  Validate alert delivery independently. Investigate any Filebeat output
+  errors or non-TLS traffic. Check counts only, since transport errors
+  can contain sensitive request data.
 - Review the [upstream deployment](https://documentation.wazuh.com/current/deployment-options/deploying-with-kubernetes/kubernetes-deployment.html)
   and [single-node settings](https://github.com/wazuh/wazuh-docker/tree/v4.14.11/single-node)
   together when updating the three image digests.

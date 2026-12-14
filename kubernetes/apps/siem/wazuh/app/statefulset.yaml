@@ -83,7 +83,7 @@ spec:
           env:
             - {name: INDEXER_URL, value: "https://127.0.0.1:9200"}
             - {name: INDEXER_USERNAME, value: shipper}
-            - name: INDEXER_PASSWORD
+            - name: FILEBEAT_PASSWORD
               valueFrom:
                 secretKeyRef: {name: wazuh-bootstrap, key: shipper}
             - {name: FILEBEAT_SSL_VERIFICATION_MODE, value: full}
