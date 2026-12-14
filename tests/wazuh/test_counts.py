@@ -1,8 +1,10 @@
 """Test both output minimization and the rendered MCP access boundary."""
 import importlib.util
 from pathlib import Path
+import ssl
 import subprocess
 import unittest
+from unittest.mock import MagicMock
 
 import yaml
 
@@ -93,6 +95,21 @@ class Counts(unittest.TestCase):
         env = oc["Deployment", "open-connector"]["template"]["spec"]["containers"][0]["env"]
         self.assertIn("wazuh-read-mcp", next(e["value"] for e in env
                                            if e["name"] == "OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS").split(","))
+
+    def test_only_the_counts_client_can_send_queries(self):
+        server = adapter.Server(("127.0.0.1", 0), MagicMock(), bind_and_activate=False)
+        self.addCleanup(server.server_close)
+        server.context = MagicMock()
+        socket = MagicMock()
+        client = server.context.wrap_socket.return_value.__enter__.return_value
+        for name in ("wazuh-audit-reader", "wazuh-sync"):
+            client.getpeercert.return_value = {"subject": ((("commonName", name),),)}
+            with self.assertRaises(ssl.SSLError):
+                server.finish_request(socket, ("127.0.0.1", 1234))
+            server.RequestHandlerClass.assert_not_called()
+        client.getpeercert.return_value = {"subject": ((("commonName", "wazuh-read-mcp"),),)}
+        server.finish_request(socket, ("127.0.0.1", 1234))
+        server.RequestHandlerClass.assert_called_once_with(client, ("127.0.0.1", 1234), server)
 
     def test_real_tool_inventory(self):
         # Check each image update against the actual MCP server with no external network.
