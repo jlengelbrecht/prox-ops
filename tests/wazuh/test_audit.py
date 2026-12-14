@@ -127,6 +127,15 @@ class Delivery(unittest.TestCase):
                     audit.poll()
                 self.assertEqual([c.args[0] for c in send.call_args_list], ["binding", "denial"])
 
+    def test_failed_poll_preserves_last_success(self):
+        with patch.object(audit, "poll", side_effect=[None, ValueError("overflow")]), \
+                patch.object(audit, "Path") as marker, \
+                patch.object(audit.time, "sleep", side_effect=[None, StopIteration]):
+            with self.assertRaises(StopIteration):
+                audit.run_reader()
+            marker.assert_called_once_with("/health/delivered")
+            marker.return_value.touch.assert_called_once_with()
+
     def test_rendered_boundaries(self):
         docs = yaml.safe_load_all(subprocess.check_output(["kustomize", "build", APP]))
         data = {(o["kind"], o["metadata"]["name"]): o["spec"] for o in docs if "spec" in o}

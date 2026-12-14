@@ -64,22 +64,27 @@ access to other manager files or credentials. Neither component logs event
 payloads. The app logs aggregate delivery counters only.
 
 - An empty query still checks the receiver. Readiness requires a successful
-  round trip in the last 105 seconds. The delivery alert fires after two
+  round trip for both queries in the last 105 seconds. A failed poll leaves
+  the last success time unchanged. Before the first success the reader
+  remains unready. The delivery alert fires after two
   minutes unavailable. Existing Alloy alerts monitor upstream freshness
   independently. Storage warnings start at 30% free. Escalate to the
   operator before the generic PVC alerts at 85% and 95% usage.
 - Separate queries fetch up to 200 accepted binding mutations first and
   then 800 denials per poll. Independent six-minute limits reserve 500 IDs
   for mutations and 2,000 for denials. Invalid input, overflow or a failed
-  write degrades readiness. Both queries still run. The receiver keeps
-  the records that fit and retries deduplicate them. It retains one prior 4 MiB file
+  write fails that poll. Both queries still run. The receiver keeps the
+  records that fit and deduplicates retries. It retains one prior 4 MiB file
   generation, plus a final batch of at most 1 MiB per file. Recent IDs
   survive receiver restarts. An acknowledged append is not an index receipt.
   A crash, clock skew or prolonged collector outage can cause gaps or
   duplicates. Wazuh retries available input from its local bookmark.
 - Use `kubectl -n siem logs deploy/wazuh-audit-reader --tail=10` to check
-  matched, written and rejected counts. Check Filebeat and the dashboard
-  separately. On an outage longer than the replay window, reconcile IDs
+  matched, written and rejected counts. A single failed poll can recover
+  before readiness changes. To find transient failures across pod restarts,
+  search the retained Alloy pod logs in Loki over the incident window with
+  `{namespace="siem", container="reader", pod=~"wazuh-audit-reader-.+"} |= "audit window incomplete"`.
+  Check Filebeat and the dashboard separately. On an outage longer than the replay window, reconcile IDs
   with Loki during its 14-day retention. No historical bulk import runs.
   Never generate a real authorization failure to test ingestion.
 - To pause, scale only the reader to zero through Flux. The delivery alert
