@@ -1,0 +1,37 @@
+---
+# ESO fetches the public descriptor over verified HTTPS. No Wazuh pod egress.
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: wazuh-idp
+spec:
+  provider:
+    webhook:
+      url: https://authentik.homelab0.org/application/saml/wazuh-sso/metadata/
+      method: GET
+      timeout: 10s
+      result: {}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: wazuh-idp
+spec:
+  refreshPolicy: Periodic
+  refreshInterval: 15m
+  secretStoreRef: {kind: SecretStore, name: wazuh-idp}
+  target:
+    name: wazuh-idp
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      data:
+        authentik.xml: |-
+          {{- if not (and (contains "entityID=\"https://authentik.homelab0.org/application/saml/wazuh-sso/metadata/\"" .metadata) (contains "X509Certificate" .metadata) (contains "SingleSignOnService" .metadata)) -}}
+          {{- fail "Unexpected Wazuh SAML descriptor" -}}
+          {{- end -}}
+          {{ .metadata }}
+  data:
+    - secretKey: metadata
+      remoteRef: {key: wazuh-sso}

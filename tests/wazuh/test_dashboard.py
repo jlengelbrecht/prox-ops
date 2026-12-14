@@ -134,7 +134,24 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(saml["acs_url"], saml["audience"] + "_opendistro/_security/saml/acs")
         self.assertEqual(saml["signing_kp"], ("KeyOf", "wazuh-signer"))
         self.assertEqual(sso["wazuh-signer"]["key_data"], ("Env", "WAZUH_SAML_KEY"))
+        self.assertEqual(sso["wazuh-signer"]["certificate_data"], ("Env", "WAZUH_SAML_CERT"))
         self.assertTrue(saml["sign_response"] and saml["sign_assertion"])
         self.assertEqual(saml["name_id_mapping"], ("KeyOf", "wazuh-subject"))
         self.assertEqual(saml["property_mappings"], [("KeyOf", "wazuh-roles")])
         self.assertEqual(sso["wazuh-roles"]["saml_name"], "Roles")
+
+    def test_signing_key_stays_with_authentik_worker(self):
+        release = self.auth["HelmRelease", "authentik"]["spec"]["values"]
+        cert = self.auth["Certificate", "authentik-wazuh-signing"]["spec"]
+        secret = cert["secretName"]
+        self.assertEqual(cert["usages"], ["digital signature"])
+        self.assertEqual(cert["privateKey"]["rotationPolicy"], "Always")
+        self.assertIn("authentik-wazuh", release["blueprints"]["configMaps"])
+        worker = release["worker"]
+        env = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in worker["env"] if "valueFrom" in e}
+        for name, key in (("WAZUH_SAML_KEY", "tls.key"), ("WAZUH_SAML_CERT", "tls.crt")):
+            self.assertEqual(env[name], {"name": secret, "key": key, "optional": True})
+        self.assertIn(secret, worker["deploymentAnnotations"]["secret.reloader.stakater.com/reload"].split(","))
+        self.assertNotIn(secret, str(release["server"]))
+        self.assertNotIn(secret, str(release["global"]))
+        self.assertNotIn(secret, str(self.core))
