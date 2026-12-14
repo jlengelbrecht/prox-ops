@@ -8,6 +8,7 @@ resources:
   - credentials.yaml
   - metadata.yaml
   - statefulset.yaml
+  - audit-feed.yaml
 configMapGenerator:
   - name: wazuh-config
     files:
@@ -22,3 +23,6 @@ configMapGenerator:
       - sync.sh
       - SecuritySync.java
       - saml.yml
+  - name: wazuh-audit-code
+    files:
+      - audit.py

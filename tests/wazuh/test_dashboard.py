@@ -86,7 +86,7 @@ class Dashboard(unittest.TestCase):
             {"group": "", "kind": "Secret", "name": cert["secretName"]}])
         self.assertEqual(tls["validation"]["hostname"], "wazuh-dashboard.siem.svc")
         self.assertIn(tls["validation"]["hostname"], cert["dnsNames"])
-        cfg = next(o["data"] for (k, _), o in self.core.items() if k == "ConfigMap")
+        cfg = next(o["data"] for (k, _), o in self.core.items() if k == "ConfigMap" and "opensearch.yml" in o["data"])
         dashboard = yaml.safe_load(cfg["opensearch_dashboards.yml"])
         self.assertEqual(dashboard["server.host"], "0.0.0.0")
         self.assertTrue(dashboard["server.ssl.enabled"])
@@ -157,7 +157,7 @@ class Dashboard(unittest.TestCase):
         self.assertNotIn(secret, str(self.core))
 
     def test_saml_and_local_recovery(self):
-        config = next(o["data"] for (k, _), o in self.core.items() if k == "ConfigMap")
+        config = next(o["data"] for (k, _), o in self.core.items() if k == "ConfigMap" and "opensearch.yml" in o["data"])
         ui = yaml.safe_load(config["opensearch_dashboards.yml"])
         self.assertTrue(ui["opensearch_security.auth.multiple_auth_enabled"])
         self.assertCountEqual(ui["opensearch_security.auth.type"], ["basicauth", "saml"])
