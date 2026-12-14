@@ -2,9 +2,9 @@
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: wazuh
+  name: wazuh-core
   annotations:
-    secret.reloader.stakater.com/reload: wazuh-indexer,wazuh-dashboard,wazuh-manager
+    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager
 spec:
   serviceName: wazuh
   replicas: 1
@@ -12,10 +12,10 @@ spec:
     whenDeleted: Retain
     whenScaled: Retain
   selector:
-    matchLabels: {app.kubernetes.io/name: wazuh}
+    matchLabels: {app.kubernetes.io/name: wazuh-core}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: wazuh}
+      labels: {app.kubernetes.io/name: wazuh-core}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -83,15 +83,15 @@ spec:
           env:
             - {name: INDEXER_URL, value: "https://127.0.0.1:9200"}
             - {name: INDEXER_USERNAME, value: shipper}
-            - name: INDEXER_PASSWORD
+            - name: FILEBEAT_PASSWORD
               valueFrom:
-                secretKeyRef: {name: wazuh-bootstrap, key: shipper}
+                secretKeyRef: {name: wazuh-core-bootstrap, key: shipper}
             - {name: FILEBEAT_SSL_VERIFICATION_MODE, value: full}
             - {name: SSL_CERTIFICATE_AUTHORITIES, value: /etc/ssl/root-ca.pem}
             - {name: API_USERNAME, value: wazuh-wui}
             - name: API_PASSWORD
               valueFrom:
-                secretKeyRef: {name: wazuh-bootstrap, key: api}
+                secretKeyRef: {name: wazuh-core-bootstrap, key: api}
           volumeMounts:
             - {name: manager-tls, mountPath: /run/manager-tls, readOnly: true}
             - {name: ca, subPath: ca.crt, mountPath: /etc/ssl/root-ca.pem, readOnly: true}
@@ -149,13 +149,13 @@ spec:
             - {name: DASHBOARD_USERNAME, value: kibanaserver}
             - name: DASHBOARD_PASSWORD
               valueFrom:
-                secretKeyRef: {name: wazuh-bootstrap, key: dashboard}
+                secretKeyRef: {name: wazuh-core-bootstrap, key: dashboard}
             - {name: WAZUH_API_URL, value: "https://127.0.0.1"}
             - {name: NODE_EXTRA_CA_CERTS, value: /run/tls/ca.crt}
             - {name: API_USERNAME, value: wazuh-wui}
             - name: API_PASSWORD
               valueFrom:
-                secretKeyRef: {name: wazuh-bootstrap, key: api}
+                secretKeyRef: {name: wazuh-core-bootstrap, key: api}
           volumeMounts:
             - {name: dashboard-tls, mountPath: /run/tls, readOnly: true}
             - name: config
@@ -172,19 +172,19 @@ spec:
           configMap: {name: wazuh-config}
         - name: hashes
           secret:
-            secretName: wazuh-bootstrap
+            secretName: wazuh-core-bootstrap
             defaultMode: 0440
             items: [{key: internal_users.yml, path: internal_users.yml}]
         - name: ca
           secret:
-            secretName: wazuh-indexer
+            secretName: wazuh-core-indexer
             items: [{key: ca.crt, path: ca.crt}]
         - name: indexer-tls
-          secret: {secretName: wazuh-indexer, defaultMode: 0440}
+          secret: {secretName: wazuh-core-indexer, defaultMode: 0440}
         - name: manager-tls
-          secret: {secretName: wazuh-manager, defaultMode: 0400}
+          secret: {secretName: wazuh-core-manager, defaultMode: 0400}
         - name: dashboard-tls
-          secret: {secretName: wazuh-dashboard, defaultMode: 0440}
+          secret: {secretName: wazuh-core-dashboard, defaultMode: 0440}
   volumeClaimTemplates:
     - metadata: {name: index}
       spec:
