@@ -122,7 +122,9 @@ with TestClient(app, base_url="http://127.0.0.1:3000") as client:
     tools = call("tools/list", {})["tools"]
     assert [t["name"] for t in tools] == ["get_alerts_aggregated"]
     assert tools[0]["annotations"]["readOnlyHint"] is True
-    assert call("tools/call", {"name": "get_wazuh_alerts", "arguments": {}})["isError"]
+    refusal = call("tools/call", {"name": "get_wazuh_alerts", "arguments": {}})
+    assert refusal["isError"] is True
+    assert "Tool 'get_wazuh_alerts' is disabled on this server" in refusal["content"][0]["text"]
 """
         subprocess.run(["podman", "run", "--rm", "-i", "--network", "none", "--cap-drop", "ALL",
                         "--security-opt", "no-new-privileges", "--read-only", *env, gen["image"], "python", "-"],
