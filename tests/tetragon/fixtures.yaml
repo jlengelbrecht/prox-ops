@@ -163,3 +163,22 @@ tests:
       - eval_time: 27m
         alertname: TetragonExportVolumeHigh
         exp_alerts: []
+
+  - name: agent restart inventories a pre-existing process in the same workload pod
+    interval: 1m
+    input_series:
+      - series: 'tetragon_events_total{job="tetragon",node="a",instance="old",namespace="media",pod="demo-1",workload="demo",type="PROCESS_EXEC",binary="/bin/su"}'
+        values: '1x10 stale'
+      - series: 'tetragon_events_total{job="tetragon",node="a",instance="new",namespace="media",pod="demo-1",workload="demo",type="PROCESS_EXEC",binary="/bin/su"}'
+        values: '_x11 1x4 2x2'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: TetragonPrivilegeEscalation
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: TetragonPrivilegeEscalation
+        exp_alerts:
+          - exp_labels: {namespace: media, workload: demo, severity: warning, component: tetragon}
+            exp_annotations:
+              summary: Privilege utility executed in media
+              description: Review sudo or su activity for demo and correlate with expected startup tasks.
