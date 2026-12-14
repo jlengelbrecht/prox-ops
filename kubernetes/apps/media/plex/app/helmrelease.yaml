@@ -125,7 +125,9 @@ spec:
         enabled: true
         existingClaim: plex-media
         globalMounts:
+          # FileFlows shares this claim. Restrict only the Plex mount.
           - path: /data
+            readOnly: true
     service:
       # DMZ service for external access (via WireGuard VPN proxy)
       app:
