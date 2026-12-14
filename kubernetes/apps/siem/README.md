@@ -91,6 +91,48 @@ payloads. The app logs aggregate delivery counters only.
   should fire. To withdraw permanently revert the feed commit. The
   retained state claim keeps the bounded journal. Loki delivery continues.
 
+## Read-only Wazuh MCP
+
+The [GenSecAI 5.1.1 server](https://github.com/gensecaihq/Wazuh-MCP-Server/releases/tag/v5.1.1)
+runs separately in `siem`. Its single tool `get_alerts_aggregated` counts only
+indexed rules 100101 and 100102 by Wazuh ingestion time. Use
+`timestamp_start` of `now-5m`, `now-15m`, `now-30m`, `now-1h`, `now-6h`,
+`now-12h` or `now-24h` (default), end at `now` and leave top_rules at
+its default. No agent, severity, description or raw document data is returned.
+A missing index, failed shard, timeout or inconsistent count fails the call.
+Compare successful counts with the same window in Threat Hunting. Source
+event times can differ from ingestion times during replay.
+
+Open Connector alone can reach the internal Envoy listener over HTTP on
+9090. The `X-Open-Connector-Connection` value `omarchy-wazuh` identifies
+the named connection. It is public and grants no authority by itself.
+Access depends on Open Connector key policy and network policy. Envoy
+exposes only /mcp. The upstream server listens on loopback with its own
+auth disabled. It has no manager credentials, indexer password, client
+key or Kubernetes API token. External integrations and response tools
+are disabled. The client Envoy uses mTLS to reach a dedicated counts
+adapter on the core pod. That adapter constructs fixed searches on
+loopback, rejects other identities and returns only validated counts.
+The separate indexer role restricts searches by index, document and field.
+Neither Wazuh API has a Service or a remote listener.
+
+Deploying this route does not register a provider. Separately review
+all runtime and OAuth grants before registering `wazuh_read_mcp` at
+`http://wazuh-read-mcp:9090/mcp` using Streamable HTTP. Stop if any
+unrelated credential can inherit access. Grant only the aggregate action
+and its named connection to `omarchy-ai-access`. Confirm the allowed
+call and denial of raw search and writes. Recheck grants on key creation.
+
+External Secrets generates a dedicated 48-character machine password.
+Only security-sync and audit-counts mount it. Replacing the generated
+Secret triggers a core restart. Verify the new login and continued
+denial of document writes. Reloader also tracks each serving and client
+certificate. Monitor the brief outage during a core restart.
+To withdraw, revoke the connection and provider first. Revert the
+manifests to close the route. The indexer retains the restricted account
+until an approved security maintenance removes the user and role.
+Do not remove the security index or either claim.
+
 ## Dashboard access
 
 Open **Monitoring → Wazuh** on Homepage or use [the internal dashboard](https://wazuh.homelab0.org).
@@ -144,8 +186,8 @@ kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
-Expect a completed security-sync init container, four ready core containers,
-a Ready reader, seven issued certificates, three synced ExternalSecrets, two active bound
+Expect a completed security-sync init container, five ready core containers,
+a Ready reader and MCP deployment, nine issued certificates, four synced ExternalSecrets, two active bound
 claims and a verified TLS handshake. Validate synthetic events in an
 isolated instance. Do not append records manually to the live journal.
 Check the reader's counters and confirm matching IDs in Threat Hunting.

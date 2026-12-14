@@ -4,7 +4,7 @@ kind: StatefulSet
 metadata:
   name: wazuh-core
   annotations:
-    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp,wazuh-audit-server
+    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp,wazuh-audit-server,wazuh-counts-server,wazuh-counts
 spec:
   serviceName: wazuh
   replicas: 1
@@ -42,6 +42,7 @@ spec:
           volumeMounts:
             - {name: index, mountPath: /var/lib/wazuh-indexer}
             - {name: config, mountPath: /run/config, readOnly: true}
+            - {name: counts, mountPath: /run/counts, readOnly: true}
             - {name: admin, mountPath: /run/admin, readOnly: true}
             - {name: sync-tls, mountPath: /run/sync, readOnly: true}
             - {name: idp, mountPath: /run/idp, readOnly: true}
@@ -216,7 +217,30 @@ spec:
             - {name: state, subPath: audit-feed, mountPath: /feed}
             - {name: audit-code, mountPath: /app, readOnly: true}
             - {name: audit-server, mountPath: /tls, readOnly: true}
+        - name: audit-counts
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: [python, -IB, /app/counts.py]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: counts-code, mountPath: /app, readOnly: true}
+            - {name: counts, mountPath: /run/counts, readOnly: true}
+            - {name: counts-tls, mountPath: /tls, readOnly: true}
       volumes:
+        - name: counts-code
+          configMap: {name: wazuh-counts-code}
+        - name: counts
+          secret: {secretName: wazuh-counts, defaultMode: 0440}
+        - name: counts-tls
+          secret: {secretName: wazuh-counts-server, defaultMode: 0440}
         - name: audit-code
           configMap: {name: wazuh-audit-code}
         - name: audit-server

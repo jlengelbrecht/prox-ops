@@ -53,6 +53,9 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: access
             app.kubernetes.io/name: warpgate-kubernetes-mcp
+        - matchLabels:
+            io.kubernetes.pod.namespace: siem
+            app.kubernetes.io/name: wazuh-read-mcp
       toPorts:
         - ports: [{port: "9090", protocol: TCP}]
     # The relay enforces POST /mcp on ingress. Use one HTTP proxy for this hop.

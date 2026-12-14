@@ -1,0 +1,8 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-read-mcp
+spec:
+  type: ExternalName
+  externalName: wazuh-read-mcp.siem.svc.cluster.local

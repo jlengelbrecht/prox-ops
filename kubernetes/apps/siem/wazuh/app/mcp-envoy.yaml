@@ -1,0 +1,82 @@
+static_resources:
+  listeners:
+    - name: connector
+      address: {socket_address: {address: 0.0.0.0, port_value: 9090}}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: connector
+                normalize_path: true
+                request_timeout: 15s
+                stream_idle_timeout: 30s
+                route_config:
+                  name: mcp
+                  virtual_hosts:
+                    - name: mcp
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            path: /mcp
+                            headers:
+                              - name: x-open-connector-connection
+                                string_match: {exact: omarchy-wazuh}
+                              - name: ":method"
+                                string_match: {safe_regex: {regex: "POST|GET|DELETE"}}
+                          request_headers_to_remove: [authorization, cookie, x-open-connector-connection]
+                          route: {cluster: gensecai, timeout: 20s, host_rewrite_literal: "127.0.0.1:3000"}
+                        - match: {prefix: /}
+                          direct_response: {status: 403}
+                http_filters:
+                  - name: envoy.filters.http.buffer
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.buffer.v3.Buffer
+                      max_request_bytes: 32768
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    - name: indexer
+      address: {socket_address: {address: 127.0.0.1, port_value: 9200}}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: counts
+                cluster: counts
+                idle_timeout: 15s
+  clusters:
+    - name: gensecai
+      connect_timeout: 2s
+      type: STATIC
+      load_assignment:
+        cluster_name: gensecai
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address: {socket_address: {address: 127.0.0.1, port_value: 3000}}
+    - name: counts
+      connect_timeout: 3s
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      load_assignment:
+        cluster_name: counts
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address: {socket_address: {address: wazuh-counts.siem.svc.cluster.local, port_value: 9443}}
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: wazuh-counts.siem.svc
+          common_tls_context:
+            tls_certificates:
+              - certificate_chain: {filename: /tls/tls.crt}
+                private_key: {filename: /tls/tls.key}
+            validation_context:
+              trusted_ca: {filename: /tls/ca.crt}
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: {exact: wazuh-counts.siem.svc}
