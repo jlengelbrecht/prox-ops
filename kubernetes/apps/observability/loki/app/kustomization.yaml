@@ -8,4 +8,5 @@ resources:
   - ./loki-helmrelease.yaml
   - ./alloy-helmrelease.yaml
   - ./alloy-rbac.yaml
+  - ./audit-networkpolicy.yaml
   - ./upgrade-snapshots.yaml
