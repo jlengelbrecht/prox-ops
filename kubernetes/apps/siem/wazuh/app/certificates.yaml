@@ -1,0 +1,72 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: wazuh-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-ca
+spec:
+  isCA: true
+  commonName: wazuh-ca
+  secretName: wazuh-ca
+  duration: 43800h
+  renewBefore: 8760h
+  issuerRef: {name: wazuh-bootstrap}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: wazuh-ca
+spec:
+  ca:
+    secretName: wazuh-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-indexer
+spec:
+  secretName: wazuh-indexer
+  commonName: wazuh-indexer
+  dnsNames: [localhost]
+  ipAddresses: ["127.0.0.1"]
+  issuerRef: {name: wazuh-ca}
+  privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, key encipherment, server auth, client auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-dashboard
+spec:
+  secretName: wazuh-dashboard
+  commonName: wazuh-dashboard
+  dnsNames: [localhost]
+  ipAddresses: ["127.0.0.1"]
+  issuerRef: {name: wazuh-ca}
+  privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, key encipherment, server auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-manager
+spec:
+  secretName: wazuh-manager
+  commonName: wazuh-manager
+  dnsNames: [localhost]
+  ipAddresses: ["127.0.0.1"]
+  issuerRef: {name: wazuh-ca}
+  privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, key encipherment, server auth]

@@ -1,0 +1,18 @@
+network.host: 127.0.0.1
+node.name: wazuh-indexer
+cluster.name: wazuh
+path.data: /var/lib/wazuh-indexer
+path.logs: /var/log/wazuh-indexer
+discovery.type: single-node
+node.store.allow_mmap: false
+compatibility.override_main_response_version: true
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: certs/tls.crt
+plugins.security.ssl.http.pemkey_filepath: certs/tls.key
+plugins.security.ssl.http.pemtrustedcas_filepath: certs/ca.crt
+plugins.security.ssl.transport.pemcert_filepath: certs/tls.crt
+plugins.security.ssl.transport.pemkey_filepath: certs/tls.key
+plugins.security.ssl.transport.pemtrustedcas_filepath: certs/ca.crt
+plugins.security.nodes_dn: ["CN=wazuh-indexer"]
+plugins.security.allow_default_init_securityindex: true
+plugins.security.restapi.roles_enabled: ["all_access", "security_rest_api_access"]

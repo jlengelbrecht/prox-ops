@@ -1,0 +1,72 @@
+"""Render the pilot and run synthetic events in its pinned, networkless manager."""
+import json
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+APP = Path(__file__).resolve().parents[2] / "kubernetes/apps/siem/wazuh/app"
+
+
+class Pilot(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        objects = yaml.safe_load_all(subprocess.check_output(["kustomize", "build", APP]))
+        cls.resources = {obj["kind"]: obj for obj in objects}
+        cls.pod = cls.resources["StatefulSet"]["spec"]["template"]["spec"]
+
+    def test_isolation(self):
+        policy = self.resources["NetworkPolicy"]["spec"]
+        self.assertEqual(policy["podSelector"], {})
+        self.assertCountEqual(policy["policyTypes"], ["Ingress", "Egress"])
+        self.assertEqual((policy["ingress"], policy["egress"]), ([], []))
+        self.assertFalse(self.pod["automountServiceAccountToken"])
+        self.assertFalse(self.pod.get("hostNetwork"))
+        self.assertFalse(self.pod.get("initContainers"))
+        self.assertFalse(any("hostPath" in v for v in self.pod["volumes"]))
+        for c in self.pod["containers"]:
+            self.assertRegex(c["image"], r"@sha256:[0-9a-f]{64}$")
+            self.assertFalse(c["securityContext"]["allowPrivilegeEscalation"])
+            self.assertFalse(c["securityContext"].get("privileged"))
+            for env in c["env"]:
+                if "PASSWORD" in env["name"]:
+                    self.assertNotEqual(env["valueFrom"]["secretKeyRef"]["key"], "admin")
+
+    def test_rules(self):
+        event = dict(actor="synthetic", auditID="00000000-0000-4000-8000-000000000001",
+                     apiGroup="rbac.authorization.k8s.io", resource="clusterrolebindings",
+                     subresource="", namespace="", stage="ResponseComplete", verb="patch", code="200")
+        cases = [
+            ({"code": "403"}, "100101"),
+            ({"code": "401"}, "100101"),
+            ({}, "100102"),
+            ({"code": "201", "verb": "create"}, "100102"),
+            ({"verb": "get"}, None),
+            ({"apiGroup": "unrelated.example"}, None),
+            ({"stage": "ResponseStarted"}, None),
+            ({"code": "500"}, None),
+        ]
+        manager = next(c for c in self.pod["containers"] if c["name"] == "manager")
+        cmd = ["podman", "run", "--rm", "-i", "--network=none", "--cap-drop=ALL",
+               "--cap-add=" + ",".join(manager["securityContext"]["capabilities"]["add"]),
+               "--security-opt=no-new-privileges", "--entrypoint=/bin/bash",
+               "-v", f"{APP}/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro",
+               "-v", f"{APP}/kubernetes_rules.xml:/wazuh-config-mount/etc/rules/kubernetes_rules.xml:ro",
+               manager["image"].split(":", 1)[0] + "@" + manager["image"].split("@")[1],
+               "-ec", "bash /etc/cont-init.d/0-wazuh-init >/dev/null 2>&1\n"
+               "exec /var/ossec/bin/wazuh-logtest-legacy 2>&1"]
+        stream = "".join(json.dumps(event | patch) + "\n" for patch, _ in cases)
+        output = subprocess.check_output(cmd, input=stream, text=True, timeout=180)
+        results = output.split("**Phase 1:")[1:]
+        self.assertEqual(len(results), len(cases))
+        for (_, expected), result in zip(cases, results):
+            self.assertIn("**Phase 2:", result)
+            alerts = re.findall(r"Rule id: '(10010[12])'", result)
+            self.assertEqual(alerts, [expected] if expected else [], result)
+            self.assertEqual("**Alert to be generated." in result, bool(expected), result)
+
+
+if __name__ == "__main__":
+    unittest.main()
