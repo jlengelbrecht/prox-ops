@@ -191,7 +191,7 @@ spec:
             // Count process records after CRI decoding, before the Loki write.
             // Keep the existing node_name label. Never label process data.
             stage.match {
-              selector = `{namespace="kube-system",app="tetragon",container="export-stdout"} |= "process_"`
+              selector = `{namespace="kube-system",app="tetragon",container="export-stdout"} |= "\"process_"`
               stage.metrics {
                 metric.counter {
                   name              = "tetragon_events_total"

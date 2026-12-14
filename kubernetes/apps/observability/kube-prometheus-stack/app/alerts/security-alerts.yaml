@@ -79,6 +79,17 @@ spec:
             summary: "Tetragon dropped rate-limited events on {{ $labels.node }}"
             description: "Review event volume and filters before changing the per-agent export budget."
 
+        # 100 KiB/s sustained for 14 days would add ~115 GiB before compression.
+        - alert: TetragonExportVolumeHigh
+          expr: sum(rate(tetragon_events_exported_bytes_total{job="tetragon"}[5m])) > 102400
+          for: 15m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: "Sustained high Tetragon export volume"
+            description: "Review per-node export byte rates, Loki ingestion and retention capacity."
+
         - alert: TetragonPolicyErrors
           expr: |
             max by (node) (tetragon_tracingpolicy_loaded{job="tetragon",state=~"error|load_error"}) > 0

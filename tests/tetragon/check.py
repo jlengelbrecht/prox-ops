@@ -43,7 +43,7 @@ def check_agent():
         mounts = containers[name]["volumeMounts"]
         assert any(m["name"] == "export-logs" and m["mountPath"] == str(writer.parent) for m in mounts)
     assert config["export-file-perm"] == "600"
-    assert 0 < int(config["export-rate-limit"]) <= 1000
+    assert 0 < int(config["export-rate-limit"]) <= 3000
     assert all(int(config[key]) > 0 for key in ("export-file-max-size-mb", "export-file-max-backups"))
     mask = json.loads(config["field-filters"])
     assert set(mask) == {"action", "fields"} and mask["action"] == "INCLUDE"

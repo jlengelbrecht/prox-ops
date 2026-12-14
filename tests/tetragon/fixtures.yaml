@@ -141,3 +141,25 @@ tests:
       - eval_time: 14m
         alertname: TetragonMinerPolicyMatch
         exp_alerts: []
+
+  - name: sustained byte volume across agents and recovery
+    interval: 1m
+    input_series:
+      - series: 'tetragon_events_exported_bytes_total{job="tetragon",node="a"}'
+        values: '0+3600000x20 72000000x8'
+      - series: 'tetragon_events_exported_bytes_total{job="tetragon",node="b"}'
+        values: '0+3600000x20 72000000x8'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TetragonExportVolumeHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: TetragonExportVolumeHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, component: tetragon}
+            exp_annotations:
+              summary: Sustained high Tetragon export volume
+              description: Review per-node export byte rates, Loki ingestion and retention capacity.
+      - eval_time: 27m
+        alertname: TetragonExportVolumeHigh
+        exp_alerts: []
