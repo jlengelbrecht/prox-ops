@@ -16,11 +16,17 @@ class Pilot(unittest.TestCase):
     def setUpClass(cls):
         objects = yaml.safe_load_all(subprocess.check_output(["kustomize", "build", APP]))
         cls.resources = {}
+        cls.rendered = {}
         cls.secrets = {}
         for obj in objects:
+            name = obj["metadata"]["name"]
+            cls.rendered[obj["kind"], name] = obj
             if obj["kind"] == "ExternalSecret":
                 cls.secrets[obj["metadata"]["name"]] = obj["spec"]
-            else:
+            elif obj["kind"] == "ConfigMap":
+                if name.startswith("wazuh-config-"):
+                    cls.resources[obj["kind"]] = obj
+            elif obj["kind"] not in ("NetworkPolicy", "Service") or name in ("wazuh", "wazuh-isolation"):
                 cls.resources[obj["kind"]] = obj
         cls.pod = cls.resources["StatefulSet"]["spec"]["template"]["spec"]
 
@@ -57,7 +63,7 @@ class Pilot(unittest.TestCase):
             self.assertRegex(c["image"], r"@sha256:[0-9a-f]{64}$")
             self.assertFalse(c["securityContext"]["allowPrivilegeEscalation"])
             self.assertFalse(c["securityContext"].get("privileged"))
-            for env in c["env"]:
+            for env in c.get("env", []):
                 if "PASSWORD" in env["name"]:
                     self.assertNotEqual(env["valueFrom"]["secretKeyRef"]["key"], "admin")
 
@@ -70,11 +76,11 @@ class Pilot(unittest.TestCase):
         names = {v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
                                  "wazuh-core-dashboard", "wazuh-core-bootstrap", "wazuh-idp",
-                                 "wazuh-admin", "wazuh-core-sync"})
+                                 "wazuh-admin", "wazuh-core-sync", "wazuh-audit-server"})
         self.assertEqual(self.secrets["wazuh-core-bootstrap"]["target"]["name"],
                          "wazuh-core-bootstrap")
         for c in self.pod["containers"]:
-            for env in c["env"]:
+            for env in c.get("env", []):
                 if "valueFrom" in env:
                     self.assertEqual(env["valueFrom"]["secretKeyRef"]["name"], "wazuh-core-bootstrap")
 

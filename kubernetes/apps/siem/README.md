@@ -1,26 +1,28 @@
 # Wazuh pilot
 
 Flux reconciles one manager with Filebeat, one indexer and one dashboard in a
-single StatefulSet pod. This is a private commissioning environment. There is
-no live audit exporter, remote enrollment, public route or active response.
+single StatefulSet pod. This is a private commissioning environment. The only live feed
+is the filtered Kubernetes audit pilot. There is no remote enrollment,
+public route or active response.
 Alloy continues to send the full sanitized audit stream to Loki. Existing
 runtime monitoring and Prometheus alerts remain independent of this pod.
 They share Kubernetes and storage failure modes with Wazuh.
 
 ## Operating limits
 
-- Reserve 1.75 CPU and 3.5 GiB on one worker, with memory limits totaling
-  7.5 GiB. Check scheduling headroom and Ceph health before rollout. The
+- Reserve 1.76 CPU and 3.54 GiB on one worker, with memory limits totaling
+  7.6 GiB. The separate audit reader requests 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
   index and manager request 50 GiB and 10 GiB of RWO block storage.
   These are pilot allocations. Daily index growth and snapshot size must
   be measured before agreeing a retention window.
 - Baseline admission allows the manager to start as root, change identity
-  and chroot. The init container, indexer and dashboard run as UID 1000. No host namespaces,
+  and chroot. The other containers run as UID 1000. No host namespaces,
   host mounts, privileged sysctls, Kubernetes API token or cluster RBAC.
-  The single-node indexer disables mmap. The three containers share one
+  The single-node indexer disables mmap. The four core containers share one
   network trust boundary. The default deny policy blocks pod ingress and
   egress. Only the internal Envoy proxy may reach the dashboard on TCP
-  5601. Manager API and indexer listeners stay on loopback.
+  5601. Only the audit reader may reach the receiver on TCP 8443.
+  Manager API and indexer listeners stay on loopback.
 - The manager accepts the sanitized audit schema from a local JSON lines
   file. Rule 100101 flags 401 and 403 responses. Rule 100102 flags accepted
   ClusterRoleBinding mutation requests, including possible dry runs. A
@@ -39,6 +41,55 @@ They share Kubernetes and storage failure modes with Wazuh.
 - Review the [upstream deployment](https://documentation.wazuh.com/current/deployment-options/deploying-with-kubernetes/kubernetes-deployment.html)
   and [single-node settings](https://github.com/wazuh/wazuh-docker/tree/v4.14.11/single-node)
   together when updating the three image digests.
+
+## Kubernetes audit pilot
+
+The separate `wazuh-audit-reader` queries Loki tenant 1 every 30 seconds
+for the last five minutes of sanitized completed events, ending five seconds
+behind wall time. It selects cluster-wide 401/403 responses and accepted
+ClusterRoleBinding mutations. It does not change API server audit policy
+or Alloy delivery. Search **Threat Hunting** for
+`rule.groups: "kubernetes_audit"` or `rule.id: "100101" OR rule.id: "100102"`.
+These are manager-local alerts. No endpoint agent registration is required.
+Use `data.auditID` and `data.auditTimeNs` (UTC Unix nanoseconds) to correlate
+with the original sanitized event in Loki. Wazuh alert time is ingestion time.
+
+The reader can reach DNS, Loki and the private audit receiver. The existing
+Loki endpoint uses cluster HTTP with a tenant header. NetworkPolicy restricts
+the destination but does not authorize individual Loki streams. Keep this
+reader isolated. The receiver accepts only the dedicated client certificate
+over mTLS. It checks the field allowlist again and writes a single JSONL
+file in a separate subdirectory of the existing state claim. It has no
+access to other manager files or credentials. Neither component logs event
+payloads. The app logs aggregate delivery counters only.
+
+- An empty query still checks the receiver. Readiness requires a successful
+  round trip for both queries in the last 105 seconds. A failed poll leaves
+  the last success time unchanged. Before the first success the reader
+  remains unready. The delivery alert fires after two
+  minutes unavailable. Existing Alloy alerts monitor upstream freshness
+  independently. Storage warnings start at 30% free. Escalate to the
+  operator before the generic PVC alerts at 85% and 95% usage.
+- Separate queries fetch up to 200 accepted binding mutations first and
+  then 800 denials per poll. Independent six-minute limits reserve 500 IDs
+  for mutations and 2,000 for denials. Invalid input, overflow or a failed
+  write fails that poll. Both queries still run. The receiver keeps the
+  records that fit and deduplicates retries. It retains one prior 4 MiB file
+  generation, plus a final batch of at most 1 MiB per file. Recent IDs
+  survive receiver restarts. An acknowledged append is not an index receipt.
+  A crash, clock skew or prolonged collector outage can cause gaps or
+  duplicates. Wazuh retries available input from its local bookmark.
+- Use `kubectl -n siem logs deploy/wazuh-audit-reader --tail=10` to check
+  matched, written and rejected counts. A single failed poll can recover
+  before readiness changes. To find transient failures across pod restarts,
+  search the retained Alloy pod logs in Loki over the incident window with
+  `{namespace="siem", container="reader", pod=~"wazuh-audit-reader-.+"} |= "audit window incomplete"`.
+  Check Filebeat and the dashboard separately. On an outage longer than the replay window, reconcile IDs
+  with Loki during its 14-day retention. No historical bulk import runs.
+  Never generate a real authorization failure to test ingestion.
+- To pause, scale only the reader to zero through Flux. The delivery alert
+  should fire. To withdraw permanently revert the feed commit. The
+  retained state claim keeps the bounded journal. Loki delivery continues.
 
 ## Dashboard access
 
@@ -75,7 +126,15 @@ browser session. Never publish the route through the external gateway.
 
 From the repo root with Kustomize, rootless Podman, Python 3.10+ and PyYAML,
 run `python3 -m unittest discover -s tests/wazuh`. This uses the manager's offline
-rule engine and synthetic input. Check the deployed resources separately.
+rule engine and synthetic input. Check the alert expressions using
+`promtool` and Mike Farah's `yq` before checking the deployed resources.
+
+```sh
+work=$(mktemp -d)
+cp tests/wazuh/alerts.test.yaml "$work/"
+yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
+(cd "$work" && promtool test rules alerts.test.yaml)
+```
 
 ```sh
 flux get kustomization wazuh -n flux-system
@@ -85,19 +144,11 @@ kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
-Expect a completed security-sync init container, three ready containers,
-five issued certificates, three synced ExternalSecrets, two active bound
-claims and a verified TLS handshake. For an
-approved end-to-end test, append a single synthetic line in the manager.
-
-```sh
-kubectl -n siem exec -i wazuh-core-0 -c manager -- sh -c 'cat >> /var/ossec/logs/kubernetes-audit.json' <<'JSON'
-{"actor":"synthetic","apiGroup":"","auditID":"00000000-0000-4000-8000-000000000001","code":"403","namespace":"fixture","resource":"pods","stage":"ResponseComplete","subresource":"","verb":"get"}
-JSON
-```
-
-Check for one new rule 100101 alert with that audit ID in the test window,
-including in the index. No real permission change is necessary.
+Expect a completed security-sync init container, four ready core containers,
+a Ready reader, seven issued certificates, three synced ExternalSecrets, two active bound
+claims and a verified TLS handshake. Validate synthetic events in an
+isolated instance. Do not append records manually to the live journal.
+Check the reader's counters and confirm matching IDs in Threat Hunting.
 
 For local diagnostics use an authorized session and `kubectl -n siem port-forward pod/wazuh-core-0 5601:5601`
 for the dashboard at `https://127.0.0.1:5601`. Verify the dashboard with the
@@ -194,7 +245,7 @@ Filebeat and dashboard access. Rehearse on an isolated restore first.
 
 ### Certificates and rollback
 
-Reloader watches the three serving certificates. The init-only client
+Reloader watches the serving certificates and the audit reader client. The init-only client
 certificate renews independently without forcing a restart.
 Reissue all leaves together during a CA rollover and verify all three probes.
 
@@ -204,9 +255,10 @@ If the Secret disappears, suspend reconciliation and restore the matching
 credentials before restarting. Do not delete or recreate the security index
 to recover access.
 
-Before live forwarding, test an encrypted off-cluster backup and isolated
-restore of both volumes, credentials and PKI. Set retention and disk alerts,
-verify the access model and provide an independent outage signal. Then
-allow only a filtered, authenticated source with a bounded queue, duplicate
-handling, replay limits and source freshness monitoring. Keep unfiltered
-events, request bodies and credentials out of the SIEM.
+The limited feed depends on Loki for source recovery. It cannot restore
+Wazuh history. Before live forwarding, test encrypted off-cluster
+backup and isolated recovery of both claims, credentials and PKI or
+obtain an explicit operator exception for this limited pilot. Measure
+growth and agree on index and manager retention before increasing the
+event budget. Keep unfiltered events, request bodies and credentials out
+of the SIEM.

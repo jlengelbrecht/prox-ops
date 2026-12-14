@@ -1,0 +1,168 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-audit-server
+spec:
+  secretName: wazuh-audit-server
+  issuerRef: {name: wazuh-core-ca}
+  dnsNames: [wazuh-audit.siem.svc]
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, key encipherment, server auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-audit-reader
+spec:
+  secretName: wazuh-audit-reader
+  issuerRef: {name: wazuh-core-ca}
+  commonName: wazuh-audit-reader
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, client auth]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-audit
+spec:
+  selector: {app.kubernetes.io/name: wazuh-core}
+  ports:
+    - {name: https, port: 8443, targetPort: 8443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-audit-receive
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-core}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: wazuh-audit-reader}
+      ports: [{port: 8443, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-audit-reader
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-audit-reader}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+              app.kubernetes.io/component: single-binary
+      ports: [{port: 3100, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: wazuh-core}
+      ports: [{port: 8443, protocol: TCP}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wazuh-audit-reader
+  annotations:
+    secret.reloader.stakater.com/reload: wazuh-audit-reader
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: wazuh-audit-reader}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wazuh-audit-reader}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: reader
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: [python, -IB, /app/audit.py, read]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: client, mountPath: /tls, readOnly: true}
+            - {name: health, mountPath: /health}
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -IBc
+                - "import os,time,sys; sys.exit(time.time()-os.stat('/health/delivered').st_mtime > 105)"
+            periodSeconds: 15
+            timeoutSeconds: 4
+            failureThreshold: 1
+      volumes:
+        - name: code
+          configMap: {name: wazuh-audit-code}
+        - name: client
+          secret: {secretName: wazuh-audit-reader, defaultMode: 0440}
+        - name: health
+          emptyDir: {sizeLimit: 1Mi}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-audit
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-audit
+      rules:
+        - alert: WazuhAuditDeliveryFailed
+          expr: |
+            (kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-audit-reader"} < 1)
+            or absent(kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-audit-reader"})
+          for: 2m
+          labels:
+            severity: warning
+            component: kubernetes-audit
+          annotations:
+            summary: "Wazuh cannot confirm complete delivery of the filtered Kubernetes audit window"
+            description: "Check reader counters, source health and mTLS. Recover missing records from Loki before retention expires."
+        - alert: WazuhStoragePressure
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace="siem",persistentvolumeclaim=~"(index|state)-wazuh-core-0"}
+            / kubelet_volume_stats_capacity_bytes{namespace="siem",persistentvolumeclaim=~"(index|state)-wazuh-core-0"} < 0.30
+          for: 5m
+          labels:
+            severity: warning
+            component: kubernetes-audit
+          annotations:
+            summary: "Wazuh has less than 30% free space"
+            description: "Pause forwarding and review disk consumption before indexer watermarks affect writes."

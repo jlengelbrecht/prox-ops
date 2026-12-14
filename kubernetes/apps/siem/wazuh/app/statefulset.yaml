@@ -4,7 +4,7 @@ kind: StatefulSet
 metadata:
   name: wazuh-core
   annotations:
-    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp
+    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp,wazuh-audit-server
 spec:
   serviceName: wazuh
   replicas: 1
@@ -130,6 +130,7 @@ spec:
               readOnly: true
             - {name: state, subPath: api, mountPath: /var/ossec/api/configuration}
             - {name: state, subPath: etc, mountPath: /var/ossec/etc}
+            - {name: state, subPath: audit-feed, mountPath: /feed}
             - {name: state, subPath: logs, mountPath: /var/ossec/logs}
             - {name: state, subPath: queue, mountPath: /var/ossec/queue}
             - {name: state, subPath: filebeat, mountPath: /var/lib/filebeat}
@@ -198,7 +199,28 @@ spec:
               command: [curl, -fsS, --max-time, "4", --cacert, /run/tls/ca.crt, -o, /dev/null, "https://127.0.0.1:5601/"]
             periodSeconds: 20
             timeoutSeconds: 6
+        - name: audit-receiver
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: [python, -IB, /app/audit.py, receive]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: state, subPath: audit-feed, mountPath: /feed}
+            - {name: audit-code, mountPath: /app, readOnly: true}
+            - {name: audit-server, mountPath: /tls, readOnly: true}
       volumes:
+        - name: audit-code
+          configMap: {name: wazuh-audit-code}
+        - name: audit-server
+          secret: {secretName: wazuh-audit-server, defaultMode: 0440}
         - name: config
           configMap: {name: wazuh-config}
         - name: admin
