@@ -90,7 +90,9 @@ class Pilot(unittest.TestCase):
             self.assertTrue(isolated.isdisjoint(m["name"] for m in c["volumeMounts"]))
         config = self.resources["ConfigMap"]["data"]
         self.assertNotIn("admin_dn", config["opensearch.yml"])
-        self.assertIn("CN=wazuh-sync", config["sync.sh"])
+        self.assertIn('settings.put("plugins.security.authcz.admin_dn", List.of("CN=wazuh-sync"))',
+                      config["SecuritySync.java"])
+        self.assertNotIn(">> config/opensearch.yml", config["sync.sh"])
         self.assertNotIn("-nhnv", config["sync.sh"])
         self.assertIn('securityadmin -backup', config["sync.sh"])
         watched = self.resources["StatefulSet"]["metadata"]["annotations"]["secret.reloader.stakater.com/reload"]

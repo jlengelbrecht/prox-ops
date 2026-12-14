@@ -33,6 +33,13 @@ class SecuritySync {
 
     @SuppressWarnings("unchecked")
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("prepare")) {
+            // Replace any temporary maintenance grant, including a block list.
+            var settings = read(Path.of("/run/config/opensearch.yml"));
+            settings.put("plugins.security.authcz.admin_dn", List.of("CN=wazuh-sync"));
+            Files.writeString(Path.of("config/opensearch.yml"), yaml.dump(settings));
+            return;
+        }
         Path dir = Path.of(args[0]);
         String password = Files.readString(Path.of("/run/admin/password"));
         if (password.length() < 24 || password.length() > 72 ||

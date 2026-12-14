@@ -3,9 +3,14 @@
 set -euo pipefail
 umask 077
 work=$(mktemp -d)
-cp /run/config/opensearch.yml config/opensearch.yml
+export JAVA_HOME="$PWD/jdk" JAVA_OPTS="-Xms64m -Xmx256m"
+sync_config() {
+    "$JAVA_HOME/bin/java" -Xmx192m -cp "lib/*:plugins/opensearch-security/*" \
+        /run/config/SecuritySync.java "$1" >"$work/prepare" 2>&1
+}
+echo "Preparing private indexer configuration"
+sync_config prepare
 cp /run/idp/authentik.xml config/authentik.xml
-echo 'plugins.security.authcz.admin_dn: ["CN=wazuh-sync"]' >> config/opensearch.yml
 echo >> config/opensearch-security/roles.yml
 cat /run/config/writer.yml >> config/opensearch-security/roles.yml
 /entrypoint.sh opensearchwrapper >"$work/startup" 2>&1 &
@@ -25,7 +30,6 @@ for _ in {1..120}; do
     sleep 2
 done
 [[ "$status" == 401 ]]
-export JAVA_HOME="$PWD/jdk" JAVA_OPTS="-Xms64m -Xmx256m"
 securityadmin() {
     bash plugins/opensearch-security/tools/securityadmin.sh -h 127.0.0.1 -p 9200 -cn wazuh \
         -cacert config/certs/ca.crt -cert /run/sync/tls.crt -key /run/sync/tls.key "$@" >"$work/tool" 2>&1
@@ -33,8 +37,7 @@ securityadmin() {
 echo "Reading security configuration"
 securityadmin -backup "$work"
 echo "Preparing scoped security updates"
-"$JAVA_HOME/bin/java" -Xmx192m -cp "lib/*:plugins/opensearch-security/*" \
-    /run/config/SecuritySync.java "$work" >"$work/prepare" 2>&1
+sync_config "$work"
 for type in rolesmapping config internalusers; do
     if [[ -f "$work/$type.new.yml" ]]; then
         echo "Updating $type"
