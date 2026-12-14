@@ -63,6 +63,8 @@ spec:
                 test "$DUMP_BYTES" -gt 0
                 restic --no-lock --no-cache dump "$SNAPSHOT" /groschen.dump > /transfer/groschen.dump 2>/tmp/restic.err
                 test "$(wc -c < /transfer/groschen.dump)" -eq "$DUMP_BYTES"
+                # Share only the verified dump with the verifier via GID 1000.
+                chmod 0640 /transfer/groschen.dump
                 trap - EXIT
                 echo "Archive size matches the selected backup"
           env:
@@ -188,6 +190,8 @@ spec:
                   stage="shutdown"
                 } > /scratch/private.log 2>&1
           securityContext:
+            # initdb needs the postgres account in this image. Keep the shared group.
+            runAsUser: 26
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
