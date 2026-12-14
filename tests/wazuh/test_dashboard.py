@@ -1,0 +1,119 @@
+"""Verify the rendered internal route, TLS, network boundary and Authentik grants."""
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+APPS = Path(__file__).resolve().parents[2] / "kubernetes/apps"
+HOST = "wazuh.homelab0.org"
+NAME = "wazuh-dashboard"
+
+
+def render(path):
+    raw = subprocess.check_output(["kustomize", "build", APPS / path])
+    return {(o["kind"], o["metadata"]["name"]): o for o in yaml.safe_load_all(raw)}
+
+
+class BlueprintLoader(yaml.SafeLoader):
+    pass
+
+
+def tagged(loader, tag, node):
+    value = (loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode)
+             else loader.construct_scalar(node))
+    return tag, value
+
+
+BlueprintLoader.add_multi_constructor("!", tagged)
+
+
+class Dashboard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.access = render("siem/dashboard/app")
+        cls.core = render("siem/wazuh/app")
+        cls.auth = render("security/authentik/app")
+
+    def test_lan_only_and_fail_closed(self):
+        route = self.access["HTTPRoute", NAME]
+        self.assertEqual(route["metadata"]["annotations"]["external-dns.alpha.kubernetes.io/hostname"], HOST)
+        self.assertEqual(route["spec"]["hostnames"], [HOST])
+        self.assertEqual(route["spec"]["parentRefs"], [
+            {"name": "envoy-internal", "namespace": "network", "sectionName": "https"}])
+        deny, callback, ui = route["spec"]["rules"]
+        self.assertNotIn("backendRefs", deny)
+        self.assertEqual(deny["matches"], [
+            {"path": {"type": "PathPrefix", "value": path},
+             "headers": [{"name": "Authorization", "type": "RegularExpression", "value": ".+"}]}
+            for path in ("/outpost.goauthentik.io/", "/")])
+        ref = deny["filters"][0]["extensionRef"]
+        self.assertEqual(self.access[ref["kind"], ref["name"]]["spec"]["directResponse"]["statusCode"], 403)
+        self.assertEqual(callback["matches"], [
+            {"path": {"type": "PathPrefix", "value": "/outpost.goauthentik.io/"}}])
+        auth_backend = [{"name": "authentik-server", "namespace": "security", "port": 80}]
+        self.assertEqual(callback["backendRefs"], auth_backend)
+        self.assertEqual(ui["backendRefs"], [{"name": NAME, "port": 5601}])
+        policy = self.access["SecurityPolicy", NAME]["spec"]
+        self.assertEqual(policy["targetRefs"], [{"group": "gateway.networking.k8s.io",
+                         "kind": "HTTPRoute", "name": NAME, "sectionName": ui["name"]}])
+        self.assertIs(policy["extAuth"]["failOpen"], False)
+        self.assertEqual(policy["extAuth"]["http"]["backendRefs"], auth_backend)
+        self.assertEqual(policy["extAuth"]["http"]["path"], "/outpost.goauthentik.io/auth/envoy")
+        grant = self.auth["ReferenceGrant", "allow-siem-namespace-extauth"]["spec"]
+        self.assertEqual(grant["to"], [{"group": "", "kind": "Service", "name": "authentik-server"}])
+        self.assertCountEqual(grant["from"], [{"group": group, "kind": kind, "namespace": "siem"}
+            for group, kind in (("gateway.envoyproxy.io", "SecurityPolicy"),
+                                ("gateway.networking.k8s.io", "HTTPRoute"))])
+
+    def test_only_dashboard_port_and_verified_tls(self):
+        policy = self.access["NetworkPolicy", NAME]["spec"]
+        service = self.access["Service", NAME]["spec"]
+        self.assertEqual(service.get("type", "ClusterIP"), "ClusterIP")
+        self.assertEqual(service["selector"], {"app.kubernetes.io/name": "wazuh-core"})
+        self.assertEqual(service["ports"], [
+            {"name": "https", "port": 5601, "targetPort": 5601, "protocol": "TCP"}])
+        self.assertEqual(policy["podSelector"], {"matchLabels": service["selector"]})
+        self.assertEqual(policy["policyTypes"], ["Ingress"])
+        self.assertEqual(policy["ingress"], [{
+            "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "network"}},
+                      "podSelector": {"matchLabels": {"gateway.envoyproxy.io/owning-gateway-name": "envoy-internal"}}}],
+            "ports": [{"port": 5601, "protocol": "TCP"}]}])
+        tls = self.access["BackendTLSPolicy", NAME]["spec"]
+        cert = self.core["Certificate", "wazuh-core-dashboard"]["spec"]
+        self.assertEqual(tls["targetRefs"], [{"group": "", "kind": "Service", "name": NAME}])
+        self.assertEqual(tls["validation"]["caCertificateRefs"], [
+            {"group": "", "kind": "Secret", "name": cert["secretName"]}])
+        self.assertEqual(tls["validation"]["hostname"], "wazuh-dashboard.siem.svc")
+        self.assertIn(tls["validation"]["hostname"], cert["dnsNames"])
+        cfg = next(o["data"] for (k, _), o in self.core.items() if k == "ConfigMap")
+        dashboard = yaml.safe_load(cfg["opensearch_dashboards.yml"])
+        self.assertEqual(dashboard["server.host"], "0.0.0.0")
+        self.assertTrue(dashboard["server.ssl.enabled"])
+        self.assertEqual(yaml.safe_load(cfg["opensearch.yml"])["network.host"], "127.0.0.1")
+        self.assertEqual(yaml.safe_load(cfg["api.yml"])["host"], ["127.0.0.1"])
+
+    def test_admin_only_outpost(self):
+        data = next(o["data"] for (k, _), o in self.auth.items()
+                    if k == "ConfigMap" and "providers-proxy.yaml" in o.get("data", {}))
+
+        def entries(key):
+            return yaml.load(data[key + ".yaml"], Loader=BlueprintLoader)["entries"]
+
+        provider = next(e["attrs"] for e in entries("providers-proxy") if e.get("id") == "proxy-wazuh")
+        self.assertEqual(provider["external_host"], "https://" + HOST)
+        self.assertEqual(provider["mode"], "forward_single")
+        self.assertFalse(provider["intercept_header_auth"])
+        ref = ("Find", ["authentik_providers_proxy.proxyprovider", ["name", "Wazuh"]])
+        outpost = next(e["attrs"] for e in entries("outposts") if e.get("id") == "outpost-embedded")
+        for branch in outpost["providers"][1][1:]:
+            self.assertEqual(branch.count(ref), 1)
+        apps = entries("applications")
+        app = next(e["attrs"] for e in apps if e.get("id") == "app-wazuh")
+        self.assertEqual(app["provider"], ref)
+        self.assertEqual(app["policy_engine_mode"], "all")
+        target = ("Find", ["authentik_core.application", ["slug", "wazuh"]])
+        bindings = [e["attrs"] for e in apps if e.get("identifiers", {}).get("target") == target]
+        self.assertCountEqual(bindings, [
+            {"group": ("Find", ["authentik_core.group", ["name", "authentik Admins"]]), "enabled": True},
+            {"policy": ("KeyOf", "policy-deny-ungranted-ai-browser-test"), "enabled": True}])

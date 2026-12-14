@@ -1,0 +1,47 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-dashboard
+spec:
+  selector:
+    app.kubernetes.io/name: wazuh-core
+  ports:
+    - name: https
+      port: 5601
+      targetPort: 5601
+      protocol: TCP
+---
+# The namespace default-deny remains in force. Only the internal proxy
+# in the network namespace can reach the dashboard. No new egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-dashboard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: wazuh-core
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: network
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+      ports:
+        - {port: 5601, protocol: TCP}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: wazuh-dashboard
+spec:
+  targetRefs:
+    - {group: "", kind: Service, name: wazuh-dashboard}
+  validation:
+    hostname: wazuh-dashboard.siem.svc
+    caCertificateRefs:
+      - {group: "", kind: Secret, name: wazuh-core-dashboard}

@@ -1,0 +1,42 @@
+---
+# The outpost handles the login callback. Only the dashboard rule reaches
+# Wazuh and requires forward auth. Wazuh still owns its own login session.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: wazuh-dashboard
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: wazuh-dashboard
+      sectionName: dashboard
+  extAuth:
+    failOpen: false
+    headersToExtAuth:
+      - accept
+      - cookie
+      - x-forwarded-proto
+      - x-forwarded-host
+      - x-forwarded-for
+      - x-forwarded-uri
+      - x-forwarded-method
+    http:
+      backendRefs:
+        - name: authentik-server
+          namespace: security
+          port: 80
+      path: /outpost.goauthentik.io/auth/envoy
+---
+# Like netboot, reject header credentials before they reach the outpost.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: wazuh-deny-authorization
+spec:
+  directResponse:
+    statusCode: 403
+    contentType: text/plain
+    body:
+      type: Inline
+      inline: "Sign in through Authentik.\n"

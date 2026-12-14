@@ -2,7 +2,7 @@
 
 Flux reconciles one manager with Filebeat, one indexer and one dashboard in a
 single StatefulSet pod. This is a private commissioning environment. There is
-no live audit exporter, remote enrollment, external route or active response.
+no live audit exporter, remote enrollment, public route or active response.
 Alloy continues to send the full sanitized audit stream to Loki. Existing
 runtime monitoring and Prometheus alerts remain independent of this pod.
 They share Kubernetes and storage failure modes with Wazuh.
@@ -18,8 +18,9 @@ They share Kubernetes and storage failure modes with Wazuh.
   and chroot. The other two containers run as UID 1000. No host namespaces,
   host mounts, privileged sysctls, Kubernetes API token or cluster RBAC.
   The single-node indexer disables mmap. The three containers share one
-  network trust boundary. Policies deny ingress and egress. Loopback and
-  privileged Kubernetes access such as port forwarding remain possible.
+  network trust boundary. The default deny policy blocks pod ingress and
+  egress. Only the internal Envoy proxy may reach the dashboard on TCP
+  5601. Manager API and indexer listeners stay on loopback.
 - The manager accepts the sanitized audit schema from a local JSON lines
   file. Rule 100101 flags 401 and 403 responses. Rule 100102 flags accepted
   ClusterRoleBinding mutation requests, including possible dry runs. A
@@ -39,14 +40,34 @@ They share Kubernetes and storage failure modes with Wazuh.
   and [single-node settings](https://github.com/wazuh/wazuh-docker/tree/v4.14.11/single-node)
   together when updating the three image digests.
 
+## Dashboard access
+
+Open **Monitoring → Wazuh** on Homepage or use [the internal dashboard](https://wazuh.homelab0.org).
+Sign in to Authentik with an account in `authentik Admins`, then sign in
+to Wazuh. Forward auth grants no Wazuh privileges. The callback prefix
+routes only to Authentik. The gateway rejects Authorization headers on
+both paths. Envoy verifies the pod certificate against the Wazuh CA.
+
+The separate `wazuh-dashboard` Flux Kustomization waits for Authentik and
+the Wazuh core. To withdraw browser access remove that Kustomization
+from `siem/kustomization.yaml` through Git. The core and its default
+deny policy stay in place. Check the internal DNS record separately.
+
+After rollout check that internal DNS follows `internal.homelab0.org`.
+If an unmanaged record already exists, reconcile only the Wazuh name
+with the internal DNS owner. Verify a signed-out browser starts Authentik
+login, an unauthorized account is denied and an admin still sees the
+native Wazuh login. Never publish the route through the external gateway.
+
 ## Verification
 
 From the repo root with Kustomize, rootless Podman, Python 3.10+ and PyYAML,
-run `python3 tests/wazuh/test_pilot.py`. This uses the manager's offline
+run `python3 -m unittest discover -s tests/wazuh`. This uses the manager's offline
 rule engine and synthetic input. Check the deployed resources separately.
 
 ```sh
 flux get kustomization wazuh -n flux-system
+flux get kustomization wazuh-dashboard -n flux-system
 kubectl -n siem get certificates,externalsecrets,pvc
 kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
@@ -65,7 +86,7 @@ JSON
 Check for one new rule 100101 alert with that audit ID in the test window,
 including in the index. No real permission change is necessary.
 
-Use an authorized session and `kubectl -n siem port-forward pod/wazuh-core-0 5601:5601`
+For local diagnostics use an authorized session and `kubectl -n siem port-forward pod/wazuh-core-0 5601:5601`
 for the dashboard at `https://127.0.0.1:5601`. Verify the dashboard with the
 public CA certificate in a dedicated trust store. Keep the CA private key
 inside the cluster. Use the generated admin credential only for commissioning
