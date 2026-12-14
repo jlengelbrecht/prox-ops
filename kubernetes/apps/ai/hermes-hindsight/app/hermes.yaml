@@ -95,7 +95,7 @@ spec:
       # The chart prints repository:tag verbatim, so tag@digest is the pin
       # (linux/amd64 manifest digest).
       # renovate: datasource=docker depName=docker.io/nousresearch/hermes-agent
-      tag: "v1.0.0@sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7"
+      tag: "v1.0.1@sha256:35b795ac3f462cb4911f077b72c4dde50acf6c544d1eff15bb87e16dbdee73a6"
       pullPolicy: IfNotPresent
 
     # Keep the image entrypoint (entrypoint-dispatch.sh -> s6-overlay /init).
