@@ -6,6 +6,8 @@ on:
       - scripts/hindsight-logging-ci-assets.py
       - .github/workflows/hindsight-logging.yaml
       - tests/hindsight-observability/test_alloy_native.py
+      - tests/hindsight-observability/test_alloy_audit.py
+      - kubernetes/apps/observability/loki/app/alloy-audit-helmrelease.yaml
       - kubernetes/apps/ai/hermes-hindsight/app/hindsight.yaml
       - kubernetes/apps/observability/loki/app/alloy-helmrelease.yaml
       - kubernetes/apps/observability/loki/app/alloy-rbac.yaml
@@ -44,4 +46,4 @@ jobs:
           echo "HINDSIGHT_HELM=$work/bin/helm" >> "$GITHUB_ENV"
           echo "ALLOY_CHART=$work/alloy-$alloy_chart_version.tgz" >> "$GITHUB_ENV"
           echo "ALLOY_BIN=$work/bin/alloy-linux-amd64" >> "$GITHUB_ENV"
-      - run: python -m unittest discover -s tests/hindsight-observability -p test_alloy_native.py -v
+      - run: python -m unittest discover -s tests/hindsight-observability -p 'test_alloy_*.py' -v

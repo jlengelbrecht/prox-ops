@@ -7,6 +7,8 @@ resources:
   - ./loki-pvc.yaml
   - ./loki-helmrelease.yaml
   - ./alloy-helmrelease.yaml
+  - ./alloy-audit-helmrelease.yaml
+  - ./audit-alerts.yaml
   - ./alloy-rbac.yaml
   - ./audit-networkpolicy.yaml
   - ./upgrade-snapshots.yaml
