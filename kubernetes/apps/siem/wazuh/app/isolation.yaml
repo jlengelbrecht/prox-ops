@@ -17,4 +17,4 @@ metadata:
 spec:
   clusterIP: None
   selector:
-    app.kubernetes.io/name: wazuh
+    app.kubernetes.io/name: wazuh-core

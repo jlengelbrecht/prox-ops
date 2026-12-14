@@ -48,16 +48,16 @@ rule engine and synthetic input. Check the deployed resources separately.
 ```sh
 flux get kustomization wazuh -n flux-system
 kubectl -n siem get certificates,externalsecrets,pvc
-kubectl -n siem rollout status statefulset/wazuh --timeout=15m
-kubectl -n siem exec wazuh-0 -c manager -- filebeat test output
+kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
+kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
 Expect three ready containers, four issued certificates, a synced
-ExternalSecret, two bound claims and a verified TLS handshake. For an
+ExternalSecret, two active bound claims and a verified TLS handshake. For an
 approved end-to-end test, append a single synthetic line in the manager.
 
 ```sh
-kubectl -n siem exec -i wazuh-0 -c manager -- sh -c 'cat >> /var/ossec/logs/kubernetes-audit.json' <<'JSON'
+kubectl -n siem exec -i wazuh-core-0 -c manager -- sh -c 'cat >> /var/ossec/logs/kubernetes-audit.json' <<'JSON'
 {"actor":"synthetic","apiGroup":"","auditID":"00000000-0000-4000-8000-000000000001","code":"403","namespace":"fixture","resource":"pods","stage":"ResponseComplete","subresource":"","verb":"get"}
 JSON
 ```
@@ -65,7 +65,7 @@ JSON
 Check for one new rule 100101 alert with that audit ID in the test window,
 including in the index. No real permission change is necessary.
 
-Use an authorized session and `kubectl -n siem port-forward pod/wazuh-0 5601:5601`
+Use an authorized session and `kubectl -n siem port-forward pod/wazuh-core-0 5601:5601`
 for the dashboard at `https://127.0.0.1:5601`. Verify the dashboard with the
 public CA certificate in a dedicated trust store. Keep the CA private key
 inside the cluster. Use the generated admin credential only for commissioning
@@ -75,11 +75,22 @@ onboarding them.
 
 ## Lifecycle and recovery
 
-External Secrets creates the immutable wazuh-bootstrap Secret once.
+External Secrets creates the immutable wazuh-core-bootstrap Secret once.
 Recreating the ExternalSecret preserves existing Secret data. Only the
 hashes are mounted in the indexer. Its security index persists accounts
 across restarts. Editing the seed file or regenerating the Secret will
 not rotate those accounts.
+
+### Pilot replacement
+
+The first replacement uses a new StatefulSet name, Secret names and issuing
+CA. The claim templates create `state-wazuh-core-0` and `index-wazuh-core-0`.
+The retired manager queue includes an old keystore. Keep both original
+claims offline and preserve the original orphaned Secret for investigation.
+Never mount them into the new pod or restore the old security index over
+the new one. Check the pod volume references and both claim identities
+before commissioning. If the replacement fails, stop the new workload
+through Flux and repair it in place. Do not roll back to the retired pod.
 
 ### Indexer password rotation
 
@@ -119,7 +130,7 @@ Filebeat and dashboard access. Rehearse on an isolated restore first.
 Reloader restarts the pod after leaf certificate renewal.
 Reissue all leaves together during a CA rollover and verify all three probes.
 
-Revert the Flux workload change to stop the pilot. The namespace is protected
+Set replicas to zero through Flux to stop the pilot. The namespace is protected
 from pruning. Keep both PVCs and the orphaned bootstrap Secret together.
 If the Secret disappears, suspend reconciliation and restore the matching
 credentials before restarting. Do not delete or recreate the security index

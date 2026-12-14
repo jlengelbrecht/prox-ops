@@ -2,40 +2,40 @@
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
-  name: wazuh-bootstrap
+  name: wazuh-core-bootstrap
 spec:
   selfSigned: {}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: wazuh-ca
+  name: wazuh-core-ca
 spec:
   isCA: true
-  commonName: wazuh-ca
-  secretName: wazuh-ca
+  commonName: wazuh-core-ca
+  secretName: wazuh-core-ca
   duration: 43800h
   renewBefore: 8760h
-  issuerRef: {name: wazuh-bootstrap}
+  issuerRef: {name: wazuh-core-bootstrap}
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
-  name: wazuh-ca
+  name: wazuh-core-ca
 spec:
   ca:
-    secretName: wazuh-ca
+    secretName: wazuh-core-ca
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: wazuh-indexer
+  name: wazuh-core-indexer
 spec:
-  secretName: wazuh-indexer
+  secretName: wazuh-core-indexer
   commonName: wazuh-indexer
   dnsNames: [localhost]
   ipAddresses: ["127.0.0.1"]
-  issuerRef: {name: wazuh-ca}
+  issuerRef: {name: wazuh-core-ca}
   privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
   duration: 2160h
   renewBefore: 720h
@@ -44,13 +44,13 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: wazuh-dashboard
+  name: wazuh-core-dashboard
 spec:
-  secretName: wazuh-dashboard
+  secretName: wazuh-core-dashboard
   commonName: wazuh-dashboard
   dnsNames: [localhost]
   ipAddresses: ["127.0.0.1"]
-  issuerRef: {name: wazuh-ca}
+  issuerRef: {name: wazuh-core-ca}
   privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
   duration: 2160h
   renewBefore: 720h
@@ -59,13 +59,13 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: wazuh-manager
+  name: wazuh-core-manager
 spec:
-  secretName: wazuh-manager
+  secretName: wazuh-core-manager
   commonName: wazuh-manager
   dnsNames: [localhost]
   ipAddresses: ["127.0.0.1"]
-  issuerRef: {name: wazuh-ca}
+  issuerRef: {name: wazuh-core-ca}
   privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
   duration: 2160h
   renewBefore: 720h

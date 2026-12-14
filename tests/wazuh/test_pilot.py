@@ -43,6 +43,22 @@ class Pilot(unittest.TestCase):
                 if "PASSWORD" in env["name"]:
                     self.assertNotEqual(env["valueFrom"]["secretKeyRef"]["key"], "admin")
 
+    def test_replacement_does_not_reuse_retired_state(self):
+        workload = self.resources["StatefulSet"]
+        self.assertEqual(workload["metadata"]["name"], "wazuh-core")
+        self.assertEqual(self.resources["Service"]["spec"]["selector"],
+                         workload["spec"]["selector"]["matchLabels"])
+        self.assertFalse(any("persistentVolumeClaim" in v for v in self.pod["volumes"]))
+        names = {v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
+        self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
+                                 "wazuh-core-dashboard", "wazuh-core-bootstrap"})
+        self.assertEqual(self.resources["ExternalSecret"]["spec"]["target"]["name"],
+                         "wazuh-core-bootstrap")
+        for c in self.pod["containers"]:
+            for env in c["env"]:
+                if "valueFrom" in env:
+                    self.assertEqual(env["valueFrom"]["secretKeyRef"]["name"], "wazuh-core-bootstrap")
+
     def test_only_filebeat_receives_shipper_settings(self):
         manager = next(c for c in self.pod["containers"] if c["name"] == "manager")
         env = {e["name"]: e for e in manager["env"]}
