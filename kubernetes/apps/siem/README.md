@@ -69,11 +69,14 @@ onboarding them.
 
 ## Lifecycle and recovery
 
-External Secrets creates wazuh-bootstrap once. Only the hashes are mounted
+External Secrets creates the immutable wazuh-bootstrap Secret once.
+Recreating the ExternalSecret preserves existing Secret data. Only the hashes are mounted
 in the indexer. Its security index persists accounts across restarts.
 Editing the seed file or regenerating the Secret will not rotate those
 accounts. Coordinate supported security API changes and client credentials
-during rotation. Reloader restarts the pod after leaf certificate renewal.
+during rotation. Stage a new versioned immutable Secret and switch references
+only after verifying the new accounts. Never delete the existing Secret as
+a way to rotate it. Reloader restarts the pod after leaf certificate renewal.
 Reissue all leaves together during a CA rollover and verify all three probes.
 
 Revert the Flux workload change to stop the pilot. The namespace is protected

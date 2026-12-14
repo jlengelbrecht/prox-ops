@@ -17,6 +17,14 @@ class Pilot(unittest.TestCase):
         cls.resources = {obj["kind"]: obj for obj in objects}
         cls.pod = cls.resources["StatefulSet"]["spec"]["template"]["spec"]
 
+    def test_reinstall_preserves_accounts(self):
+        spec = self.resources["ExternalSecret"]["spec"]
+        self.assertEqual(spec["refreshPolicy"], "CreatedOnce")
+        self.assertEqual(spec["target"]["creationPolicy"], "Orphan")
+        self.assertTrue(spec["target"]["immutable"])
+        policy = self.resources["StatefulSet"]["spec"]["persistentVolumeClaimRetentionPolicy"]
+        self.assertEqual(policy, {"whenDeleted": "Retain", "whenScaled": "Retain"})
+
     def test_isolation(self):
         policy = self.resources["NetworkPolicy"]["spec"]
         self.assertEqual(policy["podSelector"], {})
