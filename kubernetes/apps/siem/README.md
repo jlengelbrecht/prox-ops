@@ -119,7 +119,15 @@ browser session. Never publish the route through the external gateway.
 
 From the repo root with Kustomize, rootless Podman, Python 3.10+ and PyYAML,
 run `python3 -m unittest discover -s tests/wazuh`. This uses the manager's offline
-rule engine and synthetic input. Check the deployed resources separately.
+rule engine and synthetic input. Check the alert expressions using
+`promtool` and Mike Farah's `yq` before checking the deployed resources.
+
+```sh
+work=$(mktemp -d)
+cp tests/wazuh/alerts.test.yaml "$work/"
+yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
+(cd "$work" && promtool test rules alerts.test.yaml)
+```
 
 ```sh
 flux get kustomization wazuh -n flux-system

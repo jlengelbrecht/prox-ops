@@ -1,0 +1,27 @@
+---
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: stopped reader and disk pressure
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-audit-reader"}'
+        values: '1 0 0 0 0 1 1'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="siem",persistentvolumeclaim="index-wazuh-core-0"}'
+        values: '2x6'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="siem",persistentvolumeclaim="index-wazuh-core-0"}'
+        values: '10x6'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhAuditDeliveryFailed",alertstate="firing"})
+        eval_time: 4m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(ALERTS{alertname="WazuhStoragePressure",alertstate="firing"})
+        eval_time: 6m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{alertname="WazuhAuditDeliveryFailed",alertstate="firing"}
+        eval_time: 6m
+        exp_samples: []

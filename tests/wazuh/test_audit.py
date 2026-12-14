@@ -48,6 +48,7 @@ class Delivery(unittest.TestCase):
             with path.open("ab") as out:
                 out.write(b'{"partial')
             journal = audit.Journal(path)
+            self.assertEqual(journal.commit([], NOW), 0)
             self.assertEqual(json.loads(path.read_bytes()), row)
             other = row | {"auditID": "00000000-0000-4000-8000-000000000124"}
             with patch.object(audit, "MAX_BODY", 1):
@@ -56,6 +57,20 @@ class Delivery(unittest.TestCase):
             self.assertEqual(audit.Journal(path).commit([row, other], NOW), 0)
             with self.assertRaises(ValueError):
                 journal.commit([other] * (audit.LIMIT + 1), NOW)
+
+    def test_partial_write_then_retry_without_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "feed.json"
+            journal = audit.Journal(path)
+            row = audit.select(str(NOW), EVENT, NOW)
+            other = row | {"auditID": "00000000-0000-4000-8000-000000000124"}
+            write = audit.os.write
+            with patch.object(audit.os, "write", side_effect=lambda fd, data: write(fd, data[:-8])):
+                with self.assertRaises(OSError):
+                    journal.commit([row, other], NOW)
+            self.assertEqual(journal.commit([row, other], NOW), 1)
+            self.assertEqual([json.loads(line) for line in path.read_bytes().splitlines()], [row, other])
+            self.assertEqual(audit.Journal(path).commit([row, other], NOW), 0)
 
     def test_no_fallback_to_raw_loki_input(self):
         with patch.object(audit.http.client, "HTTPConnection") as loki, \

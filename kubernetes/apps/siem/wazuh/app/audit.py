@@ -124,7 +124,13 @@ class Journal:
     def __init__(self, path):
         self.path = path
         self.previous = path.with_suffix(".previous")
+        # Delay disk access until the first heartbeat. A storage fault should
+        # fail delivery without taking the dashboard out of service.
+        self.dirty = True
         self.seen = {}
+
+    def recover(self):
+        seen = {}
         self.path.touch(exist_ok=True)
         for source in (self.previous, self.path):
             if source.exists():
@@ -135,11 +141,17 @@ class Journal:
                             lines.truncate(lines.tell() - len(line))
                             break
                         event = json.loads(line)
-                        self.seen[event["auditID"]] = int(event["auditTimeNs"])
+                        seen[event["auditID"]] = int(event["auditTimeNs"])
+                    # A prior write may have failed on fsync after complete lines.
+                    os.fsync(lines.fileno())
+        self.seen = seen
+        self.dirty = False
 
     def commit(self, batch, now):
         if not isinstance(batch, list) or len(batch) > LIMIT:
             raise ValueError("invalid batch")
+        if self.dirty:
+            self.recover()
         self.seen = {k: t for k, t in self.seen.items() if t >= now - WINDOW - 60 * SECOND}
         fresh = {}
         for record in batch:
@@ -155,14 +167,19 @@ class Journal:
             return 0
         if len(self.seen) + len(fresh) > 2500:
             raise ValueError("rate limit")
+        # Do not accept another append until we know the journal ends on a
+        # complete record. Any exception leaves dirty set for recovery.
+        self.dirty = True
         if self.path.exists() and self.path.stat().st_size >= 4 * MAX_BODY:
             self.path.replace(self.previous)
-        with self.path.open("ab") as output:
-            for event in fresh.values():
-                output.write(json.dumps(event, separators=(",", ":")).encode() + b"\n")
-            output.flush()
+        payload = b"".join(json.dumps(v, separators=(",", ":")).encode() + b"\n"
+                           for v in fresh.values())
+        with self.path.open("ab", buffering=0) as output:
+            if os.write(output.fileno(), payload) != len(payload):
+                raise OSError("short journal write")
             os.fsync(output.fileno())
         self.seen.update({k: int(v["auditTimeNs"]) for k, v in fresh.items()})
+        self.dirty = False
         return len(fresh)
 
 
