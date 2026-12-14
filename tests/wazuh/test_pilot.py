@@ -42,6 +42,16 @@ class Pilot(unittest.TestCase):
                 if "PASSWORD" in env["name"]:
                     self.assertNotEqual(env["valueFrom"]["secretKeyRef"]["key"], "admin")
 
+    def test_manager_recovery_does_not_depend_on_indexer(self):
+        manager = next(c for c in self.pod["containers"] if c["name"] == "manager")
+        live = manager["livenessProbe"]["exec"]
+        self.assertEqual(live, manager["startupProbe"]["exec"])
+        checks = live["command"][-1].strip().splitlines()
+        self.assertTrue(all(line.startswith("pgrep ") for line in checks))
+        for name in ("wazuh-analysisd", "wazuh-logcollector", "filebeat"):
+            self.assertTrue(any(name in line for line in checks))
+        self.assertIn("filebeat test output", manager["readinessProbe"]["exec"]["command"][-1])
+
     def test_rules(self):
         event = dict(actor="synthetic", auditID="00000000-0000-4000-8000-000000000001",
                      apiGroup="rbac.authorization.k8s.io", resource="clusterrolebindings",

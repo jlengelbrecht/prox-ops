@@ -107,15 +107,34 @@ spec:
             - {name: state, subPath: logs, mountPath: /var/ossec/logs}
             - {name: state, subPath: queue, mountPath: /var/ossec/queue}
             - {name: state, subPath: filebeat, mountPath: /var/lib/filebeat}
+          # The s6 supervisor can stay alive after the Wazuh daemons exit.
+          # Give first boot five minutes. Never restart on indexer connectivity.
+          startupProbe:
+            exec: &managerProcesses
+              command:
+                - /bin/bash
+                - -ec
+                - |
+                  pgrep -r RSD -x wazuh-analysisd >/dev/null
+                  pgrep -r RSD -f '^/var/ossec/bin/wazuh-logcollector( |$)' >/dev/null
+                  pgrep -r RSD -x filebeat >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec: *managerProcesses
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
           readinessProbe:
             exec:
               command:
                 - /bin/bash
                 - -ec
                 - |
-                  pgrep -x wazuh-analysisd >/dev/null
-                  pgrep -f '^/var/ossec/bin/wazuh-logcollector' >/dev/null
-                  pgrep -x filebeat >/dev/null
+                  pgrep -r RSD -x wazuh-analysisd >/dev/null
+                  pgrep -r RSD -f '^/var/ossec/bin/wazuh-logcollector( |$)' >/dev/null
+                  pgrep -r RSD -x filebeat >/dev/null
                   test "$(curl -sS --max-time 4 --cacert /run/manager-tls/ca.crt -o /dev/null -w '%{http_code}' https://127.0.0.1:55000/)" = 401
                   filebeat test output >/dev/null
             periodSeconds: 30
