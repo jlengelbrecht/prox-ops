@@ -70,13 +70,47 @@ onboarding them.
 ## Lifecycle and recovery
 
 External Secrets creates the immutable wazuh-bootstrap Secret once.
-Recreating the ExternalSecret preserves existing Secret data. Only the hashes are mounted
-in the indexer. Its security index persists accounts across restarts.
-Editing the seed file or regenerating the Secret will not rotate those
-accounts. Coordinate supported security API changes and client credentials
-during rotation. Stage a new versioned immutable Secret and switch references
-only after verifying the new accounts. Never delete the existing Secret as
-a way to rotate it. Reloader restarts the pod after leaf certificate renewal.
+Recreating the ExternalSecret preserves existing Secret data. Only the
+hashes are mounted in the indexer. Its security index persists accounts
+across restarts. Editing the seed file or regenerating the Secret will
+not rotate those accounts.
+
+### Indexer password rotation
+
+Use the bundled [securityadmin.sh](https://docs.opensearch.org/latest/security/configuration/security-admin/)
+during an approved maintenance window. Expect a brief interruption to
+Filebeat and dashboard access. Rehearse on an isolated restore first.
+
+1. Stage a separately named immutable Secret. Keep the current Secret,
+   PVCs and client references intact. Preserve the manager API password
+   for this operation. Its rotation is separate from indexer passwords.
+2. The pilot has no standing admin certificate. A temporary reviewed Flux
+   change must authorize the exact DN of a dedicated short-lived client
+   certificate under `plugins.security.authcz.admin_dn` and restart the
+   indexer. Use the trusted CA, a separate key and a protected maintenance
+   session. Never use the node certificate. Stop if the admin identity
+   cannot be verified.
+3. Use `securityadmin.sh -backup` against `127.0.0.1:9200` with cluster
+   name `wazuh` and verified TLS (`-cacert`, `-cert`, `-key`). Protect the
+   backup outside the pod. Start with its current internal user database.
+   Replace only the intended bcrypt hashes for `shipper`, `kibanaserver`
+   (Secret key `dashboard`) and, if rotating it, `admin`. Keep every other
+   user, role mapping and reserved flag. Do not commit hashes or passwords.
+4. With the same connection settings apply just that database using
+   `securityadmin.sh -f <updated-internal-users.yml> -t internalusers`.
+   This replaces the complete internal users document. Verify each new
+   login and expected roles via `GET /_plugins/_security/authinfo` over
+   verified HTTPS **before** switching any client references.
+5. Switch the Secret references in Flux, including the bootstrap hashes.
+   Verify manager API access, Filebeat output, dashboard login and a new
+   indexed test alert. If verification fails, restore the backed-up users
+   with the same single-document command and revert the references.
+6. Remove the temporary admin DN and key material, restart the indexer
+   and verify readiness again. Retire old credentials only after success.
+
+### Certificates and rollback
+
+Reloader restarts the pod after leaf certificate renewal.
 Reissue all leaves together during a CA rollover and verify all three probes.
 
 Revert the Flux workload change to stop the pilot. The namespace is protected
