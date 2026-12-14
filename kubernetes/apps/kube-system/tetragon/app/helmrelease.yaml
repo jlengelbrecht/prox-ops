@@ -6,6 +6,7 @@ metadata:
   namespace: kube-system
 spec:
   interval: 30m
+  timeout: 15m
   chart:
     spec:
       chart: tetragon
@@ -30,6 +31,15 @@ spec:
     cleanupOnFail: true
     recreate: true
   values:
+    # One unavailable worker can otherwise consume the entire rollout budget.
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 2
+    export:
+      mode: stdout
+      filenames: [tetragon.log]
+
     # Never evicted when a large model wakes (kubernetes/apps/kube-system/priorityclasses).
     priorityClassName: homelab-critical
     # =============================================================================
@@ -93,10 +103,14 @@ spec:
       # -------------------------------------------------------------------------
       # EVENT EXPORT CONFIGURATION
       # -------------------------------------------------------------------------
-      # Export to stdout for Alloy/Loki collection (required by project guidelines)
-      # Using /dev/stdout ensures logs are collected by Alloy without file rotation
-      exportFilename: /dev/stdout
-      exportRateLimit: 1000  # events/second cap to prevent log flooding
+      # The chart prefixes both filenames with its shared exportDirectory.
+      # The export-stdout sidecar tails this rotating file for Alloy.
+      exportFilename: tetragon.log
+      exportRateLimit: 1000  # events per minute per agent
+      # Filter before file and stdout. Keep event time and node (envelope),
+      # workload identity and policy context. Omit argv, ancestors and probe args.
+      fieldFilters: |-
+        {"action":"INCLUDE","fields":"process.binary,process.pod.namespace,process.pod.name,process.pod.workload,process.pod.container.name,policy_name,action"}
 
       # Allow all standard event types for observability
       exportAllowList: |-

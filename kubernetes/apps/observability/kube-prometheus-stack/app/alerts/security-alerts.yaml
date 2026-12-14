@@ -1,224 +1,127 @@
 ---
-# Tetragon Security Alert Rules
-# Runtime security monitoring for DMZ (Plex) and IoT (Home Assistant) namespaces
-apiVersion: v1
-kind: ConfigMap
+# See tests/tetragon for the old ConfigMap rule inventory and offline fixtures.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
 metadata:
   name: tetragon-security-alerts
   namespace: observability
   labels:
     prometheus: kube-prometheus-stack
     role: alert-rules
-data:
-  tetragon-security-alerts.yaml: |
-    groups:
-      - name: tetragon-security
-        interval: 30s
-        rules:
-          # CRITICAL: Shell execution in DMZ namespace (Plex)
-          - alert: TetragonDMZShellExecution
-            expr: |
-              increase(tetragon_events_total{
-                namespace="media",
-                type="process_exec",
-                binary=~".*/sh|.*/bash|.*/zsh"
-              }[5m]) > 0
-            for: 1m
-            labels:
-              severity: critical
-              namespace: media
-              category: security
-            annotations:
-              summary: "Shell execution detected in DMZ namespace"
-              description: |
-                Shell execution attempt detected in media namespace (Plex DMZ).
-                This may indicate a security breach or unauthorized access.
-                Namespace: {{ $labels.namespace }}
-                Pod: {{ $labels.pod }}
-                Binary: {{ $labels.binary }}
-                Count: {{ $value }}
+spec:
+  groups:
+    - name: tetragon-agent-health
+      interval: 1m
+      rules:
+        # The agent ServiceMonitor attaches node and honors event labels.
+        # Compare identities so a missing target and a failed scrape both count.
+        - record: node:tetragon_agent_up:max
+          expr: |
+            max by (node) (up{job="tetragon",node!=""} == 1)
+            and on (node) kube_node_status_condition{condition="Ready",status="true"} == 1
 
-          # CRITICAL: Shell execution in IoT namespace (Home Assistant)
-          - alert: TetragonIoTShellExecution
-            expr: |
-              increase(tetragon_events_total{
-                namespace="iot",
-                type="process_exec",
-                binary=~".*/sh|.*/bash|.*/zsh"
-              }[5m]) > 0
-            for: 1m
-            labels:
-              severity: critical
-              namespace: iot
-              category: security
-            annotations:
-              summary: "Shell execution detected in IoT namespace"
-              description: |
-                Shell execution attempt detected in IoT namespace (Home Assistant).
-                This may indicate a security breach or unauthorized access.
-                Namespace: {{ $labels.namespace }}
-                Pod: {{ $labels.pod }}
-                Binary: {{ $labels.binary }}
-                Count: {{ $value }}
+        - alert: TetragonAgentDown
+          expr: |
+            max by (node) (kube_node_status_condition{condition="Ready",status="true"} == 1)
+            unless on (node) node:tetragon_agent_up:max
+          for: 5m
+          labels:
+            severity: critical
+            component: tetragon
+          annotations:
+            summary: "Tetragon coverage missing on {{ $labels.node }}"
+            description: "Check the agent DaemonSet and ServiceMonitor target on this Ready node."
 
-          # CRITICAL: Privilege escalation attempts
-          - alert: TetragonPrivilegeEscalation
-            expr: |
-              increase(tetragon_events_total{
-                type="process_exec",
-                binary=~".*/sudo|.*/su"
-              }[5m]) > 0
-            for: 1m
-            labels:
-              severity: critical
-              category: security
-            annotations:
-              summary: "Privilege escalation attempt detected"
-              description: |
-                Attempted privilege escalation detected via sudo/su.
-                Namespace: {{ $labels.namespace }}
-                Pod: {{ $labels.pod }}
-                Binary: {{ $labels.binary }}
-                Count: {{ $value }}
+        - alert: TetragonCoverageUnknown
+          expr: absent(kube_node_status_condition{condition="Ready",status="true"})
+          for: 5m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: "Tetragon node inventory unavailable"
+            description: "Check kube-state-metrics before relying on the agent coverage count."
 
-          # CRITICAL: Enforcement actions (SIGKILL)
-          - alert: TetragonEnforcementAction
-            expr: |
-              increase(tetragon_policy_events_total{
-                action="SIGKILL"
-              }[5m]) > 0
-            for: 1m
-            labels:
-              severity: high
-              category: security
-            annotations:
-              summary: "Tetragon enforcement action taken"
-              description: |
-                Tetragon blocked and killed a process due to policy violation.
-                Namespace: {{ $labels.namespace }}
-                Policy: {{ $labels.policy_name }}
-                Count: {{ $value }}
+        # The agent can increment events_exported_total even when encoding fails.
+        # Compare attempts to independent CRI reads. Quiet nodes need no heartbeat.
+        - alert: TetragonExportFeedMissing
+          expr: |
+            node:tetragon_agent_up:max
+            unless on (node) (
+              (
+                max by (node) (increase(tetragon_events_exported_total{job="tetragon"}[15m])) == 0
+                unless on (node)
+                sum by (node) (increase(tetragon_policy_events_total{job="tetragon",namespace!~"kube-system|cilium|"}[15m])) > 0
+              )
+              or
+              label_replace(
+                sum by (node_name) (increase(loki_process_custom_tetragon_events_total[15m])) > 0,
+                "node", "$1", "node_name", "(.+)"
+              )
+            )
+          for: 5m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: "Tetragon export feed missing on {{ $labels.node }}"
+            description: "Compare export attempts, export-stdout logs and Alloy reads. Check the exporter metric and Alloy scrape if either is missing."
 
-          # HIGH: Unusual file access in sensitive directories
-          - alert: TetragonSensitiveFileAccess
-            expr: |
-              increase(tetragon_events_total{
-                type=~".*file.*",
-                path=~".*/etc/.*|.*/root/.*|.*/var/.*",
-                namespace=~"media|iot"
-              }[15m]) > 10
-            for: 5m
-            labels:
-              severity: high
-              category: security
-            annotations:
-              summary: "High rate of sensitive file access detected"
-              description: |
-                Elevated file access to sensitive directories detected.
-                Namespace: {{ $labels.namespace }}
-                Pod: {{ $labels.pod }}
-                Path pattern: {{ $labels.path }}
-                Count: {{ $value }}
+        - alert: TetragonExportDrops
+          expr: |
+            sum by (node) (increase(tetragon_export_ratelimit_events_dropped_total{job="tetragon"}[15m])) > 0
+            and on (node) node:tetragon_agent_up:max
+          for: 2m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: "Tetragon dropped rate-limited events on {{ $labels.node }}"
+            description: "Review event volume and filters before changing the per-agent export budget."
 
-          # HIGH: Network connection anomalies
-          - alert: TetragonAnomalousConnections
-            expr: |
-              rate(tetragon_events_total{
-                type=~".*connect.*",
-                namespace=~"media|iot"
-              }[5m]) > 10
-            for: 5m
-            labels:
-              severity: high
-              category: security
-            annotations:
-              summary: "High rate of network connections detected"
-              description: |
-                Anomalously high network connection rate detected.
-                Namespace: {{ $labels.namespace }}
-                Pod: {{ $labels.pod }}
-                Rate: {{ $value | humanize }}/sec
+        - alert: TetragonPolicyErrors
+          expr: |
+            max by (node) (tetragon_tracingpolicy_loaded{job="tetragon",state=~"error|load_error"}) > 0
+            and on (node) node:tetragon_agent_up:max
+          for: 5m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: "Tetragon policy errors on {{ $labels.node }}"
+            description: "Check tracing policy load state and agent errors on this node."
 
-          # WARNING: Configuration file modifications
-          - alert: TetragonConfigModification
-            expr: |
-              increase(tetragon_events_total{
-                type="file_write",
-                path=~".*\\.conf|.*\\.config|.*\\.yaml|.*\\.yml"
-              }[15m]) > 5
-            for: 5m
-            labels:
-              severity: warning
-              category: security
-            annotations:
-              summary: "Configuration file modifications detected"
-              description: |
-                Multiple configuration file modifications detected.
-                Namespace: {{ $labels.namespace }}
-                Pod: {{ $labels.pod }}
-                Count: {{ $value }}
+    - name: tetragon-security
+      interval: 1m
+      rules:
+        # Catch the first nonzero sample of a new series as well as increments.
+        # Keep paths, arguments and per-process labels out of notifications.
+        - alert: TetragonPrivilegeEscalation
+          expr: |
+            sum by (namespace, workload) (
+              increase(tetragon_events_total{job="tetragon",namespace=~"media|iot|downloads",type="PROCESS_EXEC",binary=~"(.*/)?(sudo|su)"}[10m]) > 0
+              or
+              (tetragon_events_total{job="tetragon",namespace=~"media|iot|downloads",type="PROCESS_EXEC",binary=~"(.*/)?(sudo|su)"} > 0
+                unless tetragon_events_total{job="tetragon",namespace=~"media|iot|downloads",type="PROCESS_EXEC",binary=~"(.*/)?(sudo|su)"} offset 10m)
+            ) > 0
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: "Privilege utility executed in {{ $labels.namespace }}"
+            description: "Review sudo or su activity for {{ $labels.workload }} and correlate with expected startup tasks."
 
-          # WARNING: Tetragon event rate spike
-          - alert: TetragonEventRateHigh
-            expr: |
-              rate(tetragon_events_total[5m]) > 100
-            for: 10m
-            labels:
-              severity: warning
-              category: security
-            annotations:
-              summary: "Tetragon event rate unusually high"
-              description: |
-                Tetragon is generating events at an elevated rate.
-                This may indicate unusual system activity or misconfiguration.
-                Namespace: {{ $labels.namespace }}
-                Rate: {{ $value | humanize }}/sec
-
-          # INFO: Tetragon metrics collection working
-          - alert: TetragonMetricsAvailable
-            expr: |
-              up{job="tetragon"} == 1
-            for: 5m
-            labels:
-              severity: info
-              category: monitoring
-            annotations:
-              summary: "Tetragon metrics are being collected"
-              description: |
-                Tetragon is successfully exporting metrics to Prometheus.
-                This is an informational alert confirming monitoring is active.
-
-      - name: tetragon-agent-health
-        interval: 1m
-        rules:
-          # CRITICAL: Tetragon agent down
-          - alert: TetragonAgentDown
-            expr: |
-              up{job="tetragon"} == 0
-            for: 5m
-            labels:
-              severity: critical
-              category: monitoring
-            annotations:
-              summary: "Tetragon agent is down"
-              description: |
-                Tetragon monitoring agent is not responding.
-                Runtime security monitoring is unavailable.
-                Instance: {{ $labels.instance }}
-
-          # WARNING: Tetragon policy errors
-          - alert: TetragonPolicyErrors
-            expr: |
-              increase(tetragon_policy_events_total{
-                action="error"
-              }[15m]) > 0
-            for: 5m
-            labels:
-              severity: warning
-              category: security
-            annotations:
-              summary: "Tetragon policy errors detected"
-              description: |
-                Tetragon encountered errors applying security policies.
-                Policy: {{ $labels.policy_name }}
-                Count: {{ $value }}
+        - alert: TetragonMinerPolicyMatch
+          expr: |
+            sum by (namespace, workload) (
+              increase(tetragon_policy_events_total{job="tetragon",policy="detect-cryptominers"}[10m]) > 0
+              or
+              (tetragon_policy_events_total{job="tetragon",policy="detect-cryptominers"} > 0
+                unless tetragon_policy_events_total{job="tetragon",policy="detect-cryptominers"} offset 10m)
+            ) > 0
+          labels:
+            severity: high
+            component: tetragon
+          annotations:
+            summary: "Miner policy matched in {{ $labels.namespace }}"
+            description: "Investigate the executable match for {{ $labels.workload }}. This policy only observes activity."

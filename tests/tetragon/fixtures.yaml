@@ -1,0 +1,143 @@
+---
+rule_files: [rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: failed scrape and missing target only on Ready nodes
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{condition="Ready",status="true",node="missing"}'
+        values: '1x8'
+      - series: 'kube_node_status_condition{condition="Ready",status="true",node="down"}'
+        values: '1x8'
+      - series: 'up{job="tetragon",node="down"}'
+        values: '0x6 1x1'
+      - series: 'kube_node_status_condition{condition="Ready",status="true",node="offline"}'
+        values: '0x8'
+      - series: 'up{job="tetragon",node="offline"}'
+        values: '0x8'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TetragonAgentDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TetragonAgentDown
+        exp_alerts:
+          - &missing
+            exp_labels: {node: missing, severity: critical, component: tetragon}
+            exp_annotations:
+              summary: Tetragon coverage missing on missing
+              description: Check the agent DaemonSet and ServiceMonitor target on this Ready node.
+          - exp_labels: {node: down, severity: critical, component: tetragon}
+            exp_annotations:
+              summary: Tetragon coverage missing on down
+              description: Check the agent DaemonSet and ServiceMonitor target on this Ready node.
+      - eval_time: 8m
+        alertname: TetragonAgentDown
+        exp_alerts: [*missing]
+
+  - name: missing inventory is not healthy
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TetragonCoverageUnknown
+        exp_alerts:
+          - exp_labels: {condition: Ready, status: "true", severity: warning, component: tetragon}
+            exp_annotations:
+              summary: Tetragon node inventory unavailable
+              description: Check kube-state-metrics before relying on the agent coverage count.
+
+  - name: no reads, recovery, stalled reads, idle node, rate limit and policy errors
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{condition="Ready",status="true",node="a"}'
+        values: '1x45'
+      - series: 'up{job="tetragon",node="a"}'
+        values: '1x45'
+      - series: 'tetragon_events_exported_total{job="tetragon",node="a"}'
+        values: '0+1x30 30x14'
+      - series: 'loki_process_custom_tetragon_events_total{node_name="a"}'
+        values: '_x7 0 1x36'
+      - series: 'loki_process_custom_tetragon_events_total{node_name="b"}'
+        values: '0+1x45'
+      - series: 'tetragon_export_ratelimit_events_dropped_total{job="tetragon",node="a"}'
+        values: '0 1x44'
+      - series: 'tetragon_tracingpolicy_loaded{job="tetragon",state="load_error",node="a"}'
+        values: '1x7 0x37'
+      - series: 'tetragon_tracingpolicy_loaded{job="tetragon",state="enabled",node="a"}'
+        values: '6x45'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TetragonExportFeedMissing
+        exp_alerts: &silent
+          - exp_labels: {node: a, severity: warning, component: tetragon}
+            exp_annotations:
+              summary: Tetragon export feed missing on a
+              description: Compare export attempts, export-stdout logs and Alloy reads. Check the exporter metric and Alloy scrape if either is missing.
+      - eval_time: 12m
+        alertname: TetragonExportFeedMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: TetragonExportFeedMissing
+        exp_alerts: *silent
+      - eval_time: 45m
+        alertname: TetragonExportFeedMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TetragonPolicyErrors
+        exp_alerts:
+          - exp_labels: {node: a, severity: warning, component: tetragon}
+            exp_annotations:
+              summary: Tetragon policy errors on a
+              description: Check tracing policy load state and agent errors on this node.
+      - eval_time: 12m
+        alertname: TetragonPolicyErrors
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TetragonExportDrops
+        exp_alerts:
+          - exp_labels: {node: a, severity: warning, component: tetragon}
+            exp_annotations:
+              summary: Tetragon dropped rate-limited events on a
+              description: Review event volume and filters before changing the per-agent export budget.
+      - eval_time: 30m
+        alertname: TetragonExportDrops
+        exp_alerts: []
+
+  - name: first sample, later increment, case and policy specificity, expiry
+    interval: 1m
+    input_series:
+      - series: 'tetragon_events_total{job="tetragon",namespace="media",workload="demo",type="PROCESS_EXEC",binary="/usr/bin/sudo"}'
+        values: '1x12 2x12'
+      - series: 'tetragon_events_total{job="tetragon",namespace="iot",type="process_exec",binary="/bin/su"}'
+        values: '0+1x25'
+      - series: 'tetragon_events_total{job="tetragon",namespace="downloads",type="PROCESS_EXEC",binary="/bin/sh"}'
+        values: '0+1x25'
+      - series: 'tetragon_policy_events_total{job="tetragon",policy="detect-cryptominers",namespace="media",workload="demo"}'
+        values: '1x25'
+      - series: 'tetragon_policy_events_total{job="tetragon",policy="media-process-execution",namespace="media"}'
+        values: '0+1x25'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TetragonPrivilegeEscalation
+        exp_alerts: &utility
+          - exp_labels: {namespace: media, workload: demo, severity: warning, component: tetragon}
+            exp_annotations:
+              summary: Privilege utility executed in media
+              description: Review sudo or su activity for demo and correlate with expected startup tasks.
+      - eval_time: 14m
+        alertname: TetragonPrivilegeEscalation
+        exp_alerts: *utility
+      - eval_time: 24m
+        alertname: TetragonPrivilegeEscalation
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: TetragonMinerPolicyMatch
+        exp_alerts:
+          - exp_labels: {namespace: media, workload: demo, severity: high, component: tetragon}
+            exp_annotations:
+              summary: Miner policy matched in media
+              description: Investigate the executable match for demo. This policy only observes activity.
+      - eval_time: 14m
+        alertname: TetragonMinerPolicyMatch
+        exp_alerts: []
