@@ -1144,18 +1144,24 @@
     {
       // The central components must match down to the patch. Keep digest-only
       // rebuilds independent, since a registry may rebuild just one image.
-      description: 'Require manual review by default for Wazuh central images',
+      description: 'Separate Wazuh patches from minor and major releases',
       matchDatasources: ['docker'],
-      matchPackageNames: ['docker.io/wazuh/wazuh-{manager,indexer,dashboard}'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-manager', 'docker.io/wazuh/wazuh-indexer', 'docker.io/wazuh/wazuh-dashboard'],
       separateMajorMinor: true,
       separateMinorPatch: true,
-      automerge: false,
       ignoreTests: false,
+    },
+    {
+      description: 'Review Wazuh non-patch updates manually',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-manager', 'docker.io/wazuh/wazuh-indexer', 'docker.io/wazuh/wazuh-dashboard'],
+      matchUpdateTypes: ['minor', 'major', 'digest', 'pinDigest', 'pin', 'rollback', 'replacement', 'bump'],
+      automerge: false,
     },
     {
       description: 'Group Wazuh releases and suppress small partial updates',
       matchDatasources: ['docker'],
-      matchPackageNames: ['docker.io/wazuh/wazuh-{manager,indexer,dashboard}'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-manager', 'docker.io/wazuh/wazuh-indexer', 'docker.io/wazuh/wazuh-dashboard'],
       matchUpdateTypes: ['major', 'minor', 'patch'],
       groupName: 'Wazuh core',
       // Managers may report the same image twice. CI enforces the complete set.
@@ -1164,7 +1170,7 @@
     {
       description: 'Auto-merge complete Wazuh patch sets after three days and required CI',
       matchDatasources: ['docker'],
-      matchPackageNames: ['docker.io/wazuh/wazuh-{manager,indexer,dashboard}'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-manager', 'docker.io/wazuh/wazuh-indexer', 'docker.io/wazuh/wazuh-dashboard'],
       matchUpdateTypes: ['patch'],
       minimumReleaseAge: '3 days',
       minimumReleaseAgeBehaviour: 'timestamp-required',
