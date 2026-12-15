@@ -12,7 +12,7 @@ spec:
     repository: ${APP}-volsync
     copyMethod: Snapshot
     volumeSnapshotClassName: ${VOLSYNC_SNAPSHOT_CLASS:=ceph-block-snapshot}
-    cacheCapacity: 1Gi
+    cacheCapacity: ${VOLSYNC_CACHE_CAPACITY:=1Gi}
     cacheStorageClassName: ceph-block
     pruneIntervalDays: 7
     retain:
