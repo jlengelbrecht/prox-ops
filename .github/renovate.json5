@@ -1141,6 +1141,36 @@
       automerge: false,
       prBodyNotes: ['Before merging, check the upstream release and take a quiesced backup of the Open Flow volume.'],
     },
+    {
+      // The central components must match down to the patch. Keep digest-only
+      // rebuilds independent, since a registry may rebuild just one image.
+      description: 'Require manual review by default for Wazuh central images',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-{manager,indexer,dashboard}'],
+      separateMajorMinor: true,
+      separateMinorPatch: true,
+      automerge: false,
+      ignoreTests: false,
+    },
+    {
+      description: 'Group Wazuh releases and suppress small partial updates',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-{manager,indexer,dashboard}'],
+      matchUpdateTypes: ['major', 'minor', 'patch'],
+      groupName: 'Wazuh core',
+      // Managers may report the same image twice. CI enforces the complete set.
+      minimumGroupSize: 3,
+    },
+    {
+      description: 'Auto-merge complete Wazuh patch sets after three days and required CI',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-{manager,indexer,dashboard}'],
+      matchUpdateTypes: ['patch'],
+      minimumReleaseAge: '3 days',
+      minimumReleaseAgeBehaviour: 'timestamp-required',
+      automerge: true,
+      automergeType: 'pr',
+    },
   ],
   ignorePaths: [
     '**/*.sops.*',
