@@ -1,0 +1,218 @@
+# Manual use only. Fill in the three empty values on a private copy.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: groschen-restore-check
+  namespace: database
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: groschen-restore-check
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: groschen-restore-check
+  namespace: database
+spec:
+  suspend: true
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: groschen-restore-check
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [k8s-work-1, k8s-work-5, k8s-work-7]
+      initContainers:
+        - name: extract
+          image: docker.io/restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
+          command:
+            - /bin/sh
+            - -c
+            - |
+                set -eu
+                umask 077
+                trap 'echo "Backup extraction failed" >&2' EXIT
+                export HOME=/tmp TMPDIR=/tmp
+                case "$SNAPSHOT" in ""|*[!0-9a-f]*) exit 1 ;; esac
+                test "${#SNAPSHOT}" -ge 8 && test "${#SNAPSHOT}" -le 64 || exit 1
+                case "$DUMP_BYTES" in ""|*[!0-9]*) exit 1 ;; esac
+                test "$DUMP_BYTES" -gt 0
+                restic --no-lock --no-cache dump "$SNAPSHOT" /groschen.dump > /transfer/groschen.dump 2>/tmp/restic.err
+                test "$(wc -c < /transfer/groschen.dump)" -eq "$DUMP_BYTES"
+                # Share only the verified dump with the verifier via GID 1000.
+                chmod 0640 /transfer/groschen.dump
+                trap - EXIT
+                echo "Archive size matches the selected backup"
+          env:
+            - name: SNAPSHOT
+              value: ""
+            - name: DUMP_BYTES
+              value: ""
+            - name: RESTIC_REPOSITORY
+              value: /mnt/repo
+            - name: RESTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-dbdump
+                  key: RESTIC_PASSWORD
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          volumeMounts:
+            - name: repo
+              mountPath: /mnt/repo
+              subPath: dbdump/database/postgres
+              readOnly: true
+            - name: transfer
+              mountPath: /transfer
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: verify
+          env:
+            - name: INVENTORY_SHA256
+              value: ""
+          image: ghcr.io/cloudnative-pg/postgresql:16.15-standard-trixie@sha256:b67681006859e6572798d498fc1755016fe4808efecc9fa8bd48059de4efaaeb
+          command:
+            - /bin/sh
+            - -c
+            - |
+                set -eu
+                umask 077
+                export HOME=/scratch TMPDIR=/scratch PGDATA=/scratch/pg PGHOST=/scratch PGPORT=55326
+                export PGDATABASE=groschen_drill PGUSER=groschen PGOPTIONS="-c timezone=UTC"
+                unset PGHOSTADDR PGSERVICE PGPASSFILE PGPASSWORD
+                cd /scratch
+                exec 3>&2
+                stage="initialization"
+                finish() {
+                  rc=$?
+                  trap - EXIT
+                  if [ -e "$PGDATA/postmaster.pid" ]; then
+                    pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null 2>&1 || rc=1
+                  fi
+                  if [ "$rc" -eq 0 ]; then
+                    echo "PASS. Table and migration names matched. Constraints and indexes validated. Contents matched after restart."
+                  else
+                    echo "Restore check failed during $stage" >&3
+                  fi
+                  exit "$rc"
+                }
+                trap finish EXIT
+                trap 'exit 1' INT TERM
+                {
+                  case "$INVENTORY_SHA256" in ""|*[!0-9a-f]*) exit 1 ;; esac
+                  test "${#INVENTORY_SHA256}" -eq 64
+                  initdb -D "$PGDATA" -U drill_admin --auth-local=trust --auth-host=reject -E UTF8 --no-locale
+                  start_local() {
+                    pg_ctl -D "$PGDATA" -o "-k $PGHOST -p $PGPORT -c listen_addresses='' -c unix_socket_permissions=0700" -l "$HOME/server.log" -w start
+                  }
+                  start_local
+                  psql -X -v ON_ERROR_STOP=1 -U drill_admin -d postgres <<'SQL'
+                CREATE ROLE groschen LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                CREATE DATABASE groschen_drill OWNER groschen;
+                ALTER ROLE drill_admin NOLOGIN;
+                SQL
+                  stage="restricted restore"
+                  pg_restore --no-owner --no-privileges --exit-on-error --single-transaction -d groschen_drill /transfer/groschen.dump
+                  verify() {
+                    psql -XAtq -v ON_ERROR_STOP=1 <<'SQL' > "$1"
+                BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+                SET LOCAL search_path = pg_catalog;
+                SET LOCAL statement_timeout = '45s';
+                DO $verify$
+                BEGIN
+                  IF current_database() <> 'groschen_drill' OR current_user <> 'groschen'
+                    OR EXISTS (SELECT FROM pg_roles WHERE rolname = current_user
+                               AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls))
+                  THEN RAISE EXCEPTION 'invalid restore target';
+                  END IF;
+                  IF EXISTS (SELECT FROM pg_constraint
+                             WHERE connamespace = 'public'::regnamespace AND NOT convalidated)
+                    OR EXISTS (SELECT FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+                               WHERE c.relnamespace = 'public'::regnamespace AND NOT i.indisvalid)
+                  THEN RAISE EXCEPTION 'invalid constraint or index';
+                  END IF;
+                END $verify$;
+                SELECT encode(sha256(convert_to(string_agg(item, chr(10) ORDER BY item COLLATE "C"), 'UTF8')), 'hex')
+                FROM (
+                  SELECT 'table:' || tablename AS item FROM pg_tables WHERE schemaname = 'public'
+                  UNION ALL
+                  SELECT 'migration:' || name FROM public.schema_migrations
+                ) AS inventory;
+                SELECT format(
+                  'SELECT %L, count(*), md5(coalesce(string_agg(to_jsonb(t)::text, chr(10)
+                   ORDER BY to_jsonb(t)::text COLLATE "C"),'''')) FROM public.%I t;', tablename, tablename)
+                FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename::text COLLATE "C"
+                \gexec
+                COMMIT;
+                SQL
+                    test "$(wc -l < "$1")" -gt 1
+                    test "$(head -n 1 "$1")" = "$INVENTORY_SHA256"
+                  }
+                  stage="schema and content verification"
+                  verify before
+                  stage="restart"
+                  pg_ctl -D "$PGDATA" -m fast -w stop
+                  start_local
+                  stage="post-restart comparison"
+                  verify after
+                  test "$(cat before)" = "$(cat after)"
+                  stage="shutdown"
+                } > /scratch/private.log 2>&1
+          securityContext:
+            # initdb needs the postgres account in this image. Keep the shared group.
+            runAsUser: 26
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          volumeMounts:
+            - name: transfer
+              mountPath: /transfer
+              readOnly: true
+            - name: scratch
+              mountPath: /scratch
+      volumes:
+        - name: repo
+          persistentVolumeClaim:
+            claimName: postgres-dbdump-repo
+            readOnly: true
+        - name: transfer
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 128Mi}
+        - name: scratch
+          emptyDir: {medium: Memory, sizeLimit: 768Mi}
