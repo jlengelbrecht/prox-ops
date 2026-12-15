@@ -1,5 +1,5 @@
 FROM ghcr.io/oomol-lab/open-connector:v1.11.0@sha256:6d19b9bd61cab8599415a3264e23b10051499d1822dcc590be1fe5255f07b751 AS runtime
-FROM docker.io/library/node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS build
+FROM docker.io/library/node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS build
 RUN apk add --no-cache git
 WORKDIR /src
 COPY open-connector.patch /tmp/open-connector.patch
