@@ -34,6 +34,8 @@ jobs:
           files: |
             kubernetes/**
             tests/flate/**
+            tests/wazuh/**
+            .github/renovate.json5
             tests/ai_access_http_filter/**
             scripts/flate/**
             scripts/merge-steward/render_pairs.py
@@ -127,6 +129,28 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+
+      - name: Detect Wazuh release and test changes
+        id: wazuh
+        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+        with:
+          files: |
+            kubernetes/apps/siem/**
+            tests/wazuh/**
+            .github/renovate.json5
+            .github/workflows/flux-local.yaml
+
+      - name: Verify Wazuh release and run the networkless manager tests
+        if: steps.wazuh.outputs.any_changed == 'true'
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          curl -fsSL -o "$work/kustomize.tar.gz" https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.7.1/kustomize_v5.7.1_linux_amd64.tar.gz
+          echo "ea375e7372f9aa029129d4b2d16c66b7750b7f1213c4f66f910d981c895818d8  $work/kustomize.tar.gz" | sha256sum -c
+          tar -xzf "$work/kustomize.tar.gz" -C "$work" kustomize
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install PyYAML==6.0.3
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_pilot.py -v
 
       - name: Test the diff comment builder
         run: python3 -m unittest discover -s tests/flate -p 'test*.py'
