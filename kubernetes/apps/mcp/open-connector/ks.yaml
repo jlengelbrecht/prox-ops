@@ -92,21 +92,3 @@ spec:
     - apiVersion: external-secrets.io/v1
       kind: ExternalSecret
       current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
----
-# Remove this Kustomization and its directory after verifying registration.
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: wazuh-mcp-registration
-  namespace: flux-system
-spec:
-  dependsOn:
-    - {name: open-connector}
-    - {name: wazuh}
-  interval: 1h
-  timeout: 3m
-  path: ./kubernetes/apps/mcp/open-connector/wazuh-registration
-  prune: true
-  wait: true
-  targetNamespace: mcp
-  sourceRef: {kind: GitRepository, name: flux-system}
