@@ -108,8 +108,11 @@ UDP has no delivery acknowledgement or replay. Keep this on the trusted LAN.
 The secure agent socket remains on loopback. Protect and Drive are outside
 this pilot.
 
-1. Before rollout confirm the VIP is reserved, outside DHCP and unused on
-   the LAN. Wait for the Flux rollout, Service address and LAN DNS answer.
+1. Hold the initial receiver merge and Flux reconciliation until
+   [#2367](https://github.com/jlengelbrecht/prox-ops/pull/2367) is merged
+   and the VIP is confirmed reserved, outside DHCP and unused on the LAN.
+   Flux may reconcile as soon as the receiver merges.
+   Wait for the rollout, Service address and LAN DNS answer.
    Check the existing audit feed, dashboard and disk headroom. A change to
    the manager configuration restarts the single pod.
 2. Keep the sender on **Internally Stored** until a recovery drill or an
