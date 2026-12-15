@@ -1,0 +1,13 @@
+<!-- Retain only bounded numeric header fields. Never extract the CEF extensions. -->
+<decoder name="unifi-network-cef">
+  <prematch type="pcre2">^CEF:0\|Ubiquiti\|UniFi Network\|</prematch>
+  <regex type="pcre2">^CEF:0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|([0-9]{1,8})\|[^|\r\n]{1,160}\|(10|[0-9])\|</regex>
+  <order>unifi.event_class,unifi.severity</order>
+</decoder>
+<!-- With a BSD syslog header Wazuh predecodes CEF as the program name. -->
+<decoder name="unifi-network-cef">
+  <program_name type="pcre2">^CEF$</program_name>
+  <prematch type="pcre2">^0\|Ubiquiti\|UniFi Network\|</prematch>
+  <regex type="pcre2">^0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|([0-9]{1,8})\|[^|\r\n]{1,160}\|(10|[0-9])\|</regex>
+  <order>unifi.event_class,unifi.severity</order>
+</decoder>

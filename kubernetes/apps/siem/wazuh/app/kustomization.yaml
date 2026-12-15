@@ -4,6 +4,7 @@ kind: Kustomization
 namespace: siem
 resources:
   - isolation.yaml
+  - syslog.yaml
   - certificates.yaml
   - credentials.yaml
   - metadata.yaml
@@ -20,6 +21,8 @@ configMapGenerator:
       - api.yml
       - prepare-input.sh
       - kubernetes_rules.xml
+      - unifi_decoders.xml
+      - unifi_rules.xml
       - manager-rbac.py
       - sync.sh
       - SecuritySync.java

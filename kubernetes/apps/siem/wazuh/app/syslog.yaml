@@ -1,0 +1,32 @@
+---
+# Internal Cilium L2 announcements require Cluster. DSR preserves the sender.
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-syslog
+  annotations:
+    lbipam.cilium.io/ips: "10.20.67.29"
+    external-dns.alpha.kubernetes.io/hostname: syslog.homelab0.org
+spec:
+  type: LoadBalancer
+  allocateLoadBalancerNodePorts: false
+  externalTrafficPolicy: Cluster
+  loadBalancerSourceRanges: ["10.20.66.1/32"]
+  selector:
+    app.kubernetes.io/name: wazuh-core
+  ports:
+    - {name: syslog, port: 514, targetPort: 5514, protocol: UDP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-syslog
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-core}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 10.20.66.1/32}
+      ports:
+        - {protocol: UDP, port: 5514}

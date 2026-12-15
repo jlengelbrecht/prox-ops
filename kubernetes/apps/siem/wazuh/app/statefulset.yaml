@@ -129,6 +129,15 @@ spec:
               subPath: kubernetes_rules.xml
               mountPath: /wazuh-config-mount/etc/rules/kubernetes_rules.xml
               readOnly: true
+            # The image copies these outside the persistent etc directory on boot.
+            - name: config
+              subPath: unifi_decoders.xml
+              mountPath: /wazuh-config-mount/unifi/decoders/unifi_decoders.xml
+              readOnly: true
+            - name: config
+              subPath: unifi_rules.xml
+              mountPath: /wazuh-config-mount/unifi/rules/unifi_rules.xml
+              readOnly: true
             - {name: state, subPath: api, mountPath: /var/ossec/api/configuration}
             - {name: state, subPath: etc, mountPath: /var/ossec/etc}
             - {name: state, subPath: audit-feed, mountPath: /feed}
@@ -166,6 +175,8 @@ spec:
                 - |
                   pgrep -r RSD -x wazuh-analysisd >/dev/null
                   pgrep -r RSD -f '^/var/ossec/bin/wazuh-logcollector( |$)' >/dev/null
+                  # UDP 5514 (0x158A). The separate TCP agent listener also runs as remoted.
+                  grep -qE '^[[:space:]]*[0-9]+: 00000000:158A ' /proc/net/udp
                   pgrep -r RSD -x filebeat >/dev/null
                   test "$(curl -sS --max-time 4 --cacert /run/manager-tls/ca.crt -o /dev/null -w '%{http_code}' https://127.0.0.1:55000/)" = 401
                   filebeat test output >/dev/null

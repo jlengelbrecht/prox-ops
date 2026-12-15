@@ -129,6 +129,60 @@ class Pilot(unittest.TestCase):
             self.assertTrue(any(name in line for line in checks))
         self.assertIn("filebeat test output", manager["readinessProbe"]["exec"]["command"][-1])
 
+    def manager_command(self, command, *, loopback=False):
+        manager = next(c for c in self.pod["containers"] if c["name"] == "manager")
+        cmd = ["podman", "run", "--rm", "-i", "--network=none", "--cap-drop=ALL",
+               "--cap-add=" + ",".join(manager["securityContext"]["capabilities"]["add"]),
+               "--security-opt=no-new-privileges", "--entrypoint=/bin/bash"]
+        for mount in manager["volumeMounts"]:
+            if mount.get("subPath") in {"ossec.conf", "kubernetes_rules.xml",
+                                        "unifi_rules.xml", "unifi_decoders.xml"}:
+                self.assertTrue(mount["readOnly"])
+                self.assertEqual(mount["name"], "config")
+                filename = mount["subPath"]
+                self.assertEqual(self.resources["ConfigMap"]["data"][filename], (APP / filename).read_text())
+                cmd.extend(["-v", f"{APP}/{filename}:{mount['mountPath']}:ro"])
+        image = manager["image"].split(":", 1)[0] + "@" + manager["image"].split("@")[1]
+        setup = """bash /etc/cont-init.d/0-wazuh-init >/dev/null 2>&1
+cd /var/ossec
+"""
+        if loopback:
+            setup += "sed -i 's@<allowed-ips>10[.]20[.]66[.]1<@<allowed-ips>127.0.0.1<@' etc/ossec.conf\n"
+        setup += """bin/wazuh-db
+sleep 1
+bin/wazuh-analysisd
+for i in {1..30}; do test -S queue/sockets/logtest && break; sleep 0.5; done
+test -S queue/sockets/logtest
+"""
+        return cmd + [image, "-ec", setup + command]
+
+    def test_syslog_boundary(self):
+        service = self.rendered["Service", "wazuh-syslog"]
+        spec = service["spec"]
+        self.assertEqual(service["metadata"]["annotations"]["external-dns.alpha.kubernetes.io/hostname"],
+                         "syslog.homelab0.org")
+        self.assertEqual(spec["type"], "LoadBalancer")
+        self.assertEqual(spec["externalTrafficPolicy"], "Cluster")
+        self.assertFalse(spec["allocateLoadBalancerNodePorts"])
+        self.assertEqual(spec["loadBalancerSourceRanges"], ["10.20.66.1/32"])
+        self.assertEqual(spec["ports"], [{"name": "syslog", "port": 514, "targetPort": 5514, "protocol": "UDP"}])
+        self.assertEqual(spec["selector"], self.resources["StatefulSet"]["spec"]["selector"]["matchLabels"])
+        policy = self.rendered["NetworkPolicy", "wazuh-syslog"]["spec"]
+        self.assertEqual(policy["podSelector"], {"matchLabels": spec["selector"]})
+        self.assertEqual(policy["ingress"], [{"from": [{"ipBlock": {"cidr": "10.20.66.1/32"}}],
+                                              "ports": [{"protocol": "UDP", "port": 5514}]}])
+        config = ElementTree.fromstring(self.resources["ConfigMap"]["data"]["ossec.conf"])
+        self.assertEqual([[(x.tag, x.text) for x in r] for r in config.findall("remote")], [
+            [("connection", "secure"), ("local_ip", "127.0.0.1"), ("port", "1514"), ("protocol", "tcp")],
+            [("connection", "syslog"), ("port", "5514"), ("protocol", "udp"), ("allowed-ips", "10.20.66.1")]])
+        for setting in ("logall", "logall_json", "alerts_log"):
+            self.assertEqual(config.findtext("global/" + setting), "no")
+
+    def test_native_syslog(self):
+        cmd = self.manager_command("bin/wazuh-remoted\nexec framework/python/bin/python3 -", loopback=True)
+        subprocess.run(cmd, input=Path(__file__).with_name("syslog_probe.py").read_text(),
+                       text=True, timeout=420, check=True)
+
     def test_rules(self):
         event = dict(actor="synthetic", auditID="00000000-0000-4000-8000-000000000001",
                      apiGroup="rbac.authorization.k8s.io", resource="clusterrolebindings",
@@ -143,22 +197,14 @@ class Pilot(unittest.TestCase):
             ({"stage": "ResponseStarted"}, None),
             ({"code": "500"}, None),
         ]
-        manager = next(c for c in self.pod["containers"] if c["name"] == "manager")
-        cmd = ["podman", "run", "--rm", "-i", "--network=none", "--cap-drop=ALL",
-               "--cap-add=" + ",".join(manager["securityContext"]["capabilities"]["add"]),
-               "--security-opt=no-new-privileges", "--entrypoint=/bin/bash",
-               "-v", f"{APP}/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro",
-               "-v", f"{APP}/kubernetes_rules.xml:/wazuh-config-mount/etc/rules/kubernetes_rules.xml:ro",
-               manager["image"].split(":", 1)[0] + "@" + manager["image"].split("@")[1],
-               "-ec", "bash /etc/cont-init.d/0-wazuh-init >/dev/null 2>&1\n"
-               "exec /var/ossec/bin/wazuh-logtest-legacy 2>&1"]
+        cmd = self.manager_command("exec bin/wazuh-logtest -l /feed/kubernetes-audit.json 2>&1")
         stream = "".join(json.dumps(event | patch) + "\n" for patch, _ in cases)
-        output = subprocess.check_output(cmd, input=stream, text=True, timeout=180)
+        output = subprocess.check_output(cmd, input=stream, text=True, timeout=420)
         results = output.split("**Phase 1:")[1:]
         self.assertEqual(len(results), len(cases))
         for (_, expected), result in zip(cases, results):
             self.assertIn("**Phase 2:", result)
-            alerts = re.findall(r"Rule id: '(10010[12])'", result)
+            alerts = re.findall(r"(?m)^\s*id: '(10010[12])'", result)
             self.assertEqual(alerts, [expected] if expected else [], result)
             self.assertEqual("**Alert to be generated." in result, bool(expected), result)
 
