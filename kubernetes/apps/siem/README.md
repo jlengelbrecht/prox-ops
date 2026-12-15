@@ -190,6 +190,20 @@ login selector. Verify SAML reaches Wazuh with the named subject, confirm
 manager and indexer administrator access and test local login in a separate
 browser session. Never publish the route through the external gateway.
 
+## Central image updates
+
+Renovate groups the manager, indexer and dashboard into a single
+version update. Only patches may auto-merge after a three-day soak and
+required checks. Review minors and individual digest rebuilds manually.
+Majors also need dashboard approval. The MCP server has its own lifecycle.
+
+Flux Local Test checks the rendered release tags and digest pins, the
+security-sync init image and synthetic events in the candidate manager.
+A partial release or mismatched patch fails the required Flux Local Success
+check. This does not exercise a data migration. Follow the
+[Wazuh upgrade guide](https://documentation.wazuh.com/current/upgrade-guide/index.html)
+and verify recovery before a migration.
+
 ## Verification
 
 From the repo root with Kustomize, rootless Podman, Python 3.10+ and PyYAML,

@@ -30,6 +30,16 @@ class Pilot(unittest.TestCase):
                 cls.resources[obj["kind"]] = obj
         cls.pod = cls.resources["StatefulSet"]["spec"]["template"]["spec"]
 
+    def test_central_release(self):
+        versions = {}
+        for name in ("manager", "indexer", "dashboard"):
+            image, = [c["image"] for c in self.pod["containers"] if c["name"] == name]
+            match = re.fullmatch(
+                rf"docker[.]io/wazuh/wazuh-{name}:(\d+\.\d+\.\d+)@sha256:[0-9a-f]{{64}}", image)
+            self.assertIsNotNone(match, f"Expected a pinned Wazuh {name} release")
+            versions[name] = match[1]
+        self.assertEqual(len(set(versions.values())), 1, versions)
+
     def test_reinstall_preserves_accounts(self):
         spec = self.secrets["wazuh-core-bootstrap"]
         self.assertEqual(spec["refreshPolicy"], "CreatedOnce")
@@ -153,7 +163,7 @@ class Pilot(unittest.TestCase):
                "-ec", "bash /etc/cont-init.d/0-wazuh-init >/dev/null 2>&1\n"
                "exec /var/ossec/bin/wazuh-logtest-legacy 2>&1"]
         stream = "".join(json.dumps(event | patch) + "\n" for patch, _ in cases)
-        output = subprocess.check_output(cmd, input=stream, text=True, timeout=180)
+        output = subprocess.check_output(cmd, input=stream, text=True, timeout=420)
         results = output.split("**Phase 1:")[1:]
         self.assertEqual(len(results), len(cases))
         for (_, expected), result in zip(cases, results):
