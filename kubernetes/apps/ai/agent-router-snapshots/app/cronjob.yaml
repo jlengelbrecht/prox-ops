@@ -54,7 +54,7 @@ spec:
           containers:
             - name: snapshot
               # renovate: datasource=docker depName=alpine/k8s
-              image: alpine/k8s:1.37.2@sha256:dcb7185e112a453aa72f426754849a97357727ef8f40168fb208c8cf59952042
+              image: alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
               command:
                 - /bin/sh
                 - -c
