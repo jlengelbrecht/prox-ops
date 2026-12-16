@@ -50,6 +50,11 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is ne
 
 
 @needs_node
+def test_only_automerge_branches_track_base_by_default():
+    assert json5(ROOT / ".github/renovate.json5")["rebaseWhen"] == "automerging"
+
+
+@needs_node
 def test_manual_rules_use_only_known_matchers():
     unknown = sorted({k for r in manual_rules() for k in r
                       if (k.startswith(("match", "exclude"))) and k not in KNOWN_MATCHERS})
