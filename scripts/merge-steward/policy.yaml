@@ -137,7 +137,9 @@ release_exceptions:
       name: nyctr
       url: oci://ghcr.io/homelab-0/charts/nyctr
 
-# Any changed file matching one of these globs gets needs-human.
+# Matching files need a human. Only the kube-system glob has an exception.
+# chart_patch.py verifies single-file reloader and snapshot-controller tag
+# patches against their rendered images and version labels on the same head.
 protected_paths:
   # Node lifecycle and upgrade automation
   - talos/**

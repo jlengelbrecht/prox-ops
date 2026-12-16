@@ -253,7 +253,22 @@ def stages_for(gh, pr, files, policy, wait_seconds, render_dir=None):
         return stages + [Stage("policy", NEEDS, "PR is too large to read in full")]
     stages.append(commit_stage(gh, pr, files, policy, head_age_minutes(commits, pr)))
     paths = [f["filename"] for f in files] + [f["previous_filename"] for f in files if f.get("previous_filename")]
-    stages.append(classify.policy_stage(pr, paths, job_manifests(gh, files, sha), policy))
+    jobs = job_manifests(gh, files, sha)
+
+    def classify_update(rendered):
+        return classify.policy_stage(pr, paths, jobs, policy, details=files,
+                                     proof=rendered.reason if rendered.verdict == PASS else None,
+                                     awaiting_render=rendered.verdict == HOLD)
+
+    # Only this workflow's artifact is immutable. A refresh must read the app's
+    # latest render *after* polling CI, since a same-head rerender may supersede it.
+    rendered = (render_stage(gh, pr, policy, render_dir, head_age_minutes(commits, pr))
+                if render_dir else Stage("render", HOLD, RENDER_WAITING))
+    decision = classify_update(rendered)
+    # A hard block cannot be cleared by polling CI. Event-only refreshes can also
+    # leave pending checks to the PR run, subsequent events and the hourly sweep.
+    blocked = any(s.verdict == NEEDS for s in [*stages, decision, rendered])
+    refresh = os.environ.get("GITHUB_EVENT_NAME") in {"status", "check_suite"}
     deadline, stable = time.monotonic() + wait_seconds, 0
     while True:
         runs = gh.paginate(f"commits/{sha}/check-runs?filter=latest", key="check_runs")
@@ -261,14 +276,17 @@ def stages_for(gh, pr, files, policy, wait_seconds, render_dir=None):
         stage, pending = checks.evaluate(runs, statuses, policy, head_age_minutes(commits, pr))
         # Two clean polls in a row, so a job that starts after another finishes is not missed.
         stable = stable + 1 if not pending else 0
+        if blocked or (pending and refresh):
+            break
         if stable >= 2 or (stable and wait_seconds == 0) or stage.verdict == NEEDS or time.monotonic() > deadline:
             break
         time.sleep(30)
         if gh.get(f"pulls/{number}")["head"]["sha"] != sha:
             raise Superseded()
-    stages.append(stage)
-    stages.append(render_stage(gh, pr, policy, render_dir, head_age_minutes(commits, pr)))
-    return stages
+    if not render_dir:
+        rendered = render_stage(gh, pr, policy, None, head_age_minutes(commits, pr))
+        decision = classify_update(rendered)
+    return [*stages, decision, stage, rendered]
 
 
 def head_age_minutes(commits, pr, now=None):

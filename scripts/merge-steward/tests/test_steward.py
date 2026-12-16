@@ -715,3 +715,26 @@ def test_spektr_release_like_1880_passes_every_stage(tmp_path):
 def test_the_same_bump_on_another_package_is_needs_human(tmp_path):
     verdict, check = spektr_verdict(tmp_path, spektr_pr("ghcr.io/jlengelbrecht/other-base"))
     assert verdict == "needs-human" and "breaking" in check["output"]["title"]
+
+
+@pytest.mark.parametrize("update,expected", [("major", "needs-human"), ("patch", "hold")])
+def test_blocked_or_event_only_runs_release_the_runner(monkeypatch, update, expected):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "status" if update == "patch" else "pull_request_target")
+    pr = renovate_pr(update)
+    gh = FakeGitHub(routes(pr, runs=REQUIRED + [recorded(), {"name": "x", "status": "queued"}]))
+    monkeypatch.setattr(steward.time, "sleep", lambda _: pytest.fail("polled pending CI"))
+    assert steward.evaluate(gh, FakeGitHub({}), pr, POLICY, 300, False) == expected
+
+
+def test_refresh_uses_newest_render_after_polling(monkeypatch):
+    pr = renovate_pr()
+    runs = REQUIRED + [recorded()]
+    gh, app = FakeGitHub(routes(pr, runs=runs)), FakeGitHub({})
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "check_suite")
+
+    def rerender(_):
+        runs.append(recorded(verdict="needs-human", reason="RBAC", run_id=11))
+
+    monkeypatch.setattr(steward.time, "sleep", rerender)
+    assert steward.evaluate(gh, app, pr, POLICY, 120, False) == "needs-human"
+    assert app.writes[0][2]["output"]["title"] == "render: RBAC"

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import yaml
 
+import chart_patch
+
 PASS, HOLD, NEEDS = "pass", "hold", "needs-human"
 OUT_OF_SCOPE = "not a Renovate PR, out of scope"
 ALL_TYPES = ["digest", "pinDigest", "pin", "patch", "minor", "major", "replacement", "rollback", "bump"]
@@ -276,16 +278,27 @@ def release_exception(packages, files, policy):
     return None
 
 
-def policy_stage(pr, files, job_files, policy):
+def policy_stage(pr, files, job_files, policy, *, details=(), proof=None, awaiting_render=False):
     """Hard policy: protected paths, Job manifests, breaking markers, then per package."""
+    packages = parse_packages(pr.get("body"))
+    expected = None
+    waiting_for_patch = False
+    if len(files) == len(details) == 1 and details[0]["filename"] == files[0]:
+        expected = chart_patch.expected(details, packages)
     for path in files:
-        hit = next((g for g in policy["protected_paths"] if glob_match(g, path)), None)
-        if hit:
+        for pattern in policy["protected_paths"]:
+            if not glob_match(pattern, path):
+                continue
+            if expected and pattern == "kubernetes/apps/kube-system/**":
+                if awaiting_render:
+                    waiting_for_patch = True
+                    continue
+                if proof == expected:
+                    continue
             return Stage("policy", NEEDS, f"changes protected path {path}")
     if job_files:
         return Stage("policy", NEEDS, f"changes a Job manifest: {job_files[0]}")
     labels = {l["name"] for l in pr["labels"]}
-    packages = parse_packages(pr.get("body"))
     fallback = _label_update_type(labels)
     exception = release_exception(packages, files, policy)
     if exception and any((p["update"] or fallback) not in exception["update_types"] for p in packages):
@@ -313,5 +326,7 @@ def policy_stage(pr, files, job_files, policy):
             patterns = (p for p in rule["match"] if not (stock_litellm and p == "/litellm/"))
             if kind in rule["update_types"] and any(name_match(p, pkg["name"]) for p in patterns):
                 return Stage("policy", NEEDS, f"{pkg['name']} {kind}: {rule['reason']}")
+    if waiting_for_patch:
+        return Stage("policy", HOLD, "waiting for the controller patch render")
     names = ", ".join(f"{p['name']} ({p['update'] or fallback})" for p in packages)
     return Stage("policy", PASS, f"{'release exception' if exception else 'default tier'}: {names}")
