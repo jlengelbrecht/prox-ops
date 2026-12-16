@@ -39,6 +39,9 @@ spec:
       VOLSYNC_UID: "1000"
       VOLSYNC_GID: "1000"
       VOLSYNC_SCHEDULE: "0 */6 * * *"
+      # Restic exhausted its 1Gi cache while saving snapshots. Keep this
+      # override after expansion because the cache PVC cannot shrink.
+      VOLSYNC_CACHE_CAPACITY: "10Gi"
   prune: true
   sourceRef:
     kind: GitRepository
