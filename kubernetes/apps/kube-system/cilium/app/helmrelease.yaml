@@ -8,6 +8,10 @@ spec:
     kind: OCIRepository
     name: cilium
   interval: 1h
+  # Allow rotating peer certificates, rolling the agents and a full Relay
+  # restart backoff. Keep readiness checks and the normal rollback timeout.
+  upgrade:
+    timeout: 15m
   # Temporary while k8s-work-8 is powered off. Its two Pending pods count
   # as updated but never Ready. Remove this block when the worker returns.
   # DaemonSet status is aggregate, so verify the unavailable node at rollout.
