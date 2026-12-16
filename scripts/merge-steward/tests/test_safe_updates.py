@@ -58,7 +58,10 @@ def test_controller_requires_both_diff_and_exact_render_proof(name):
                   dict(file, status="added"), dict(file, patch=file["patch"].replace("2.2.21", "2.3.0"))):
         assert check(other) == NEEDS
     assert policy_stage(pr, paths + ["other"], [], POLICY, details=[file], proof=result.reason).verdict == NEEDS
+    assert policy_stage(pr, paths, [], extra, details=[file], awaiting_render=True).verdict == NEEDS
+    assert policy_stage(pr, paths, paths, POLICY, details=[file], awaiting_render=True).verdict == NEEDS
     pr["labels"].append({"name": "breaking"})
+    assert policy_stage(pr, paths, [], POLICY, details=[file], awaiting_render=True).verdict == NEEDS
     assert check(file) == NEEDS
 
 

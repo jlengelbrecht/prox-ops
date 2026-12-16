@@ -282,6 +282,7 @@ def policy_stage(pr, files, job_files, policy, *, details=(), proof=None, awaiti
     """Hard policy: protected paths, Job manifests, breaking markers, then per package."""
     packages = parse_packages(pr.get("body"))
     expected = None
+    waiting_for_patch = False
     if len(files) == len(details) == 1 and details[0]["filename"] == files[0]:
         expected = chart_patch.expected(details, packages)
     for path in files:
@@ -290,7 +291,8 @@ def policy_stage(pr, files, job_files, policy, *, details=(), proof=None, awaiti
                 continue
             if expected and pattern == "kubernetes/apps/kube-system/**":
                 if awaiting_render:
-                    return Stage("policy", HOLD, "waiting for the controller patch render")
+                    waiting_for_patch = True
+                    continue
                 if proof == expected:
                     continue
             return Stage("policy", NEEDS, f"changes protected path {path}")
@@ -324,5 +326,7 @@ def policy_stage(pr, files, job_files, policy, *, details=(), proof=None, awaiti
             patterns = (p for p in rule["match"] if not (stock_litellm and p == "/litellm/"))
             if kind in rule["update_types"] and any(name_match(p, pkg["name"]) for p in patterns):
                 return Stage("policy", NEEDS, f"{pkg['name']} {kind}: {rule['reason']}")
+    if waiting_for_patch:
+        return Stage("policy", HOLD, "waiting for the controller patch render")
     names = ", ".join(f"{p['name']} ({p['update'] or fallback})" for p in packages)
     return Stage("policy", PASS, f"{'release exception' if exception else 'default tier'}: {names}")
