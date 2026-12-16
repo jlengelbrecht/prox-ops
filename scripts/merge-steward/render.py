@@ -9,6 +9,9 @@ the before and after documents are compared field by field. Only these changes m
   version skew against an unchanged app.kubernetes.io/version label
 - the image of the LiteLLM migration hook container and its generated config
   checksum, when both images are pinned in the same stable upstream release series
+- FileFlows monthly releases, patch updates to the Alpine Kubernetes utility in
+  CronJobs and paired stable Agentgateway chart and image upgrades
+- strictly matched kube-system controller patches (chart_patch.py)
 - ConfigMap `data`
 - HelmRelease `spec.chart.spec.version`, non-major
 - HelmRelease `spec.values`, but only when the render shows a changed object from that
@@ -32,6 +35,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import chart_patch
 from classify import HOLD, NEEDS, PASS, Stage
 from fold import clean
 
@@ -134,6 +138,14 @@ def _image_flag(before, after, old, new):
     if old_tag == new_tag:
         # Same tag: a new digest on both sides, or a digest added.
         return None if new_digest and old_digest != new_digest else "image"
+    if old_repo == "revenz/fileflows" and all(
+            (doc.get("metadata") or {}).get("namespace") == "media"
+            and (doc.get("metadata") or {}).get("name") == "fileflows" for doc in (before, after)):
+        # Renovate treats modded-YY.MM as a calendar version. Keep year changes manual.
+        monthly = r"modded-([0-9]{2})\.(0[1-9]|1[0-2])"
+        a, b = re.fullmatch(monthly, old_tag), re.fullmatch(monthly, new_tag)
+        if a and b and a[1] == b[1] and a[2] < b[2] and not old_digest and not new_digest:
+            return None
     flag = _major_change(old_tag, new_tag)
     if flag:
         return flag
@@ -230,9 +242,35 @@ def _release_flag(rule, path, old, new):
     return "version" if b < a else None
 
 
+def _utility_patch(old, new):
+    """Only the alpine/k8s utility can move in a scheduled job. Preserve pinning."""
+    old_repo, old_tag, old_digest = _split_image(old)
+    new_repo, new_tag, new_digest = _split_image(new)
+    return (old_repo == new_repo == "alpine/k8s" and chart_patch.forward_patch(old_tag, new_tag)
+            and (not old_digest and not new_digest or
+                 old_digest != new_digest and all(_DIGEST.fullmatch(d) for d in (old_digest, new_digest))))
+
+
+def _pinned_chart_upgrade(before, after):
+    """A digest may follow a forward, stable, non-breaking chart tag in the same repository."""
+    specs = [doc.get("spec", {}) for doc in (before, after)]
+    refs = [spec.get("ref", {}) for spec in specs]
+    if (specs[0].get("url") != "oci://cr.agentgateway.dev/charts/agentgateway-standalone"
+            or specs[0]["url"] != specs[1].get("url")
+            or not all(set(ref) == {"tag", "digest"} and _DIGEST.fullmatch(str(ref["digest"])) for ref in refs)):
+        return False
+    a, b = (_release_order(ref["tag"]) for ref in refs)
+    return bool(a and b and a[3] and b[3] and b > a and not _major_change(refs[0]["tag"], refs[1]["tag"]))
+
+
 def field_flag(kind, path, old, new, before, after, rendered, exceptions=()):
     """None when the change is on the allowlist, else the reason flag."""
     if _metadata_churn(path, old, new):
+        return None
+    if (kind == "CronJob" and len(path) == 8
+            and path[:5] == ("spec", "jobTemplate", "spec", "template", "spec")
+            and path[5] in ("containers", "initContainers") and type(path[6]) is int
+            and path[7] == "image" and _utility_patch(old, new)):
         return None
     if kind == "Job":
         old_image, new_image = _litellm_migration_image(before), _litellm_migration_image(after)
@@ -264,6 +302,8 @@ def field_flag(kind, path, old, new, before, after, rendered, exceptions=()):
         rule = _release_exception(before, after, exceptions)
         if rule:
             return _release_flag(rule, path, old, new)
+        if path[-1] == "digest" and rendered and _pinned_chart_upgrade(before, after):
+            return None
     if kind == "OCIRepository" and path == ("spec", "ref", "tag"):
         return _major_change(old, new)
     if kind == "Cluster" and str((after or {}).get("apiVersion", "")).startswith("postgresql.cnpg.io/"):
@@ -297,7 +337,9 @@ def classify(*reports, exceptions=()):
 
     exceptions: the policy's release_exceptions. Without them no release exception applies.
     """
-    found, counts = _scan(reports, exceptions)
+    found, counts, proof = _scan(reports, exceptions)
+    if proof:
+        return Stage("render", PASS, proof), counts
     if not found:
         changed = ", ".join(f"{n} {k}" for k, n in sorted(counts.items())) or "no rendered changes"
         return Stage("render", PASS, changed), counts
@@ -308,8 +350,28 @@ def classify(*reports, exceptions=()):
     return Stage("render", NEEDS, f"{flag}: {where}{more}"), counts
 
 
+def _agentgateway_image(objects, source):
+    """Match the release, deployment and both app tags. A label change alone is insufficient."""
+    if (source.get("namespace"), source["name"]) != ("mcp", "agentgateway"):
+        return False
+    for obj in objects:
+        if (obj.get("release") != ["mcp", "agentgateway"] or obj["kind"] != "Deployment"
+                or obj["name"] != "agentgateway" or obj.get("namespace") != "mcp"):
+            continue
+        for path, old, new in changes(*sides(obj)):
+            if (path == ("spec", "template", "spec", "containers", 0, "image")
+                    and all(tag == "cr.agentgateway.dev/agentgateway:" + source[side]["spec"]["ref"]["tag"]
+                            for tag, side in ((old, "before"), (new, "after")))):
+                return True
+    return False
+
+
 def _scan(reports, exceptions=()):
-    """Returns (flags found as (flag, object) pairs, Counter of changed kinds)."""
+    """Return flags, counts by kind and any verified controller patch."""
+    objects = [obj for report in reports for obj in report]
+    proof = chart_patch.verified(objects, changes)
+    if proof:
+        return [], Counter(obj["kind"] for obj in objects), proof
     found, counts = [], Counter()
     # HelmReleases with at least one changed rendered object.
     rendered = {tuple(obj["release"]) for report in reports for obj in report if obj.get("release")}
@@ -325,8 +387,10 @@ def _scan(reports, exceptions=()):
                 continue
             before, after = sides(obj)
             was_rendered = (obj.get("namespace"), obj["name"]) in rendered
+            if kind == "OCIRepository":
+                was_rendered = bool(before and after and _agentgateway_image(objects, obj))
             found += [(flag, obj) for flag in object_flags(kind, before, after, was_rendered, exceptions)]
-    return found, counts
+    return found, counts, None
 
 
 def _load(directory):
@@ -367,7 +431,7 @@ def from_artifact(directory, head_sha, exceptions=()):
 def object_lines(directory, exceptions=(), limit=40):
     """One line per flag found in the artifact, for the AI review's context. Empty on any problem."""
     try:
-        found, counts = _scan([_load(directory)], exceptions)
+        found, counts, _ = _scan([_load(directory)], exceptions)
     except Exception:  # the review goes on without it; the verdict comes from the render stage
         return []
     lines = [f"flagged: {flag}: {obj['kind']} {obj.get('namespace') or '-'}/{obj['name']}" for flag, obj in found]
