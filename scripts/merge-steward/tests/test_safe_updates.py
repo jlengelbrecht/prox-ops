@@ -137,6 +137,10 @@ def test_pinned_agentgateway_requires_matching_image_and_stable_chart():
 
     assert check() == PASS
     assert check(match=False) == NEEDS
+    # Changing only the tag must not fall through to generic OCI tag handling.
+    unchanged = "sha256:" + "a" * 64
+    assert check(digest=unchanged, match=False) == NEEDS
+    assert check(digest=unchanged) == NEEDS
     assert check(digest="sha256:short") == NEEDS
     assert check(old="v0.7.0", new="v0.8.1") == NEEDS
     for tag in ("v1.7.0", "v1.6.0", "v2.0.0", "v1.8.0-rc.1"):

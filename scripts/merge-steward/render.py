@@ -69,6 +69,7 @@ PRIORITY = ["render", "CRD", "webhook", "removed", "added", "privileged pod spec
 _SEMVER = re.compile(r"^v?(\d{1,9})\.(\d{1,9})(?!\d)")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _RELEASE = re.compile(r"^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$")
+_AGENTGATEWAY_CHART = "oci://cr.agentgateway.dev/charts/agentgateway-standalone"
 _RELEASE_FIELDS = (("spec", "ref", "tag"), ("spec", "ref", "digest"))
 _MISSING = object()
 STALE = "the PR merge ref was stale; re-run the render (pull_request_target run)"
@@ -252,12 +253,14 @@ def _utility_patch(old, new):
 
 
 def _pinned_chart_upgrade(before, after):
-    """A digest may follow a forward, stable, non-breaking chart tag in the same repository."""
+    """The pinned chart tag and digest must advance together in the same repository."""
     specs = [doc.get("spec", {}) for doc in (before, after)]
     refs = [spec.get("ref", {}) for spec in specs]
-    if (specs[0].get("url") != "oci://cr.agentgateway.dev/charts/agentgateway-standalone"
+    if (specs[0].get("url") != _AGENTGATEWAY_CHART
             or specs[0]["url"] != specs[1].get("url")
-            or not all(set(ref) == {"tag", "digest"} and _DIGEST.fullmatch(str(ref["digest"])) for ref in refs)):
+            or not all(isinstance(ref, dict) and set(ref) == {"tag", "digest"}
+                       and _DIGEST.fullmatch(str(ref["digest"])) for ref in refs)
+            or refs[0]["digest"] == refs[1]["digest"]):
         return False
     a, b = (_release_order(ref["tag"]) for ref in refs)
     return bool(a and b and a[3] and b[3] and b > a and not _major_change(refs[0]["tag"], refs[1]["tag"]))
@@ -302,8 +305,9 @@ def field_flag(kind, path, old, new, before, after, rendered, exceptions=()):
         rule = _release_exception(before, after, exceptions)
         if rule:
             return _release_flag(rule, path, old, new)
-        if path[-1] == "digest" and rendered and _pinned_chart_upgrade(before, after):
-            return None
+        # Inspect the entire pinned ref even when the diff contains only a tag.
+        if (before.get("spec") or {}).get("url") == _AGENTGATEWAY_CHART:
+            return None if rendered and _pinned_chart_upgrade(before, after) else "changed"
     if kind == "OCIRepository" and path == ("spec", "ref", "tag"):
         return _major_change(old, new)
     if kind == "Cluster" and str((after or {}).get("apiVersion", "")).startswith("postgresql.cnpg.io/"):
