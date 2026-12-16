@@ -1,6 +1,7 @@
 <group name="kubernetes_audit,">
   <rule id="100100" level="0">
     <decoded_as>json</decoded_as>
+    <location type="pcre2">^/feed/kubernetes-audit[.]json$</location>
     <field name="auditID" type="pcre2">^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$</field>
     <field name="stage" type="pcre2">^ResponseComplete$</field>
     <description>Kubernetes completed API request</description>

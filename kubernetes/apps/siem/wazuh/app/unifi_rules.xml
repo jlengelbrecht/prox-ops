@@ -1,0 +1,15 @@
+<group name="unifi_network,">
+  <rule id="100201" level="3">
+    <decoded_as>unifi-network-cef</decoded_as>
+    <location type="pcre2">^[0-9.]+$</location>
+    <field name="unifi.event_class" type="pcre2">^[0-9]{1,8}$</field>
+    <options>no_full_log</options>
+    <description>UniFi Network event</description>
+  </rule>
+  <rule id="100202" level="3">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2">^544$</field>
+    <options>no_full_log</options>
+    <description>UniFi Network administrative access</description>
+  </rule>
+</group>

@@ -1,8 +1,8 @@
 # Wazuh pilot
 
 Flux reconciles one manager with Filebeat, one indexer and one dashboard in a
-single StatefulSet pod. This is a private commissioning environment. The only live feed
-is the filtered Kubernetes audit pilot. There is no remote enrollment,
+single StatefulSet pod. This is a private commissioning environment. The filtered Kubernetes audit pilot runs independently of the native
+UniFi receiver. A deployed receiver does not prove live delivery. There is no remote enrollment,
 public route or active response.
 Alloy continues to send the full sanitized audit stream to Loki. Existing
 runtime monitoring and Prometheus alerts remain independent of this pod.
@@ -22,6 +22,7 @@ They share Kubernetes and storage failure modes with Wazuh.
   network trust boundary. The default deny policy blocks pod ingress and
   egress. Only the internal Envoy proxy may reach the dashboard on TCP
   5601. Only the audit reader may reach the receiver on TCP 8443.
+  Only the cluster VLAN gateway may reach native syslog on UDP 5514.
   Manager API and indexer listeners stay on loopback.
 - The manager accepts the sanitized audit schema from a local JSON lines
   file. Rule 100101 flags 401 and 403 responses. Rule 100102 flags accepted
@@ -90,6 +91,56 @@ payloads. The app logs aggregate delivery counters only.
 - To pause, scale only the reader to zero through Flux. The delivery alert
   should fire. To withdraw permanently revert the feed commit. The
   retained state claim keeps the bounded journal. Loki delivery continues.
+
+## Native UniFi Network syslog
+
+The internal Service requests `10.20.67.29` and publishes
+`syslog.homelab0.org` through UniFi DNS. It maps UDP 514 to the manager's
+UDP 5514 without a NodePort. Cilium L2 announcements require Cluster traffic
+policy. The cluster uses DSR to preserve the sender address across nodes.
+The load balancer, NetworkPolicy and Wazuh allow only the gateway's cluster
+VLAN address `10.20.66.1`. Confirm the source on this route during testing.
+Keep the allowlists narrow if the gateway uses another interface.
+
+The transport is cleartext and unauthenticated. Source filtering cannot
+prevent spoofing. A hostname or a different port does not enable TLS.
+UDP has no delivery acknowledgement or replay. Keep this on the trusted LAN.
+The secure agent socket remains on loopback. Protect and Drive are outside
+this pilot.
+
+1. Hold the initial receiver merge and Flux reconciliation until
+   [#2367](https://github.com/jlengelbrecht/prox-ops/pull/2367) is merged
+   and the VIP is confirmed reserved, outside DHCP and unused on the LAN.
+   Flux may reconcile as soon as the receiver merges.
+   Wait for the rollout, Service address and LAN DNS answer.
+   Check the existing audit feed, dashboard and disk headroom. A change to
+   the manager configuration restarts the single pod.
+2. Keep the sender on **Internally Stored** until a recovery drill or an
+   explicit pilot exception covers forwarding. In Network → Integrations →
+   System Logging / SIEM, select SIEM Server, **Admin Activity** only and
+   leave **Include Raw Logs** off. Use `syslog.homelab0.org`, port `514`.
+   Use the verified VIP if the console accepts only an address.
+3. Send one approved test event without saving. Check Wazuh Threat Hunting
+   for `rule.groups:unifi_network` and the expected source in `location`.
+   Allow for indexing delay. A send confirmation alone does not prove receipt.
+   If there is no match, verify the actual source, UDP delivery and CEF
+   framing before enabling continuous export. Do not widen to an entire VLAN.
+4. Only after approval and verification, enable the limited feed and check
+   a normal admin sign-in. Compare counts and check index growth and
+   `WazuhStoragePressure` before adding categories. The Kubernetes-only
+   MCP counts cannot validate this feed.
+
+Rule 100201 records the numeric event class and severity from recognized
+UniFi Network CEF. Rule 100202 identifies [admin access class 544](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs-SIEM-Integration).
+Both omit the full message. Syslog host and timestamp metadata may remain.
+Other formats can match stock Wazuh rules and retain raw text, so keep raw
+export off. An unrecognized event may produce no alert. The Kubernetes
+rules accept events only from the local audit file.
+
+To stop, return the sender to **Internally Stored** first. Revert the
+receiver change in Git and confirm Flux prunes the Service and its policy,
+DNS is removed, and the original audit feed remains healthy. No PVC
+deletion is required.
 
 ## Read-only Wazuh MCP
 
