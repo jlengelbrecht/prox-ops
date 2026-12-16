@@ -13,6 +13,7 @@ kind: Component
 #   VOLSYNC_SCHEDULE       cron for the backup (default 0 3 * * *); must not
 #                          start with "*" (it is substituted unquoted)
 #   VOLSYNC_SNAPSHOT_CLASS VolumeSnapshotClass (default ceph-block-snapshot)
+#   VOLSYNC_CACHE_CAPACITY Restic cache size (default 1Gi). Existing claims cannot shrink.
 # All apps using this component share one restic password (1Password item
 # "volsync-restic") and one NFS export
 # (each app has its own repository path). That is fine for one owner; for
