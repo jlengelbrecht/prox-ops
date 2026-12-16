@@ -1,0 +1,35 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: hubble-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: hubble-ca
+spec:
+  isCA: true
+  commonName: Hubble internal CA
+  secretName: hubble-ca
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    # Keep trust stable while clients reload the new CA on leaf renewal.
+    # A signing key change requires a coordinated trust migration.
+    rotationPolicy: Never
+  issuerRef:
+    name: hubble-selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: hubble-ca
+spec:
+  ca:
+    secretName: hubble-ca

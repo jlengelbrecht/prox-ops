@@ -6,3 +6,4 @@ resources:
   - ./ocirepository.yaml
   - ./networks.yaml
   - ./httproute.yaml
+  - ./hubble-monitoring.yaml
