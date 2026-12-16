@@ -11,6 +11,11 @@ releases:
     chart: oci://quay.io/cilium/charts/cilium
     version: 1.20.4
     values: ['./templates/values.yaml.gotmpl']
+    # The first CNI install precedes cert-manager. Flux switches Hubble to
+    # cert-manager once its webhook and the local issuer are ready.
+    set:
+      - name: hubble.tls.auto.method
+        value: helm
 
   - name: coredns
     namespace: kube-system

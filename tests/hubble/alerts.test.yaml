@@ -1,0 +1,38 @@
+---
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: one expiring certificate recovers after renewal
+    interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name="hubble-ca"}'
+        values: '31536000x45'
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name="hubble-server-certs"}'
+        values: '86400x20 7776000x24'
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name="hubble-relay-client-certs"}'
+        values: '7776000x45'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="HubbleCertificateExpiring",alertstate="firing",name="hubble-server-certs"})
+        eval_time: 17m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 40m
+        exp_samples: []
+  - name: duplicate scrapes cannot hide a missing certificate
+    interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name="hubble-ca"}'
+        values: '31536000x35'
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name="hubble-server-certs",pod="a"}'
+        values: '7776000x35'
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name="hubble-server-certs",pod="b"}'
+        values: '7776000x35'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="HubbleCertificateMetricsMissing",alertstate="firing"})
+        eval_time: 31m
+        exp_samples: [{labels: "{}", value: 1}]
+  - name: missing scrape
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="HubbleCertificateMetricsMissing",alertstate="firing"})
+        eval_time: 31m
+        exp_samples: [{labels: "{}", value: 1}]

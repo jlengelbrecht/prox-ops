@@ -1,0 +1,57 @@
+---
+# The controller exposes metrics on the pod, without a metrics Service.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: hubble-certificates
+spec:
+  namespaceSelector:
+    matchNames: [cert-manager]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/instance: cert-manager
+      app.kubernetes.io/component: controller
+  podMetricsEndpoints:
+    - port: http-metrics
+      interval: 1m
+      # Preserve the Certificate namespace instead of the controller namespace.
+      honorLabels: true
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__, namespace, name]
+          regex: 'certmanager_certificate_expiration_timestamp_seconds;kube-system;hubble-(ca|server-certs|relay-client-certs)'
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hubble-certificates
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: hubble-certificates
+      rules:
+        - alert: HubbleCertificateExpiring
+          expr: |
+            min by (namespace, name) (
+              certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name=~"hubble-(ca|server-certs|relay-client-certs)"}
+            ) - time() < 14 * 86400
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: 'Hubble certificate {{ $labels.name }} expires in under 14 days or has expired'
+            description: Check the Certificate, its Issuer and the latest CertificateRequest in kube-system.
+        - alert: HubbleCertificateMetricsMissing
+          expr: |
+            (count(count by (name) (
+              certmanager_certificate_expiration_timestamp_seconds{namespace="kube-system",name=~"hubble-(ca|server-certs|relay-client-certs)"}
+            )) or vector(0)) < 3
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Hubble certificate expiry data is incomplete
+            description: Check the hubble-certificates scrape target and all three Certificates in kube-system.
