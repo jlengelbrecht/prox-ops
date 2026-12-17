@@ -11,7 +11,9 @@ spec:
   type: LoadBalancer
   allocateLoadBalancerNodePorts: false
   externalTrafficPolicy: Cluster
-  loadBalancerSourceRanges: ["10.20.66.1/32"]
+  # Temporary Forge delivery test. Remove both Forge entries after one datagram.
+  # Wazuh itself continues to accept only the UniFi gateway.
+  loadBalancerSourceRanges: ["10.20.66.1/32", "10.20.65.97/32"]
   selector:
     app.kubernetes.io/name: wazuh-core
   ports:
@@ -28,5 +30,6 @@ spec:
   ingress:
     - from:
         - ipBlock: {cidr: 10.20.66.1/32}
+        - ipBlock: {cidr: 10.20.65.97/32}
       ports:
         - {protocol: UDP, port: 5514}
