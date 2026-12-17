@@ -157,7 +157,13 @@ class Pilot(unittest.TestCase):
 cd /var/ossec
 """
         if loopback:
-            setup += "sed -i 's@<allowed-ips>10[.]20[.]66[.]1<@<allowed-ips>127.0.0.1<@' etc/ossec.conf\n"
+            # Exercise the actual receiver and rules with isolated sender aliases.
+            for src, alias in [("10.20.66.109", "127.0.0.4"), ("10.20.64.3", "127.0.0.3"),
+                               ("10.20.66.1", "127.0.0.1")]:
+                setup += f"sed -i 's@>{src.replace('.', '[.]')}<@>{alias}<@g' etc/ossec.conf\n"
+                pattern = re.escape(src.replace(".", "[.]"))
+                replacement = alias.replace(".", "[.]")
+                setup += f"sed -i 's@{pattern}@{replacement}@g' unifi/rules/unifi_rules.xml\n"
         setup += """bin/wazuh-db
 sleep 1
 bin/wazuh-analysisd
@@ -174,17 +180,20 @@ test -S queue/sockets/logtest
         self.assertEqual(spec["type"], "LoadBalancer")
         self.assertEqual(spec["externalTrafficPolicy"], "Cluster")
         self.assertFalse(spec["allocateLoadBalancerNodePorts"])
-        self.assertEqual(spec["loadBalancerSourceRanges"], ["10.20.66.1/32"])
+        senders = ["10.20.66.1", "10.20.64.3", "10.20.66.109"]
+        ranges = [f"{ip}/32" for ip in senders]
+        self.assertEqual(spec["loadBalancerSourceRanges"], ranges)
         self.assertEqual(spec["ports"], [{"name": "syslog", "port": 514, "targetPort": 5514, "protocol": "UDP"}])
         self.assertEqual(spec["selector"], self.resources["StatefulSet"]["spec"]["selector"]["matchLabels"])
         policy = self.rendered["NetworkPolicy", "wazuh-syslog"]["spec"]
         self.assertEqual(policy["podSelector"], {"matchLabels": spec["selector"]})
-        self.assertEqual(policy["ingress"], [{"from": [{"ipBlock": {"cidr": "10.20.66.1/32"}}],
+        self.assertEqual(policy["ingress"], [{"from": [{"ipBlock": {"cidr": cidr}} for cidr in ranges],
                                               "ports": [{"protocol": "UDP", "port": 5514}]}])
         config = ElementTree.fromstring(self.resources["ConfigMap"]["data"]["ossec.conf"])
         self.assertEqual([[(x.tag, x.text) for x in r] for r in config.findall("remote")], [
             [("connection", "secure"), ("local_ip", "127.0.0.1"), ("port", "1514"), ("protocol", "tcp")],
-            [("connection", "syslog"), ("port", "5514"), ("protocol", "udp"), ("allowed-ips", "10.20.66.1")]])
+            [("connection", "syslog"), ("port", "5514"), ("protocol", "udp")]
+            + [("allowed-ips", ip) for ip in senders]])
         for setting in ("logall", "logall_json", "alerts_log"):
             self.assertEqual(config.findtext("global/" + setting), "no")
 

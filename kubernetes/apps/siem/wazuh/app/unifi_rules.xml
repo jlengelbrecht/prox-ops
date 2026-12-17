@@ -1,7 +1,7 @@
-<group name="unifi_network,">
+<group name="unifi,unifi_network,">
   <rule id="100201" level="3">
     <decoded_as>unifi-network-cef</decoded_as>
-    <location type="pcre2">^[0-9.]+$</location>
+    <location type="pcre2">^10[.]20[.]66[.]1$</location>
     <field name="unifi.event_class" type="pcre2">^[0-9]{1,8}$</field>
     <options>no_full_log</options>
     <description>UniFi Network event</description>
@@ -11,5 +11,35 @@
     <field name="unifi.event_class" type="pcre2">^544$</field>
     <options>no_full_log</options>
     <description>UniFi Network administrative access</description>
+  </rule>
+</group>
+
+<group name="unifi,">
+  <rule id="100203" level="3">
+    <decoded_as>unifi-console-cef</decoded_as>
+    <location type="pcre2">^(10[.]20[.]66[.]1|10[.]20[.]64[.]3|10[.]20[.]66[.]109)$</location>
+    <field name="unifi.product" type="pcre2">^OS$</field>
+    <field name="unifi.event_class" type="pcre2">^[0-9]{1,8}$</field>
+    <options>no_full_log</options>
+    <description>UniFi OS event</description>
+    <group>unifi_os,</group>
+  </rule>
+  <rule id="100204" level="3">
+    <decoded_as>unifi-console-cef</decoded_as>
+    <location type="pcre2">^10[.]20[.]64[.]3$</location>
+    <field name="unifi.product" type="pcre2">^Protect$</field>
+    <field name="unifi.event_class" type="pcre2">^[0-9]{1,8}$</field>
+    <options>no_full_log</options>
+    <description>UniFi Protect event</description>
+    <group>unifi_protect,</group>
+  </rule>
+  <rule id="100205" level="3">
+    <decoded_as>unifi-console-cef</decoded_as>
+    <location type="pcre2">^10[.]20[.]66[.]109$</location>
+    <field name="unifi.product" type="pcre2">^Drive$</field>
+    <field name="unifi.event_class" type="pcre2">^[0-9]{1,8}$</field>
+    <options>no_full_log</options>
+    <description>UniFi Drive event</description>
+    <group>unifi_drive,</group>
   </rule>
 </group>
