@@ -43,6 +43,18 @@ class Overview(unittest.TestCase):
                          {"title": "wazuh-alerts-4.x-*", "timeFieldName": "timestamp"})
         for obj in self.objects:
             self.assertTrue(obj["id"] == PREFIX or obj["id"].startswith(PREFIX + "-"))
+            if obj["type"] == "visualization":
+                source = json.loads(obj["attributes"]["kibanaSavedObjectMeta"]["searchSourceJSON"])
+                if source["query"]["query"]:
+                    name = "kibanaSavedObjectMeta.searchSourceJSON.index"
+                    self.assertEqual(source["indexRefName"], name)
+                    self.assertEqual(obj["references"], [
+                        {"name": name, "type": "index-pattern", "id": PREFIX + "-alerts"}
+                    ])
+                else:
+                    self.assertEqual(json.loads(obj["attributes"]["visState"])["type"], "markdown")
+                    self.assertNotIn("indexRefName", source)
+                    self.assertEqual(obj["references"], [])
             for ref in obj["references"]:
                 self.assertIn((ref["type"], ref["id"]), ids)
         self.assertEqual((self.dashboard["timeFrom"], self.dashboard["timeTo"]), ("now-24h", "now"))
