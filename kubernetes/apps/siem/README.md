@@ -492,7 +492,7 @@ rule engine and synthetic input. Check the alert expressions using
 
 ```sh
 work=$(mktemp -d)
-cp tests/wazuh/{alerts,notifications}.test.yaml "$work/"
+cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml "$work/"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/notifications.yaml > "$work/notify-rules.yaml"
 (cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml)
