@@ -174,13 +174,12 @@ test -S queue/sockets/logtest
         self.assertEqual(spec["type"], "LoadBalancer")
         self.assertEqual(spec["externalTrafficPolicy"], "Cluster")
         self.assertFalse(spec["allocateLoadBalancerNodePorts"])
-        sources = ["10.20.66.1/32", "10.20.65.97/32"]
-        self.assertEqual(spec["loadBalancerSourceRanges"], sources)
+        self.assertEqual(spec["loadBalancerSourceRanges"], ["10.20.66.1/32"])
         self.assertEqual(spec["ports"], [{"name": "syslog", "port": 514, "targetPort": 5514, "protocol": "UDP"}])
         self.assertEqual(spec["selector"], self.resources["StatefulSet"]["spec"]["selector"]["matchLabels"])
         policy = self.rendered["NetworkPolicy", "wazuh-syslog"]["spec"]
         self.assertEqual(policy["podSelector"], {"matchLabels": spec["selector"]})
-        self.assertEqual(policy["ingress"], [{"from": [{"ipBlock": {"cidr": ip}} for ip in sources],
+        self.assertEqual(policy["ingress"], [{"from": [{"ipBlock": {"cidr": "10.20.66.1/32"}}],
                                               "ports": [{"protocol": "UDP", "port": 5514}]}])
         config = ElementTree.fromstring(self.resources["ConfigMap"]["data"]["ossec.conf"])
         self.assertEqual([[(x.tag, x.text) for x in r] for r in config.findall("remote")], [
