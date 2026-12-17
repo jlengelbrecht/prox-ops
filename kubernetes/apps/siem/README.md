@@ -10,19 +10,20 @@ They share Kubernetes and storage failure modes with Wazuh.
 
 ## Operating limits
 
-- Reserve 1.76 CPU and 3.54 GiB on one worker, with memory limits totaling
-  7.6 GiB. The separate audit reader requests 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
+- Reserve 1.775 CPU and 3.57 GiB on one worker, with memory limits totaling
+  7.75 GiB. The separate audit reader requests 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
   index and manager request 50 GiB and 10 GiB of RWO block storage.
   These are pilot allocations. Daily index growth and snapshot size must
   be measured before agreeing a retention window.
 - Baseline admission allows the manager to start as root, change identity
   and chroot. The other containers run as UID 1000. No host namespaces,
   host mounts, privileged sysctls, Kubernetes API token or cluster RBAC.
-  The single-node indexer disables mmap. The four core containers share one
+  The single-node indexer disables mmap. The six core containers share one
   network trust boundary. The default deny policy blocks pod ingress and
   egress. Only the internal Envoy proxy may reach the dashboard on TCP
   5601. Only the audit reader may reach the receiver on TCP 8443.
   Only listed UniFi senders may reach native syslog on UDP 5514.
+  Only the monitoring Prometheus pods may scrape TCP 9108 over mTLS.
   Manager API and indexer listeners stay on loopback.
 - The manager accepts the sanitized audit schema from a local JSON lines
   file. Rule 100101 flags 401 and 403 responses. Rule 100102 flags accepted
@@ -69,8 +70,7 @@ No Wazuh pod restart is needed.
 ### Threat Hunting priorities
 
 Use a fixed time range and filter on `rule.id` in Wazuh. These are operator
-triage guidelines. Automatic notifications for individual detections and
-automated containment remain disabled in this configuration.
+triage guidelines. Only rule 100211 pages. Containment remains manual.
 
 | Rule | Priority and first action |
 | --- | --- |
@@ -83,6 +83,47 @@ automated containment remain disabled in this configuration.
 | 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
 | 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
 | Other rules | Review separately before routing. Avoid forwarding full events to notification channels. |
+
+### Network threat notifications
+
+Wazuh sends rule 100211 to its local custom integration. The integration
+checks the decoder and event class, then advances a timestamp on the state
+volume. The textfile exporter reads only this directory. Prometheus scrapes
+it every 30 seconds with a dedicated client certificate. No notification
+credentials, outbound network access or indexer queries are needed in Wazuh.
+The manager readiness probe refreshes the file mtime while integratord runs.
+This heartbeat does not exercise the entire detection path.
+
+Alertmanager groups detections under one **WazuhUniFiThreatDetected** alert.
+The alert stays active for ten minutes from the last detection. The existing
+Discord and priority-1 Pushover recipients get fixed text and the dashboard
+link, with a one-hour repeat interval for ongoing activity. There is no clear
+message. Expiry says nothing about containment. In Threat Hunting, filter on
+`rule.id:100211` for the entire interval and confirm the action in UniFi.
+Check related blocked events (100212) and affected devices before responding.
+
+**Delivery checks**
+
+- Check `up{job="wazuh-notify",namespace="siem"} == 1`, a fresh
+  `node_textfile_mtime_seconds`, zero `node_textfile_scrape_error` and
+  one `wazuh_unifi_threat_last_timestamp_seconds` series (initially zero).
+  A missing scrape or gauge, stale heartbeat or read error for five minutes
+  triggers a Discord warning. Check the PodMonitor, both notification
+  certificates, exporter and manager process before trusting a quiet signal.
+- Verify the Alertmanager configuration reload and route before sending any
+  test. With owner consent, submit one short-lived `WazuhNotificationTest`
+  directly to Alertmanager with the same labels as the threat rule. Verify
+  both recipients see TEST ONLY. This checks delivery downstream of detection.
+  Exercise the actual rule with synthetic data in the isolated manager only.
+- Alertmanager retries transient errors within its group interval. Check
+  notification failures per integration. A prolonged outage can lose pages.
+  Scrape recovery can pick up the persisted timestamp only within ten minutes.
+  UDP during manager downtime can be lost. Review the corresponding window in
+  UniFi and Wazuh after an outage. Historical indexed alerts are never replayed.
+- For urgent suppression, silence only `WazuhUniFiThreatDetected` in
+  `siem` with an expiry. To roll back, revert the change via Flux, including
+  the rule and receiver together. Removing the receiver alone would re-enable
+  the generic pager routes. The core restarts and retains its volumes.
 
 ### Compare indexed documents with distinct audit requests
 
@@ -148,7 +189,7 @@ counts. Check shipper failures and both source feeds after each rollout.
 Document counts alone cannot prove complete delivery.
 
 Changing the startup script rolls the single core pod and can lose UDP
-during the interruption. Confirm five ready containers, active Filebeat
+during the interruption. Confirm six ready containers, active Filebeat
 output and healthy audit delivery. For a regression revert the change
 through Flux. This returns to generated IDs and can cause replay again.
 The networkless test in `tests/wazuh/test_pilot.py` checks the pinned
@@ -451,9 +492,10 @@ rule engine and synthetic input. Check the alert expressions using
 
 ```sh
 work=$(mktemp -d)
-cp tests/wazuh/alerts.test.yaml "$work/"
+cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml "$work/"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
-(cd "$work" && promtool test rules alerts.test.yaml)
+yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/notifications.yaml > "$work/notify-rules.yaml"
+(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml)
 ```
 
 ```sh
@@ -464,8 +506,8 @@ kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
-Expect a completed security-sync init container, five ready core containers,
-a Ready reader and MCP deployment, nine issued certificates, four synced ExternalSecrets, two active bound
+Expect a completed security-sync init container, six ready core containers,
+a Ready reader and MCP deployment, eleven issued certificates, four synced ExternalSecrets, two active bound
 claims and a verified TLS handshake. Validate synthetic events in an
 isolated instance. Do not append records manually to the live journal.
 Check the reader's counters and confirm matching IDs in Threat Hunting.

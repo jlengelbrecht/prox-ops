@@ -1,6 +1,10 @@
 """Render the pilot and run synthetic events in its pinned, networkless manager."""
+import datetime
 import json
 import re
+import runpy
+import tempfile
+import time
 import subprocess
 import unittest
 from pathlib import Path
@@ -92,7 +96,7 @@ class Pilot(unittest.TestCase):
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
                                  "wazuh-core-dashboard", "wazuh-core-bootstrap", "wazuh-idp",
                                  "wazuh-admin", "wazuh-core-sync", "wazuh-audit-server",
-                                 "wazuh-counts", "wazuh-counts-server"})
+                                 "wazuh-counts", "wazuh-counts-server", "wazuh-notify-server"})
         self.assertEqual(self.secrets["wazuh-core-bootstrap"]["target"]["name"],
                          "wazuh-core-bootstrap")
         for c in self.pod["containers"]:
@@ -151,7 +155,7 @@ class Pilot(unittest.TestCase):
                "--security-opt=no-new-privileges", "--entrypoint=/bin/bash"]
         for mount in manager["volumeMounts"]:
             if mount.get("subPath") in {"ossec.conf", "kubernetes_rules.xml",
-                                        "unifi_rules.xml", "unifi_decoders.xml", "prepare-input.sh"}:
+                                        "unifi_rules.xml", "unifi_decoders.xml", "prepare-input.sh", "custom-notify"}:
                 self.assertTrue(mount["readOnly"])
                 self.assertEqual(mount["name"], "config")
                 filename = mount["subPath"]
@@ -219,8 +223,86 @@ exec framework/python/bin/python3 -
         for setting in ("logall", "logall_json", "alerts_log"):
             self.assertEqual(config.findtext("global/" + setting), "no")
 
+    def test_notification_boundary(self):
+        config = self.resources["ConfigMap"]["data"]
+        integration, = ElementTree.fromstring(config["ossec.conf"]).findall("integration")
+        self.assertEqual(integration.findtext("rule_id"), "100211")
+        exporter, = [c for c in self.pod["containers"] if c["name"] == "notify"]
+        self.assertTrue(exporter["securityContext"]["runAsNonRoot"])
+        self.assertEqual({m["mountPath"] for m in exporter["volumeMounts"]},
+                         {"/run/notify-web.yaml", "/signals", "/tls"})
+        self.assertTrue(all(m["readOnly"] for m in exporter["volumeMounts"]))
+        tls = yaml.safe_load(config["notify-web.yaml"])["tls_server_config"]
+        self.assertEqual(tls["client_auth_type"], "RequireAndVerifyClientCert")
+        self.assertEqual(tls["client_allowed_sans"], ["wazuh-notify-client.siem.svc"])
+        ingress, = self.rendered["NetworkPolicy", "wazuh-notify"]["spec"]["ingress"]
+        self.assertEqual(ingress["ports"], [{"port": 9108, "protocol": "TCP"}])
+        peer, = ingress["from"]
+        self.assertEqual(peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
+                         "observability")
+        self.assertEqual(peer["podSelector"]["matchLabels"]["prometheus"], "kube-prometheus-stack-prometheus")
+
+    def test_notification_routes(self):
+        am = APP.parents[2] / "observability/kube-prometheus-stack/app/alertmanager-externalsecret.yaml"
+        template = yaml.safe_load(am.read_text())["spec"]["target"]["template"]["data"]["alertmanager.yaml"]
+        config = yaml.safe_load(template.replace("{{`", "").replace("`}}", ""))
+        routes = config["route"]["routes"]
+        names = [route["receiver"] for route in routes]
+        self.assertLess(names.index("wazuh-threat"), names.index("pushover"))
+        match = routes[names.index("wazuh-threat")]["matchers"]
+        self.assertIn('alertname =~ "WazuhUniFiThreatDetected|WazuhNotificationTest"', match)
+        group, = self.rendered["PrometheusRule", "wazuh-notify"]["spec"]["groups"]
+        threat, health = group["rules"]
+        self.assertNotIn("pager", health["labels"])
+        self.assertEqual(threat["labels"]["pager"], "true")
+        for key, value in threat["labels"].items():
+            self.assertIn(f'{key} = "{value}"', match)
+        sink, = [r for r in config["receivers"] if r["name"] == "wazuh-threat"]
+        self.assertEqual(sink["pushover_configs"][0]["priority"], "1")
+        for channel in ("discord_configs", "pushover_configs"):
+            item, = sink[channel]
+            self.assertFalse(item["send_resolved"])
+            self.assertIn("TEST ONLY", item["title"])
+            self.assertIn("100211", item["message"])
+            self.assertNotIn(".Alerts", str(item))
+            self.assertNotIn(".Annotations", str(item))
+
+    def test_notification_replay(self):
+        record = runpy.run_path(str(APP / "custom-notify"))["record"]
+        now = int(time.time())
+
+        def event(offset=0, rule="100211", decoder="unifi-network-cef", code="200"):
+            stamp = datetime.datetime.fromtimestamp(now + offset, datetime.timezone.utc)
+            return {"timestamp": stamp.isoformat(timespec="milliseconds"),
+                    "rule": {"id": rule}, "decoder": {"name": decoder},
+                    "data": {"unifi": {"event_class": code}}, "full_log": "private-marker"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            record.__globals__["ROOT"] = Path(tmp)
+            marker = Path(tmp) / "threat.prom"
+            initial = "wazuh_unifi_threat_last_timestamp_seconds 0\n"
+            marker.write_text(initial)
+            for bad in [event(-600), event(120), event(rule="100212"), event(rule="100102"),
+                        event(decoder="other"), event(code="201")]:
+                record(bad)
+            self.assertEqual(marker.read_text(), initial)
+            record(event())
+            inode = marker.stat().st_ino
+            record(event())
+            record(event(-30))
+            self.assertEqual(marker.stat().st_ino, inode)
+            self.assertEqual(marker.read_text(), f"wazuh_unifi_threat_last_timestamp_seconds {now}\n")
+
     def test_native_syslog(self):
-        cmd = self.manager_command("bin/wazuh-remoted\nexec framework/python/bin/python3 -", loopback=True)
+        cmd = self.manager_command("""
+mkdir -p /feed /run/manager-tls
+touch /run/manager-tls/tls.{crt,key}
+bash /entrypoint-scripts/10-input.sh
+bin/wazuh-integratord
+pgrep -r RSD -f '(^|/)wazuh-integratord( |$)' >/dev/null
+bin/wazuh-remoted
+exec framework/python/bin/python3 -
+""", loopback=True)
         subprocess.run(cmd, input=Path(__file__).with_name("syslog_probe.py").read_text(),
                        text=True, timeout=420, check=True)
 

@@ -10,6 +10,7 @@ resources:
   - metadata.yaml
   - statefulset.yaml
   - audit-feed.yaml
+  - notifications.yaml
   - mcp.yaml
 configMapGenerator:
   - name: wazuh-config
@@ -20,6 +21,8 @@ configMapGenerator:
       - ossec.conf
       - api.yml
       - prepare-input.sh
+      - custom-notify
+      - notify-web.yaml
       - kubernetes_rules.xml
       - unifi_decoders.xml
       - unifi_rules.xml

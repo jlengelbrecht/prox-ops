@@ -37,3 +37,11 @@ processors:
       ignore_missing: false
 YAML
 fi
+
+# The manager owns this isolated state directory. The exporter gets a read-only
+# mount and no access to manager logs, the queue or credentials.
+install -o root -g wazuh -m 0750 /run/custom-notify /var/ossec/integrations/custom-notify
+install -d -o wazuh -g wazuh -m 0755 /var/ossec/notify
+if [[ ! -e /var/ossec/notify/threat.prom ]]; then
+    (set -o noclobber; umask 022; echo 'wazuh_unifi_threat_last_timestamp_seconds 0' > /var/ossec/notify/threat.prom)
+fi

@@ -1,0 +1,118 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-notify-server
+spec:
+  secretName: wazuh-notify-server
+  issuerRef: {name: wazuh-core-ca}
+  dnsNames: [wazuh-notify.siem.svc]
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, key encipherment, server auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-notify-client
+spec:
+  secretName: wazuh-notify-client
+  issuerRef: {name: wazuh-core-ca}
+  dnsNames: [wazuh-notify-client.siem.svc]
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, client auth]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-notify
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-core}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              prometheus: kube-prometheus-stack-prometheus
+      ports: [{port: 9108, protocol: TCP}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: wazuh-notify
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: wazuh-core}
+  podMetricsEndpoints:
+    - port: notify
+      scheme: https
+      interval: 30s
+      scrapeTimeout: 5s
+      tlsConfig:
+        serverName: wazuh-notify.siem.svc
+        ca:
+          secret: {name: wazuh-notify-client, key: ca.crt}
+        cert:
+          secret: {name: wazuh-notify-client, key: tls.crt}
+        keySecret: {name: wazuh-notify-client, key: tls.key}
+      relabelings:
+        - {action: replace, targetLabel: job, replacement: wazuh-notify}
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: 'wazuh_unifi_threat_last_timestamp_seconds|node_textfile_scrape_error|node_textfile_mtime_seconds'
+        - action: labelkeep
+          regex: '__name__|job|namespace|pod|instance'
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-notify
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-notify
+      interval: 30s
+      rules:
+        # A stable alert identity coalesces bursts. Keep the detection visible
+        # through short scrape outages without replaying it after ten minutes.
+        - alert: WazuhUniFiThreatDetected
+          expr: |
+            max(max_over_time(wazuh_unifi_threat_last_timestamp_seconds{namespace="siem",job="wazuh-notify"}[10m]) > 0)
+            > time() - 600
+          labels:
+            namespace: siem
+            component: wazuh-notify
+            severity: critical
+            pager: "true"
+          annotations:
+            summary: "Wazuh detected a UniFi network threat"
+            description: "Rule 100211 did not report a block. Verify the action in UniFi Network."
+            action: "Open Threat Hunting at https://wazuh.homelab0.org and filter on rule.id 100211."
+        - alert: WazuhNotificationSignalUnavailable
+          expr: |
+            max(
+              absent(up{namespace="siem",job="wazuh-notify"} == 1)
+              or absent(wazuh_unifi_threat_last_timestamp_seconds{namespace="siem",job="wazuh-notify"})
+              or absent(node_textfile_mtime_seconds{namespace="siem",job="wazuh-notify"} > time() - 120)
+              or absent(node_textfile_scrape_error{namespace="siem",job="wazuh-notify"} == 0)
+            )
+          for: 5m
+          labels:
+            namespace: siem
+            component: wazuh-notify
+            severity: warning
+          annotations:
+            summary: "Wazuh threat notification telemetry is unavailable"
+            description: "Check the wazuh-notify target, certificates, exporter and manager integration."
