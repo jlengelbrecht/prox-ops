@@ -103,6 +103,7 @@ spec:
   dependsOn:
     - {name: open-connector}
     - {name: mcp-servers}
+    - {name: open-flow-approval}
   interval: 1h
   timeout: 3m
   path: ./kubernetes/apps/mcp/open-connector/unifi-sync

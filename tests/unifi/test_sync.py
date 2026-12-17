@@ -31,7 +31,8 @@ class Refresh(TestCase):
                 mod.validate_grants(tokens, "cid")
 
     def test_refresh(self):
-        for mode in ("refresh", "current", "inherited", "bad connection", "bad endpoint", "extra", "drift"):
+        for mode in ("refresh", "current", "inherited", "bad connection", "bad endpoint", "extra", "drift",
+                     "runtime block", "deployment miss", "runtime drift", "write", "ungated", "post write"):
             writes = []
 
             def api(path, method="GET", body=None):
@@ -40,6 +41,14 @@ class Refresh(TestCase):
                 elif path == "/connections":
                     return [dict(id="cid", service=mod.SERVICE, configured=mode != "bad connection",
                                  connectionName=mod.RUNTIME)]
+                elif path == "/runtime-policy":
+                    policy = dict(deployment=dict(allowedActions=["*"], blockedActions=[]),
+                                  runtime=dict(allowedActions=[], blockedActions=[]))
+                    if mode == "runtime block" or (mode == "runtime drift" and writes):
+                        policy["runtime"]["blockedActions"] = ["unifi_network.unifi_list_events"]
+                    if mode == "deployment miss":
+                        policy["deployment"]["allowedActions"] = ["other.*"]
+                    return policy
                 elif path == "/runtime-tokens":
                     return [TARGET, dict(OTHER, allowConnect=mode == "inherited" or (mode == "drift" and bool(writes)))]
                 elif path == mod.PROVIDER:
@@ -48,9 +57,12 @@ class Refresh(TestCase):
                         tools.update(mod.EXTRA)
                     if mode == "extra":
                         tools.add("unexpected")
+                    props = {} if mode == "ungated" else {"approval_receipt_token": {"type": "string"}}
+                    write = mode == "write" or (mode == "post write" and bool(writes))
+                    action = dict(operationType="write" if write else "read", inputSchema={"properties": props})
                     return dict(service=mod.SERVICE, endpoint="other" if mode == "bad endpoint" else mod.ENDPOINT,
                                 enabled=True, syncConnectionId="cid",
-                                actions=[{"id": mod.SERVICE + "." + name} for name in tools])
+                                actions=[dict(action, id=mod.SERVICE + "." + name) for name in tools])
                 else:
                     self.fail("unexpected path")
 
@@ -61,4 +73,4 @@ class Refresh(TestCase):
                     with self.assertRaises(mod.Stop):
                         mod.sync()
                 expected = [("POST", mod.PROVIDER + "/sync", {"connectionId": "cid"})]
-                self.assertEqual(writes, expected if mode in ("refresh", "drift") else [])
+                self.assertEqual(writes, expected if mode in ("refresh", "drift", "runtime drift", "post write") else [])

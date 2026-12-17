@@ -38,25 +38,35 @@ def request(path, method="GET", body=None):
         conn.close()
 
 
+def rules(record, key):
+    values = record[key]
+    require(isinstance(values, list) and all(isinstance(v, str) and v for v in values), "invalid grant")
+    return set(values)
+
+
+def permitted(record):
+    allowed = rules(record, "allowedActions")
+    blocked = rules(record, "blockedActions")
+    result = set()
+    for action in CURRENT | EXTRA:
+        patterns = {"*", SERVICE + ".*", SERVICE + "." + action}
+        if (not allowed or patterns & allowed) and not patterns & blocked:
+            result.add(action)
+    return result
+
+
 def validate_grants(tokens, cid):
     require(isinstance(tokens, list), "invalid runtime list")
     targets = 0
     for token in tokens:
-        allowed, blocked, connections = (token[k] for k in ("allowedActions", "blockedActions", "allowedConnections"))
-        for values in (allowed, blocked, connections):
-            require(isinstance(values, list) and all(isinstance(v, str) and v for v in values), "invalid grant")
-        accessible = not connections or cid in connections or token.get("allowConnect")
-
-        def permits(action):
-            rules = {"*", SERVICE + ".*", SERVICE + "." + action}
-            return (not allowed or rules.intersection(allowed)) and not rules.intersection(blocked)
-
+        connections = rules(token, "allowedConnections")
+        available = permitted(token)
         if token["name"] == RUNTIME:
             targets += 1
-            require(not token.get("scope") and allowed and cid in connections and
-                    all(permits(a) for a in CURRENT | EXTRA), "unexpected target grant")
-        elif accessible:
-            require(not any(permits(a) for a in EXTRA), "another runtime could inherit access")
+            require(not token.get("scope") and token["allowedActions"] and cid in connections and
+                    available == CURRENT | EXTRA, "unexpected target grant")
+        elif not connections or cid in connections or token.get("allowConnect"):
+            require(not available & EXTRA, "another runtime could inherit access")
     require(targets == 1, "missing or ambiguous target")
 
 
@@ -72,7 +82,14 @@ def inspect():
     require(catalog["service"] == SERVICE and catalog["endpoint"] == ENDPOINT and
             catalog["enabled"] is True and catalog.get("syncConnectionId") == cid and
             not catalog.get("syncError"), "unexpected provider")
+    for action in catalog["actions"]:
+        receipt = action["inputSchema"]["properties"].get("approval_receipt_token", {})
+        require(action["operationType"] == "read" and receipt.get("type") == "string",
+                "unexpected tool operation or approval schema")
     actions = sorted(a["id"] for a in catalog["actions"])
+    policy = request("/runtime-policy")
+    for layer in ("deployment", "runtime"):
+        require(permitted(policy[layer]) == CURRENT | EXTRA, "action restricted by " + layer)
     validate_grants(request("/runtime-tokens"), cid)
     return cid, actions
 
