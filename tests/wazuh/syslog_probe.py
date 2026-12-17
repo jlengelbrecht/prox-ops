@@ -20,8 +20,12 @@ console = other.replace(b"Network", b"OS")
 protect = other.replace(b"Network", b"Protect")
 drive = other.replace(b"Network", b"Drive")
 gateway, nvr, nas = "127.0.0.1", "127.0.0.3", "127.0.0.4"
+# A direct device may trigger a stock rule, but cannot impersonate a console or the audit file.
+device = "127.0.0.5"
+login = header + b"sshd[42]: Accepted publickey for synthetic from 192.0.2.10 port 4567 ssh2"
 for source, messages in [
-    ("127.0.0.2", [other, console, protect, drive]),
+    ("127.0.0.2", [other, console, protect, drive, login]),
+    (device, [other, event, console, protect, drive, audit, login]),
     (gateway, [event.replace(b"Ubiquiti", b"Other"), event.replace(b"544", b"invalid"),
                event.replace(b"|1|", b"|11|"), audit, event, header + event, b"<14>" + other,
                console, protect, drive, console.replace(b"OS|", b"Unknown|")]),
@@ -49,10 +53,14 @@ else:
     raise TimeoutError("Waiting for expected UniFi alerts timed out")
 time.sleep(1)
 observed = []
+device_rules = []
 for line in path.read_text().splitlines():
     alert = json.loads(line)
     src = alert.get("location", "")
     if not src.startswith("127."):
+        continue
+    if src == device:
+        device_rules.append(alert["rule"]["id"])
         continue
     assert "full_log" not in alert and "private-marker" not in line, alert["rule"]["id"]
     data = alert["data"]["unifi"]
@@ -67,3 +75,4 @@ for line in path.read_text().splitlines():
     assert "unifi_" + product.lower() in alert["rule"]["groups"]
     observed.append((src, alert["rule"]["id"], product, data["event_class"], data["severity"]))
 assert sorted(observed) == sorted(expected), observed
+assert device_rules == ["5715"], device_rules
