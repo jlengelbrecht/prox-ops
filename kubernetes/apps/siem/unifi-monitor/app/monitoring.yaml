@@ -28,6 +28,13 @@ spec:
           expr: |
             (max(unifi_syslog_observer_last_success_seconds{namespace="siem",job="unifi-monitor"}) > bool time() - 120)
             * (count(count by (device) (unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor"})) == bool 15)
+            * max(
+                unifi_syslog_relay_connected{namespace="siem",job="unifi-monitor"}
+                and on (relay_node) label_replace(
+                  kube_pod_info{namespace="siem",pod="wazuh-core-0",node!=""},
+                  "relay_node", "$1", "node", "(.+)"
+                )
+              )
             or vector(0)
         - alert: UniFiSyslogMonitorUnavailable
           expr: unifi:syslog_observer_healthy == 0
@@ -45,7 +52,8 @@ spec:
             and on (device) unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor"}
             and on (device) unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor"} offset 24h
             and on () (unifi:syslog_observer_healthy == 1)
+            and on () (sum_over_time(unifi:syslog_observer_healthy[24h]) >= 1435)
           labels: {namespace: siem, component: unifi-monitor, severity: warning}
           annotations:
             summary: 'No syslog traffic observed from {{ $labels.device }} for 24 hours'
-            description: Check UniFi sender settings, the current IP, network policy and Hubble visibility before changing the device.
+            description: '{{ $labels.device }} silent for 24h. Check UniFi syslog settings and delivery.'

@@ -2,6 +2,7 @@
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import re
 import subprocess
 import threading
 import time
@@ -16,11 +17,25 @@ SENDERS = {
 }
 FILTER = {"source_ip": list(SENDERS), "destination_pod": ["siem/wazuh-core-0"],
           "destination_port": ["5514"], "protocol": ["UDP"], "verdict": ["FORWARDED"]}
-COMMAND = ["/tools/hubble", "observe", "--server", "hubble-relay.kube-system.svc.cluster.local:80",
+SERVER = "hubble-relay.kube-system.svc.cluster.local:80"
+COMMAND = ["/tools/hubble", "observe", "--server", SERVER,
            "--since", "45s", "--allowlist", json.dumps(FILTER), "--output", "jsonpb",
            "--field-mask", "time,IP.source,destination.namespace,destination.pod_name,l4.UDP.destination_port,verdict"]
 seen = dict.fromkeys(SENDERS, 0)
 last_success = 0
+peers = frozenset()
+
+
+def connected_nodes(records):
+    # Hubble CLI JSON uses the numeric NodeState enum (1 = NODE_CONNECTED).
+    names = set()
+    for item in records:
+        if type(item.get("state")) is not int or item["state"] != 1:
+            continue
+        name = item["name"].rsplit("/", 1)[-1]
+        if re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name):
+            names.add(name)
+    return frozenset(names)
 
 
 def update(record, now):
@@ -42,7 +57,7 @@ def update(record, now):
 def scan():
     # Bound the CLI lifetime and process its output line by line. An empty
     # successful query advances scan health but never a sender's timestamp.
-    global last_success
+    global last_success, peers
     with subprocess.Popen(COMMAND, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as child:
         timer = threading.Timer(20, child.kill)
@@ -50,19 +65,26 @@ def scan():
         try:
             for line in child.stdout:
                 update(json.loads(line), time.time())
-            if child.wait() == 0:
-                last_success = int(time.time())
+            if child.wait() != 0:
+                return
         finally:
             timer.cancel()
             if child.poll() is None:
                 child.kill()
+    # Successful empty scans are meaningful only when the Wazuh node is
+    # connected. Prometheus joins this snapshot with kube_pod_info.
+    result = subprocess.run(["/tools/hubble", "list", "nodes", "--server", SERVER, "-o", "json"],
+                            timeout=12, check=True, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    peers = connected_nodes(json.loads(result.stdout))
+    last_success = int(time.time())
 
 
 def observe():
     while True:
         try:
             scan()
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             # Neither CLI errors nor flow records belong in container logs.
             pass
         time.sleep(10)
@@ -70,6 +92,8 @@ def observe():
 
 def metrics():
     lines = [f"unifi_syslog_observer_last_success_seconds {last_success}"]
+    for name in sorted(peers):
+        lines.append(f'unifi_syslog_relay_connected{{relay_node="{name}"}} 1')
     for ip, model in SENDERS.items():
         lines.append(f'unifi_syslog_last_forwarded_seconds{{device="{model}"}} {seen[ip]}')
     return ("\n".join(lines) + "\n").encode()

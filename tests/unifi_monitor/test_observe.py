@@ -2,6 +2,7 @@ import importlib.util
 import json
 import re
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 SIEM = Path(__file__).resolve().parents[2] / "kubernetes/apps/siem"
@@ -12,12 +13,34 @@ SPEC.loader.exec_module(observer)
 
 class MonitorTests(unittest.TestCase):
     def setUp(self):
+        observer.last_success = 0
+        observer.peers = frozenset()
         observer.seen = dict.fromkeys(observer.SENDERS, 0)
         self.ip = next(iter(observer.SENDERS))
         self.flow = {"time": "2026-12-17T22:57:10.585Z", "IP": {"source": self.ip},
                      "destination": {"namespace": "siem", "pod_name": "wazuh-core-0"},
                      "l4": {"UDP": {"destination_port": 5514}}, "verdict": "FORWARDED"}
         self.now = 1797548240
+
+    def test_peer_snapshot_includes_only_connected_nodes(self):
+        self.assertEqual(observer.connected_nodes([]), set())
+        self.assertEqual(observer.connected_nodes([
+            {"name": "default/worker-a", "state": 1}, {"name": "worker-b", "state": 2},
+            {"name": "worker-c", "state": 4}, {"name": "worker-d", "state": True},
+            {"name": "other/node with spaces", "state": 1}]), {"worker-a"})
+
+    def test_empty_scan_uses_current_relay_peers(self):
+        with patch.object(observer.subprocess, "Popen") as start, patch.object(observer.subprocess, "run") as listing:
+            start.return_value.__enter__.return_value.stdout = []
+            start.return_value.__enter__.return_value.wait.return_value = 0
+            listing.return_value.stdout = b'[{"name":"worker-a","state":1}]'
+            observer.scan()
+            self.assertGreater(observer.last_success, 0)
+            self.assertIn('relay_node="worker-a"', observer.metrics().decode())
+            self.assertFalse(any(observer.seen.values()))
+            listing.return_value.stdout = b'[]'
+            observer.scan()
+            self.assertNotIn('relay_node=', observer.metrics().decode())
 
     def test_source_boundary(self):
         manifest = (SIEM / "wazuh/app/syslog.yaml").read_text().split("  selector:", 1)[0]

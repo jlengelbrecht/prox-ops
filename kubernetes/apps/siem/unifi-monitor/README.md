@@ -10,7 +10,7 @@ The init container copies the Hubble CLI from the pinned Cilium image. The
 observer queries the internal Relay every ten seconds with a 45-second overlap.
 The single allowlist filter combines exact source IPs, a Wazuh pod prefix,
 protocol, port and verdict. The observer checks the exact pod name again.
-It requests only routing metadata and timestamps. The Relay endpoint can
+It requests routing metadata and timestamps and checks connected Relay peers against the Wazuh node reported by kube-state-metrics. The Relay endpoint can
 expose cluster-wide metadata to its callers. NetworkPolicy confines this
 workload to DNS, Relay, and incoming Prometheus scrapes. There is no Kubernetes
 API credential, persistent storage, Wazuh login or external listener.
@@ -25,12 +25,14 @@ max by (device) (max_over_time(unifi_syslog_last_forwarded_seconds{namespace="si
 ```
 
 - **UniFiSyslogMonitorUnavailable** warns after five minutes if the observer
-  series are incomplete or the last successful query is over two minutes old.
-  A successful query can be empty. Check Relay peer health separately.
+  series are incomplete, the last successful query is over two minutes old,
+  or the Wazuh node is missing from the connected peer list. Unrelated
+  offline peers do not prevent collection.
 - **UniFiSyslogSenderSilent** warns through the existing Discord warning route
   when 24 hours have elapsed since the last observed traffic, including
   never-seen senders after a full day. The rule uses a sample from 24 hours
-  ago to avoid alerting at installation. Missing samples then may delay it.
+  ago and requires at least 1,435 healthy one-minute samples in that day.
+  Longer monitoring gaps delay warnings until coverage returns.
   A quiet source may have had nothing to report. Check UniFi history filtered
   to the sender and syslog VIP before taking action.
 
