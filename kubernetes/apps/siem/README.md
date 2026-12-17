@@ -119,12 +119,12 @@ RPS and PDU. The source ranges in
 Check the adopted device and its current address against UniFi flows to the
 VIP before adding a sender. Recheck assignments on DHCP changes and remove
 retired addresses before reuse. Update the Service, policy, manager and
-boundary test together. Keep the AP addresses in rules 100221–100225 and
+boundary test together. Keep the AP addresses in rules 100221–100225, 100231–100235 and
 `AP_HOSTS` aligned. The probe maps these to five loopback aliases and
 uses a separate non-AP control. When retiring a source, update the matching
 rule and fixtures. Never admit a subnet or an unadopted device.
 
-Direct logs use the stock Wazuh rules plus the AP restart rules below.
+Direct logs use the stock Wazuh rules plus the AP availability rules below.
 Search by sender (for example `location: "10.20.65.47"`) and compare with
 Hubble UDP 5514 forwarding.
 The AC Pro at `10.20.65.159` sent 2,246 datagrams in a short sample.
@@ -174,6 +174,7 @@ only on the manager. They do not change devices or trigger active response.
 | 100214 | Network class 538, STP port blocked | 9 |
 | 100215–100217 | OS, Protect or Drive CEF severity 8–10 | 9 |
 | 100221–100225 | AP schedules a hostapd restart after a nonzero exit | 8 |
+| 100231–100235 | AP reports a hostapd driver initialization failure | 8 |
 
 The Network classes are based on observed CEF examples for [admin login
 failure](https://github.com/wazuh/wazuh/issues/31243), [detection](https://community.ui.com/questions/Wrong-timestamp-for-SEIM-Server-logs-from-Security-Detections/fbe29fe1-3636-4114-b71b-7f67c4b2c7f3),
@@ -188,10 +189,12 @@ matching so a login failure cannot leak extensions through stock rule 2501.
 The AP rules accept both immediate exit messages and [messages with
 elapsed seconds](https://community.ui.com/questions/hostapd-error/2ca58848-cf93-4221-ab0d-19a6684c8d84).
 Check the rule ID against a real restart when one occurs on each firmware.
-Each AP has a separate 900-second suppression window after its first
-matching restart. Rule 100223 covers the AC Pro. A manager restart resets
-these timers. One alert indicates a scheduled restart, not a confirmed
-hardware failure. Check radio and virtual interface presence and compare
+The manager decodes these signals before generic syslog rules. It retains
+neither process arguments nor radio names from the message body.
+Each AP has a separate 900-second suppression window per signal. For the
+AC Pro, check restart rule 100223 and driver failure rule 100233 separately.
+One may fire without the other. A manager restart resets the timers.
+Neither signal alone establishes hardware failure. Check radio and virtual interface presence and compare
 restart counts before considering reprovisioning. Suppression reduces
 indexed alerts only. UDP traffic continues.
 

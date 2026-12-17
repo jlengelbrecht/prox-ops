@@ -218,14 +218,15 @@ test -S queue/sockets/logtest
             "procd: Process '/usr/sbin/hostapd test' exited after 2 seconds with status 0. Scheduling for restart",
             "procd: Process '/usr/sbin/hostapd test' exited after 0 seconds with status 256. Stopped",
             "procd: Process '/usr/sbin/other -P test' exited with status 256 - scheduling for restart",
-            "hostapd: driver initialization failed.",
+            "hostapd: driver initialization failed previously but recovered",
+            "other: driver initialization failed.",
             "procd: Process '/usr/sbin/hostapd -P test' exited with status 256 - scheduling for restart",
         ]
         cmd = self.manager_command(f"exec bin/wazuh-logtest -l 10.20.65.{AP_HOSTS[0]} 2>&1")
         output = subprocess.check_output(cmd, input="\n".join(lines) + "\n", text=True, timeout=420)
         results = output.split("**Phase 1:")[1:]
         self.assertEqual(len(results), len(lines))
-        self.assertFalse(any("id: '10022" in case for case in results[:-1]))
+        self.assertFalse(any(re.search(r"id: '1002[23]", case) for case in results[:-1]))
         self.assertIn("id: '100221'", results[-1])
 
     def test_rules(self):

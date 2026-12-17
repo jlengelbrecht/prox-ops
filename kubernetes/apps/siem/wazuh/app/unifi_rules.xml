@@ -112,37 +112,78 @@
   </rule>
 </group>
 
+<!-- Classify the two AP signals before generic syslog rules. -->
+<group name="unifi,unifi_device,">
+  <rule id="100218" level="0">
+    <decoded_as>unifi-ap-restart</decoded_as>
+    <description>UniFi hostapd process event</description>
+  </rule>
+  <rule id="100219" level="0">
+    <decoded_as>unifi-ap-driver</decoded_as>
+    <description>UniFi hostapd driver event</description>
+  </rule>
+</group>
+
 <!-- A distinct ignore timer for each AP keeps a noisy sender from silencing its peers. -->
-<var name="UNIFI_HOSTAPD_RESTART">(?:^|\s)Process ['"]?/usr/sbin/hostapd\s[^\r\n]{1,512}exited(?: after [0-9]+ seconds?)? with status [1-9][0-9]*(?: - scheduling|\. Scheduling) for restart\b</var>
 <group name="unifi,unifi_device,unifi_detection,unifi_availability,">
   <rule id="100221" level="8" ignore="900">
-    <match type="pcre2">$UNIFI_HOSTAPD_RESTART</match>
+    <if_sid>100218</if_sid>
     <location type="pcre2">^10[.]20[.]65[.]5$</location>
     <options>no_full_log</options>
     <description>UniFi AP scheduled a Wi-Fi service restart after an abnormal exit</description>
   </rule>
   <rule id="100222" level="8" ignore="900">
-    <match type="pcre2">$UNIFI_HOSTAPD_RESTART</match>
+    <if_sid>100218</if_sid>
     <location type="pcre2">^10[.]20[.]65[.]47$</location>
     <options>no_full_log</options>
     <description>UniFi AP scheduled a Wi-Fi service restart after an abnormal exit</description>
   </rule>
   <rule id="100223" level="8" ignore="900">
-    <match type="pcre2">$UNIFI_HOSTAPD_RESTART</match>
+    <if_sid>100218</if_sid>
     <location type="pcre2">^10[.]20[.]65[.]159$</location>
     <options>no_full_log</options>
     <description>UniFi AP scheduled a Wi-Fi service restart after an abnormal exit</description>
   </rule>
   <rule id="100224" level="8" ignore="900">
-    <match type="pcre2">$UNIFI_HOSTAPD_RESTART</match>
+    <if_sid>100218</if_sid>
     <location type="pcre2">^10[.]20[.]65[.]176$</location>
     <options>no_full_log</options>
     <description>UniFi AP scheduled a Wi-Fi service restart after an abnormal exit</description>
   </rule>
   <rule id="100225" level="8" ignore="900">
-    <match type="pcre2">$UNIFI_HOSTAPD_RESTART</match>
+    <if_sid>100218</if_sid>
     <location type="pcre2">^10[.]20[.]65[.]186$</location>
     <options>no_full_log</options>
     <description>UniFi AP scheduled a Wi-Fi service restart after an abnormal exit</description>
+  </rule>
+  <rule id="100231" level="8" ignore="900">
+    <if_sid>100219</if_sid>
+    <location type="pcre2">^10[.]20[.]65[.]5$</location>
+    <options>no_full_log</options>
+    <description>UniFi AP Wi-Fi driver initialization failed</description>
+  </rule>
+  <rule id="100232" level="8" ignore="900">
+    <if_sid>100219</if_sid>
+    <location type="pcre2">^10[.]20[.]65[.]47$</location>
+    <options>no_full_log</options>
+    <description>UniFi AP Wi-Fi driver initialization failed</description>
+  </rule>
+  <rule id="100233" level="8" ignore="900">
+    <if_sid>100219</if_sid>
+    <location type="pcre2">^10[.]20[.]65[.]159$</location>
+    <options>no_full_log</options>
+    <description>UniFi AP Wi-Fi driver initialization failed</description>
+  </rule>
+  <rule id="100234" level="8" ignore="900">
+    <if_sid>100219</if_sid>
+    <location type="pcre2">^10[.]20[.]65[.]176$</location>
+    <options>no_full_log</options>
+    <description>UniFi AP Wi-Fi driver initialization failed</description>
+  </rule>
+  <rule id="100235" level="8" ignore="900">
+    <if_sid>100219</if_sid>
+    <location type="pcre2">^10[.]20[.]65[.]186$</location>
+    <options>no_full_log</options>
+    <description>UniFi AP Wi-Fi driver initialization failed</description>
   </rule>
 </group>
