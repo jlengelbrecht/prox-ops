@@ -43,6 +43,88 @@ They share Kubernetes and storage failure modes with Wazuh.
   and [single-node settings](https://github.com/wazuh/wazuh-docker/tree/v4.14.11/single-node)
   together when updating the three image digests.
 
+## Security triage
+
+Check visibility before interpreting a quiet dashboard. In Prometheus,
+`WazuhCoreUnavailable` fires after five minutes with no ready core replica or
+no readiness series. Check kube-state-metrics, then StatefulSet readiness,
+manager processes, UDP listener, Filebeat output and indexer health. A healthy
+reader alone confirms delivery only as far as the journal. A generic
+StatefulSet mismatch can also fire after 15 minutes.
+
+`WazuhStorageMetricsMissing` fires after ten minutes without a valid
+available-byte and positive capacity pair for each of the state and index
+claims. Check mount status, kubelet scrapes and CSI statistics. Zero bytes
+free is a pressure signal. Missing measurements mean headroom is unknown.
+Verify both series for both claims before expanding ingestion.
+
+Both alerts rely on the independent Prometheus and Alertmanager path in
+the cluster. The current critical and warning routes select Discord.
+Neither rule sets the Pushover pager label. Verify both rules are loaded
+and have healthy evaluations after rollout. Check their inputs before
+treating a missing series as an outage. A total cluster failure still needs
+external monitoring. To roll back, revert the rule additions through Flux.
+No Wazuh pod restart is needed.
+
+### Threat Hunting priorities
+
+Use a fixed time range and filter on `rule.id` in Wazuh. These are operator
+triage guidelines. Automatic notifications for individual detections and
+automated containment remain disabled in this configuration.
+
+| Rule | Priority and first action |
+| --- | --- |
+| 100211 | Urgent review. Check the originating console for action and impact. A block was not reported by this rule. |
+| 100212 | Reported blocked. Review repeated targets and any subsequent successful activity. |
+| 100210 | Investigate clusters of administrator login failures and unexpected successful access. Confirm identity at the source. |
+| 100215–100217 | Review high-severity OS, Protect and Drive events in the corresponding console before escalation. |
+| 100213–100214, 100221–100225, 100231–100235 | Check device availability, switching loops and wireless health. Repeated AP alerts can be suppressed for 15 minutes per rule. |
+| 100201–100205 | Use ordinary console events and administrative access as context. |
+| 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
+| 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
+| Other rules | Review separately before routing. Avoid forwarding full events to notification channels. |
+
+### Compare indexed documents with distinct audit requests
+
+The counts connector returns indexed documents for two rules. To check
+for repeated IDs use the following read-only query in an authorized
+indexer console. Keep the response filter to exclude keys and documents.
+For cross-layer comparisons replace both relative bounds with the same
+fixed UTC interval at every layer. Run separately for 100101 and 100102.
+The audit journal uses source time and the manager uses alert time.
+Account for delayed ingestion and rotated files at both boundaries.
+
+```http
+GET wazuh-alerts-4.x-*/_search?allow_partial_search_results=false&allow_no_indices=false&filter_path=timed_out,_shards,hits.total,aggregations.ids.sum_other_doc_count,aggregations.ids.doc_count_error_upper_bound,aggregations.multiplicity,error.type,status
+{
+  "size": 0,
+  "track_total_hits": true,
+  "timeout": "10s",
+  "query": {
+    "bool": {
+      "filter": [
+        { "term": { "rule.id": "100102" } },
+        { "range": { "timestamp": { "gte": "now-24h", "lt": "now" } } }
+      ]
+    }
+  },
+  "aggs": {
+    "ids": { "terms": { "field": "data.auditID", "size": 5000 } },
+    "multiplicity": { "stats_bucket": { "buckets_path": "ids>_count" } }
+  }
+}
+```
+
+Require an aggregatable audit ID field, successful shards, no timeout,
+exact hit totals, zero omitted documents, zero bucket error and a
+multiplicity sum equal to total hits. Treat other results or missing
+fields as inconclusive. Narrow the window if the bucket limit is reached.
+For a complete result, multiplicity count gives distinct IDs and sum
+minus count gives extra documents for the same IDs. A maximum above one
+warrants checking manager repeats, Filebeat registry continuity and output
+retries. Preserve the original evidence. Never delete indices, clear the
+registry or suppress an actor based on document counts.
+
 ## Kubernetes audit pilot
 
 The separate `wazuh-audit-reader` queries Loki tenant 1 every 30 seconds

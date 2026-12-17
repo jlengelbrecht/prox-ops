@@ -25,3 +25,70 @@ tests:
       - expr: ALERTS{alertname="WazuhAuditDeliveryFailed",alertstate="firing"}
         eval_time: 6m
         exp_samples: []
+  - name: reader stays healthy through a core outage and recovery
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-audit-reader"}'
+        values: '1x9'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="siem",statefulset="wazuh-core",instance="ksm"}'
+        values: '1 0 0 0 0 0 0 1 1'
+    alert_rule_test:
+      - alertname: WazuhCoreUnavailable
+        eval_time: 5m
+        exp_alerts: []
+      - alertname: WazuhCoreUnavailable
+        eval_time: 6m
+        exp_alerts: &coreDown
+          - exp_labels: {namespace: siem, statefulset: wazuh-core, component: wazuh, severity: critical}
+            exp_annotations:
+              summary: Wazuh core readiness cannot be confirmed
+              description: The single Wazuh replica is unready or its readiness metric is missing. UDP events may be lost.
+              action: Check kube-state-metrics and the core containers. Compare manager and indexed alert counts after recovery.
+      - alertname: WazuhAuditDeliveryFailed
+        eval_time: 6m
+        exp_alerts: []
+      - alertname: WazuhCoreUnavailable
+        eval_time: 7m
+        exp_alerts: []
+  - name: missing signals cannot look healthy
+    interval: 1m
+    input_series:
+      - series: 'kube_statefulset_status_replicas_ready{namespace="other",statefulset="wazuh-core"}'
+        values: '1x12'
+    alert_rule_test:
+      - alertname: WazuhCoreUnavailable
+        eval_time: 5m
+        exp_alerts: *coreDown
+      - alertname: WazuhStorageMetricsMissing
+        eval_time: 10m
+        exp_alerts: &unknownStorage
+          - exp_labels: {namespace: siem, component: wazuh, severity: warning}
+            exp_annotations:
+              summary: Wazuh storage headroom is unknown
+              description: At least one Wazuh volume lacks valid available bytes or capacity telemetry.
+              action: Check both core PVC mounts, kubelet scrapes and CSI volume statistics before expanding ingestion.
+  - name: duplicate index scrapes cannot hide invalid state capacity
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="siem",persistentvolumeclaim="index-wazuh-core-0",instance="a"}'
+        values: '0x13'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="siem",persistentvolumeclaim="index-wazuh-core-0",instance="a"}'
+        values: '10x13'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="siem",persistentvolumeclaim="index-wazuh-core-0",instance="b"}'
+        values: '5x13'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="siem",persistentvolumeclaim="index-wazuh-core-0",instance="b"}'
+        values: '10x13'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="siem",persistentvolumeclaim="state-wazuh-core-0"}'
+        values: '5x13'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="siem",persistentvolumeclaim="state-wazuh-core-0"}'
+        values: '0x10 10x2'
+    alert_rule_test:
+      - alertname: WazuhStorageMetricsMissing
+        eval_time: 9m
+        exp_alerts: []
+      - alertname: WazuhStorageMetricsMissing
+        eval_time: 10m
+        exp_alerts: *unknownStorage
+      - alertname: WazuhStorageMetricsMissing
+        eval_time: 11m
+        exp_alerts: []

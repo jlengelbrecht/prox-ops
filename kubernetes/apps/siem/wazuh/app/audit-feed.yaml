@@ -155,6 +155,39 @@ spec:
           annotations:
             summary: "Wazuh cannot confirm complete delivery of the filtered Kubernetes audit window"
             description: "Check reader counters, source health and mTLS. Recover missing records from Loki before retention expires."
+        # The reader can still append to its journal while the manager or
+        # indexer is unavailable. Detect a missing StatefulSet as well as zero ready.
+        - alert: WazuhCoreUnavailable
+          expr: |
+            (max by (namespace, statefulset) (
+              kube_statefulset_status_replicas_ready{namespace="siem",statefulset="wazuh-core"}
+            ) < 1)
+            or absent(kube_statefulset_status_replicas_ready{namespace="siem",statefulset="wazuh-core"})
+          for: 5m
+          labels:
+            severity: critical
+            component: wazuh
+          annotations:
+            summary: "Wazuh core readiness cannot be confirmed"
+            description: "The single Wazuh replica is unready or its readiness metric is missing. UDP events may be lost."
+            action: "Check kube-state-metrics and the core containers. Compare manager and indexed alert counts after recovery."
+        # Require a usable pair on the same scrape target for each mounted claim.
+        # One healthy volume must never hide lost measurements for the other.
+        - alert: WazuhStorageMetricsMissing
+          expr: |
+            (count(count by (persistentvolumeclaim) (
+              (kubelet_volume_stats_available_bytes{namespace="siem",persistentvolumeclaim=~"(index|state)-wazuh-core-0"} >= 0)
+              and (kubelet_volume_stats_capacity_bytes{namespace="siem",persistentvolumeclaim=~"(index|state)-wazuh-core-0"} > 0)
+            )) or vector(0)) < 2
+          for: 10m
+          labels:
+            severity: warning
+            component: wazuh
+            namespace: siem
+          annotations:
+            summary: "Wazuh storage headroom is unknown"
+            description: "At least one Wazuh volume lacks valid available bytes or capacity telemetry."
+            action: "Check both core PVC mounts, kubelet scrapes and CSI volume statistics before expanding ingestion."
         - alert: WazuhStoragePressure
           expr: |
             kubelet_volume_stats_available_bytes{namespace="siem",persistentvolumeclaim=~"(index|state)-wazuh-core-0"}
