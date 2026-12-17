@@ -22,7 +22,7 @@ They share Kubernetes and storage failure modes with Wazuh.
   network trust boundary. The default deny policy blocks pod ingress and
   egress. Only the internal Envoy proxy may reach the dashboard on TCP
   5601. Only the audit reader may reach the receiver on TCP 8443.
-  Only the three listed UniFi consoles may reach native syslog on UDP 5514.
+  Only listed UniFi senders may reach native syslog on UDP 5514.
   Manager API and indexer listeners stay on loopback.
 - The manager accepts the sanitized audit schema from a local JSON lines
   file. Rule 100101 flags 401 and 403 responses. Rule 100102 flags accepted
@@ -98,14 +98,37 @@ The internal Service requests `10.20.67.29` and publishes
 `syslog.homelab0.org` through UniFi DNS. It maps UDP 514 to the manager's
 UDP 5514 without a NodePort. Cilium L2 announcements require Cluster traffic
 policy. The cluster uses DSR to preserve the sender address across nodes.
-The load balancer, NetworkPolicy and manager allow only these addresses.
-Check assignments before changing senders and remove any retired addresses.
+The load balancer, NetworkPolicy and manager restrict senders to individual
+addresses. The following consoles can trigger the custom CEF rules.
 
 | Sender | Expected source | Accepted CEF products | Rules |
 | --- | --- | --- | --- |
 | UDM SE | `10.20.66.1` | UniFi Network, OS | 100201, 100202, 100203 |
 | UNVR Pro | `10.20.64.3` | UniFi Protect, OS | 100204, 100203 |
 | UNAS Pro 8 | `10.20.66.109` | UniFi Drive, OS | 100205, 100203 |
+
+The UNVR requires a separate Milkyway firewall policy above the inter-VLAN
+block. Allow IPv4 UDP only from `10.20.64.3` to `10.20.67.29` on destination
+port 514. This policy lives on the UDM outside Flux. Remove the exception
+when retiring the UNVR feed. Both UNVR and UNAS test events matched OS
+rule 100203. Verify Protect and Drive events independently.
+
+CyberSecure also forwards direct logs from five APs, five switches, the
+RPS and PDU. The source ranges in
+[syslog.yaml](wazuh/app/syslog.yaml) identify the verified devices by model.
+Check the adopted device and its current address against UniFi flows to the
+VIP before adding a sender. Recheck assignments on DHCP changes and remove
+retired addresses before reuse. Update the Service, policy, manager and
+boundary test together. Never admit a subnet or an unadopted device.
+
+Direct logs use the stock Wazuh rules. Search by sender (for example
+`location: "10.20.65.47"`) and compare with Hubble UDP 5514 forwarding.
+The AC Pro at `10.20.65.159` sent 2,246 datagrams in a short sample.
+Compare indexed alerts for this source with receiver health, audit delivery
+and storage pressure. If it overwhelms ingestion, remove just its address
+from all three allowlists and update the boundary test. To pause all direct streams,
+clear Access Points and Switches in CyberSecure while retaining Gateway
+and the system categories. This does not require disabling console CEF.
 
 This LAN transport is cleartext and unauthenticated. Source filtering cannot
 prevent spoofing. A hostname or a different port does not enable TLS.

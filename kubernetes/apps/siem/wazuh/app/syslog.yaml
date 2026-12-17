@@ -15,6 +15,18 @@ spec:
     - 10.20.66.1/32    # UDM SE
     - 10.20.64.3/32    # UNVR Pro
     - 10.20.66.109/32  # UNAS Pro 8
+    - 10.20.65.5/32    # U7 Pro Max
+    - 10.20.65.42/32   # USP RPS
+    - 10.20.65.47/32   # U6 IW
+    - 10.20.65.117/32  # USP PDU Pro
+    - 10.20.65.156/32  # USW Ultra
+    - 10.20.65.159/32  # AC Pro
+    - 10.20.65.167/32  # USW Pro 24 PoE
+    - 10.20.65.176/32  # E7
+    - 10.20.65.186/32  # U6 IW
+    - 10.20.65.198/32  # USW Aggregation
+    - 10.20.65.212/32  # USW Pro 48 PoE
+    - 10.20.65.226/32  # USW Pro Aggregation
   selector:
     app.kubernetes.io/name: wazuh-core
   ports:
@@ -33,5 +45,17 @@ spec:
         - ipBlock: {cidr: 10.20.66.1/32}
         - ipBlock: {cidr: 10.20.64.3/32}
         - ipBlock: {cidr: 10.20.66.109/32}
+        - ipBlock: {cidr: 10.20.65.5/32}
+        - ipBlock: {cidr: 10.20.65.42/32}
+        - ipBlock: {cidr: 10.20.65.47/32}
+        - ipBlock: {cidr: 10.20.65.117/32}
+        - ipBlock: {cidr: 10.20.65.156/32}
+        - ipBlock: {cidr: 10.20.65.159/32}
+        - ipBlock: {cidr: 10.20.65.167/32}
+        - ipBlock: {cidr: 10.20.65.176/32}
+        - ipBlock: {cidr: 10.20.65.186/32}
+        - ipBlock: {cidr: 10.20.65.198/32}
+        - ipBlock: {cidr: 10.20.65.212/32}
+        - ipBlock: {cidr: 10.20.65.226/32}
       ports:
         - {protocol: UDP, port: 5514}
