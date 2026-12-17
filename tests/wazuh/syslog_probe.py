@@ -34,6 +34,8 @@ restart = (b"procd: Process '/usr/sbin/hostapd -P /var/run/hostapd/wifi0ap1.pid 
            b" exited with status 256 - scheduling for restart (PID: 42)")
 timed_restart = (b"procd: Process '/usr/sbin/hostapd /etc/private-marker.cfg' (pid 42, uid 0, pending 0, crashes 5)"
                  b" exited after 0 seconds with status 256. Scheduling for restart (no alert sent)")
+device_header = header + b"U7PG2,00-00-00-00-00-00,6.8.2: "
+driver_failure = b"hostapd: private-marker driver initialization failed."
 console = other.replace(b"Network", b"OS")
 protect = other.replace(b"Network", b"Protect")
 drive = other.replace(b"Network", b"Drive")
@@ -43,8 +45,8 @@ device = "127.0.0.5"
 login = header + b"sshd[42]: Accepted publickey for synthetic from 192.0.2.10 port 4567 ssh2"
 aps = [f"127.0.0.{i}" for i in range(5, 10)]
 for source, messages in [
-    ("127.0.0.10", [header + restart, *security]),
-    (gateway, [header + restart, *security, header + security[1],
+    ("127.0.0.10", [header + restart, header + driver_failure, *security]),
+    (gateway, [header + restart, device_header + driver_failure, *security, header + security[1],
                network(401, "WiFi Client Disconnected", 2)]),
     (nvr, [*security, header + restart]),
     (nas, [*security, header + restart]),
@@ -60,8 +62,9 @@ for source, messages in [
     (nas, [drive.replace(b"|10|", b"|7|")]),
     *[(ap, [header + restart.replace(b"256", b"0"), header + restart.replace(b"hostapd", b"other"),
             header + b"hostapd: normal operation", *security]) for ap in aps],
-    *[(ap, [header + message, b"<13>" + message] * 10)
-      for ap, message in zip(aps, [restart, timed_restart, timed_restart, restart, timed_restart], strict=True)],
+    *[(ap, [prefix + message, prefix + driver_failure] * 10)
+      for ap, prefix, message in zip(aps, [header, header, device_header, b"<13>", device_header],
+                                     [restart, timed_restart, restart, restart, timed_restart], strict=True)],
 ]:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
         sender.bind((source, 0))
@@ -86,7 +89,7 @@ path = Path("logs/alerts/alerts.json")
 for _ in range(100):
     if path.exists():
         contents = path.read_text()
-        if contents.count("unifi-") >= len(expected) and contents.count("unifi_device") >= len(aps):
+        if contents.count("unifi-") >= len(expected) and contents.count("unifi_device") >= 2 * len(aps):
             break
     time.sleep(0.1)
 else:
@@ -95,6 +98,9 @@ time.sleep(1)
 observed = []
 device_rules = []
 ap_alerts = []
+expected_ap = {(ap, str(base + i)): decoder
+               for base, decoder in [(100221, "unifi-ap-restart"), (100231, "unifi-ap-driver")]
+               for i, ap in enumerate(aps)}
 levels = {rid: level for _, _, _, rid, level in detections}
 levels.update({"100215": 9, "100216": 9, "100217": 9})
 for line in path.read_text().splitlines():
@@ -103,7 +109,8 @@ for line in path.read_text().splitlines():
     if not src.startswith("127."):
         continue
     rule = alert["rule"]
-    if rule["id"] in {str(i) for i in range(100221, 100226)}:
+    if rule["id"].startswith(("10022", "10023")):
+        assert alert["decoder"]["name"] == expected_ap[(src, rule["id"])]
         assert "full_log" not in alert and "private-marker" not in line
         assert "unifi_detection" in rule["groups"] and rule["level"] == 8
         ap_alerts.append((src, rule["id"]))
@@ -127,4 +134,4 @@ for line in path.read_text().splitlines():
     observed.append((src, alert["rule"]["id"], product, data["event_class"], data["severity"]))
 assert sorted(observed) == sorted(expected), observed
 assert device_rules == ["5715"], device_rules
-assert sorted(ap_alerts) == [(ap, str(100221 + i)) for i, ap in enumerate(aps)], ap_alerts
+assert sorted(ap_alerts) == sorted(expected_ap), ap_alerts

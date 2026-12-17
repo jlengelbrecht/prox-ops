@@ -24,3 +24,21 @@
   <regex type="pcre2">^0\|Ubiquiti\|UniFi (OS|Protect|Drive)\|[0-9.]{1,32}\|([0-9]{1,8})\|[^|\r\n]{1,160}\|(10|[0-9])\|</regex>
   <order>unifi.product,unifi.event_class,unifi.severity</order>
 </decoder>
+
+<!-- procd / hostapd can be the syslog program or follow a device prefix.
+     Leave arguments and radio names unparsed. -->
+<var name="UNIFI_HOSTAPD_RESTART">(?:^|\s)Process ['"]?/usr/sbin/hostapd\s[^\r\n]{1,512}exited(?: after [0-9]+ seconds?)? with status [1-9][0-9]*(?: - scheduling|\. Scheduling) for restart\b</var>
+<decoder name="unifi-ap-restart">
+  <program_name type="pcre2">^procd$</program_name>
+  <prematch type="pcre2">$UNIFI_HOSTAPD_RESTART</prematch>
+</decoder>
+<decoder name="unifi-ap-restart">
+  <prematch type="pcre2">$UNIFI_HOSTAPD_RESTART</prematch>
+</decoder>
+<decoder name="unifi-ap-driver">
+  <program_name type="pcre2">^hostapd$</program_name>
+  <prematch type="pcre2">(?:^|\s)driver initialization failed[.]?\s*$</prematch>
+</decoder>
+<decoder name="unifi-ap-driver">
+  <prematch type="pcre2">(?:^|\s)hostapd:\s+(?:[^\r\n]{1,160}\s)?driver initialization failed[.]?\s*$</prematch>
+</decoder>
