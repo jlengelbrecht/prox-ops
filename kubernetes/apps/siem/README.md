@@ -125,6 +125,36 @@ warrants checking manager repeats, Filebeat registry continuity and output
 retries. Preserve the original evidence. Never delete indices, clear the
 registry or suppress an actor based on document counts.
 
+### Filebeat replay protection
+
+A volume remount can give the same alerts file a different device number.
+Filebeat tracks the input by device and inode, so it can resend earlier
+lines after a pod move. The manager startup script adds a SHA-256 fingerprint
+of the complete alert line to `@metadata._id` before the Wazuh ingest
+pipeline parses it. The pipeline selects the UTC daily index from the
+original timestamp. On the pinned image, a replay uses the same bulk
+create ID and the indexer retains the first document. Filebeat acknowledges
+the duplicate conflict. Two alerts with different manager IDs remain
+distinct even if they have the same rule and timestamp. This applies to
+all manager alert lines including UniFi. It cannot combine independently
+generated alerts with different content for the same source event.
+
+Keep the registry and existing indices. Older documents have generated IDs
+and cannot match the new fingerprints. The first reread of pre-cutover
+lines can add one fingerprinted copy. Exclude that transition from incident
+totals and compare fixed post-rollout windows after the daily rotation.
+Use the aggregate check above and compare the two rules against manager
+counts. Check shipper failures and both source feeds after each rollout.
+Document counts alone cannot prove complete delivery.
+
+Changing the startup script rolls the single core pod and can lose UDP
+during the interruption. Confirm five ready containers, active Filebeat
+output and healthy audit delivery. For a regression revert the change
+through Flux. This returns to generated IDs and can cause replay again.
+The networkless test in `tests/wazuh/test_pilot.py` checks the pinned
+Filebeat bulk requests, duplicate responses and restart bookmarks without
+connecting to a live cluster.
+
 ## Kubernetes audit pilot
 
 The separate `wazuh-audit-reader` queries Loki tenant 1 every 30 seconds

@@ -151,7 +151,7 @@ class Pilot(unittest.TestCase):
                "--security-opt=no-new-privileges", "--entrypoint=/bin/bash"]
         for mount in manager["volumeMounts"]:
             if mount.get("subPath") in {"ossec.conf", "kubernetes_rules.xml",
-                                        "unifi_rules.xml", "unifi_decoders.xml"}:
+                                        "unifi_rules.xml", "unifi_decoders.xml", "prepare-input.sh"}:
                 self.assertTrue(mount["readOnly"])
                 self.assertEqual(mount["name"], "config")
                 filename = mount["subPath"]
@@ -179,6 +179,19 @@ for i in {1..30}; do test -S queue/sockets/logtest && break; sleep 0.5; done
 test -S queue/sockets/logtest
 """
         return cmd + [image, "-ec", setup + command]
+
+    def test_filebeat_replay(self):
+        cmd = self.manager_command("""
+mkdir -p /feed /run/manager-tls
+touch /run/manager-tls/tls.{crt,key}
+export FILEBEAT_PASSWORD=synthetic
+bash /entrypoint-scripts/10-input.sh
+bash /entrypoint-scripts/10-input.sh
+filebeat test config
+exec framework/python/bin/python3 -
+""")
+        subprocess.run(cmd, input=Path(__file__).with_name("filebeat_probe.py").read_text(),
+                       text=True, timeout=120, check=True)
 
     def test_syslog_boundary(self):
         service = self.rendered["Service", "wazuh-syslog"]

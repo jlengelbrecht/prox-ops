@@ -21,3 +21,19 @@ install -o wazuh -g wazuh -m 0400 /run/manager-tls/tls.key "$ssl/server.key"
 config=/etc/filebeat/filebeat.yml
 sed -i 's/^  #password:$/  password: "${FILEBEAT_PASSWORD:?missing shipper credential}"/' "$config"
 grep -Fq 'password: "${FILEBEAT_PASSWORD:?missing shipper credential}"' "$config"
+
+# The same Ceph volume can present a different device number after a move.
+# Match a re-read of the complete manager JSON line, including Wazuh's alert
+# ID and timestamp. Filebeat offsets, host metadata and delivery time can vary.
+if ! grep -Fxq '# Wazuh alert document identity' "$config"; then
+    cat >> "$config" <<'YAML'
+
+# Wazuh alert document identity
+processors:
+  - fingerprint:
+      fields: [message]
+      method: sha256
+      target_field: "@metadata._id"
+      ignore_missing: false
+YAML
+fi
