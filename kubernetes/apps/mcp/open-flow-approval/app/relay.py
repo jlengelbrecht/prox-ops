@@ -4,6 +4,7 @@ import base64
 import hashlib
 import copy
 import hmac
+import http.client
 import json
 import math
 import os
@@ -405,6 +406,23 @@ def request_body(req, timeout, *, context=None):
         return raw
 
 
+def poll_failure(error):
+    # Never log response bodies, exceptions, URLs or IDs from the poll.
+    if isinstance(error, urllib.error.HTTPError):
+        return f"http_{error.code}" if type(error.code) is int and 400 <= error.code <= 599 else "http"
+    if isinstance(error, http.client.HTTPException):
+        return "http_protocol"
+    if isinstance(error, sqlite3.Error):
+        return "storage"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, OSError):
+        return "transport"
+    if isinstance(error, (ValueError, TypeError, KeyError, AttributeError)):
+        return "invalid_response"
+    return "internal"
+
+
 class DiscordPoll:
     def __init__(self, *, webhook_token, bot_token, channel_id, bot_id, approver_id):
         if not all(map(snowflake, (channel_id, bot_id, approver_id))) or bot_id == approver_id:
@@ -478,29 +496,38 @@ class DiscordPoll:
     def check(self, row, *, expired=False):
         message_id = row["message_id"]
         message = self.discord("GET", f"/messages/{message_id}")
+        row["stage"] = "validate"
         choices = self.validate(row, message)
         path = f"/polls/{message_id}"
         finalized = message["poll"].get("results", {}).get("is_finalized") is True
         if expired:
+            row["stage"] = "cleanup"
             if not finalized:
                 self.discord("POST", path + "/expire")
             return None
         # Freeze the native vote before treating it as a verdict. Re-read the voter
         # afterwards because Discord permits vote changes while a poll is open.
         if not finalized:
+            row["stage"] = "reviewer"
             if self.vote(path, choices) is None:
+                row["stage"] = "waiting_reviewer"
                 return None
+            row["stage"] = "close"
             closed = self.discord("POST", path + "/expire")
             if self.validate(row, closed) != choices:
                 raise ValueError("approval choices changed")
             if closed["poll"].get("results", {}).get("is_finalized") is not True:
+                row["stage"] = "waiting_finalization"
                 return None
+        row["stage"] = "final_reviewer"
         return self.vote(path, choices)
 
 
 class TimedAccess:
     def __init__(self, store, poll, *, scope=TIMED_SCOPE, operation=None):
         self.store, self.poll, self.scope = store, poll, scope
+        self.last_report = {}
+        self.report_lock = threading.Lock()
         if operation is None:
             operation = (operation_spec(TIMED_OPERATION, self.store.connection_id) if scope == TIMED_SCOPE
                          else {"upstream": PRIVILEGED_MCP[scope][1]})
@@ -572,23 +599,39 @@ class TimedAccess:
         with ThreadPoolExecutor(max_workers=4) as workers:
             list(workers.map(self.advance, ({**row, "scope": self.scope} for row in rows)))
 
+    def report(self, stage, reason):
+        now = time.monotonic()
+        with self.report_lock:
+            key = stage, reason
+            if key in self.last_report and now - self.last_report[key] < 60:
+                return
+            self.last_report[key] = now
+        print(f"discord_approval scope={self.scope} stage={stage} reason={reason}", flush=True)
+
     def advance(self, row):
         now = self.store.clock()
         with self.store.connect() as db:
             db.execute("UPDATE discord_access_windows SET next_check=? WHERE id=?",
                        (now + POLL_CHECK_SECONDS, row["id"]))
+        row["stage"] = "announce"
         try:
             if row["message_id"] is None:
                 # Discord's enforced nonce deduplicates only recent messages.
                 if now >= row["deadline"] - OPERATIONS[TIMED_OPERATION]["window_seconds"] + POLL_POST_RETRY_SECONDS:
                     return
                 message_id = self.poll.announce(row)
+                row["stage"] = "store_message"
                 with self.store.connect() as db:
                     db.execute("UPDATE discord_access_windows SET message_id=? WHERE id=? AND message_id IS NULL",
                                (message_id, row["id"]))
                 return
             expired = now >= row["deadline"]
+            row["stage"] = "message"
             decision = self.poll.check(row, expired=expired)
+            if not expired and decision is None:
+                self.report(row["stage"], "pending")
+                return
+            row["stage"] = "store_decision"
             now = self.store.clock()
             with self.store.connect() as db:
                 if expired:
@@ -598,9 +641,20 @@ class TimedAccess:
                     db.execute("""UPDATE discord_access_windows SET decision=?, expires_at=?, closed=1
                         WHERE id=? AND decision='pending' AND deadline>?""",
                         (decision, expires, row["id"], now))
-        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, sqlite3.IntegrityError):
-            # Ambiguous delivery or evidence never grants access.
-            return
+        except (OSError, http.client.HTTPException, ValueError, RuntimeError, TypeError, KeyError,
+                AttributeError, sqlite3.Error) as error:
+            # Retry using the stored message. Never infer a verdict from a failed exchange.
+            self.report(row["stage"], poll_failure(error))
+
+    def run(self):
+        while True:
+            try:
+                self.reconcile()
+            except Exception as error:
+                # A worker exception propagates through executor.map. Keep this scope alive
+                # without printing an upstream traceback or granting a pending request.
+                self.report("reconcile", poll_failure(error))
+            time.sleep(RECONCILE_PAUSE_SECONDS)
 
 
 def connect_id(value):
@@ -1171,22 +1225,13 @@ def main():
                 pass
             time.sleep(RECONCILE_PAUSE_SECONDS)
 
-    def timed_loop(window):
-        while True:
-            try:
-                window.reconcile()
-            except (sqlite3.Error, OSError):
-                # Timed requests remain pending until their deadline.
-                pass
-            time.sleep(RECONCILE_PAUSE_SECONDS)
-
     threading.Thread(target=loop, daemon=True).start()
     if timed is not None:
-        threading.Thread(target=timed_loop, args=(timed,), daemon=True).start()
+        threading.Thread(target=timed.run, daemon=True).start()
 
     for vault_access in (vault_read, vault_write):
         if vault_access is not None:
-            threading.Thread(target=timed_loop, args=(vault_access.window,), daemon=True).start()
+            threading.Thread(target=vault_access.window.run, daemon=True).start()
 
     from privileged_mcp import PrivilegedMcp, PrivilegedMcpHandler
 
@@ -1199,7 +1244,7 @@ def main():
         if access is not None and (scope not in credentials or credentials[scope]):
             gate = PrivilegedMcp(scope, PRIVILEGED_MCP[scope][1], access, RequestError, token=credentials.get(scope))
             gate_server.gates = {scope + suffix: gate for suffix in ("", ".mcp", ".mcp.svc", ".mcp.svc.cluster.local")}
-            threading.Thread(target=timed_loop, args=(access,), daemon=True).start()
+            threading.Thread(target=access.run, daemon=True).start()
             listeners.append(PRIVILEGED_MCP[scope][0])
         threading.Thread(target=gate_server.serve_forever, daemon=True).start()
     if listeners:
