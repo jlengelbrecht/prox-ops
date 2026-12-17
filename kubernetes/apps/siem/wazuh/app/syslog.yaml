@@ -11,7 +11,10 @@ spec:
   type: LoadBalancer
   allocateLoadBalancerNodePorts: false
   externalTrafficPolicy: Cluster
-  loadBalancerSourceRanges: ["10.20.66.1/32"]
+  loadBalancerSourceRanges:
+    - 10.20.66.1/32    # UDM SE
+    - 10.20.64.3/32    # UNVR Pro
+    - 10.20.66.109/32  # UNAS Pro 8
   selector:
     app.kubernetes.io/name: wazuh-core
   ports:
@@ -28,5 +31,7 @@ spec:
   ingress:
     - from:
         - ipBlock: {cidr: 10.20.66.1/32}
+        - ipBlock: {cidr: 10.20.64.3/32}
+        - ipBlock: {cidr: 10.20.66.109/32}
       ports:
         - {protocol: UDP, port: 5514}

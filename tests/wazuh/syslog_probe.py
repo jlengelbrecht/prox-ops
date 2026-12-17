@@ -11,34 +11,59 @@ for _ in range(100):
 else:
     raise RuntimeError("Wazuh did not bind UDP 5514")
 
-event = b"CEF:0|Ubiquiti|UniFi Network|9.3.33|544|Admin Accessed UniFi Network|1|UNIFIadmin=private-marker"
-other = b"CEF:0|Ubiquiti|UniFi Network|9.3.33|123|Synthetic event|10|msg=private-marker"
+event = b"CEF:0|Ubiquiti|UniFi Network|11.1.61|544|Admin Accessed UniFi Network|1|UNIFIadmin=private-marker"
+other = b"CEF:0|Ubiquiti|UniFi Network|11.1.61|123|Synthetic event|10|msg=private-marker"
 audit = b'{"auditID":"00000000-0000-4000-8000-000000000001","stage":"ResponseComplete","code":"403"}'
 target = ("127.0.0.1", 5514)
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as denied:
-    denied.bind(("127.0.0.2", 0))
-    denied.sendto(other.replace(b"|123|", b"|987|"), target)
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-    for message in (event.replace(b"Ubiquiti", b"Other"), event.replace(b"544", b"invalid"),
-                    event.replace(b"|1|", b"|11|"), audit, event, b"<14>Dec 15 10:22:31 lab " + event,
-                    b"<14>" + other):
-        sender.sendto(message, target)
+header = b"<14>Dec 15 10:22:31 lab "
+console = other.replace(b"Network", b"OS")
+protect = other.replace(b"Network", b"Protect")
+drive = other.replace(b"Network", b"Drive")
+gateway, nvr, nas = "127.0.0.1", "127.0.0.3", "127.0.0.4"
+for source, messages in [
+    ("127.0.0.2", [other, console, protect, drive]),
+    (gateway, [event.replace(b"Ubiquiti", b"Other"), event.replace(b"544", b"invalid"),
+               event.replace(b"|1|", b"|11|"), audit, event, header + event, b"<14>" + other,
+               console, protect, drive, console.replace(b"OS|", b"Unknown|")]),
+    (nvr, [header + console, protect, header + protect, drive, event, audit]),
+    (nas, [console, drive, header + drive, event, protect, audit, drive.replace(b"123", b"invalid")]),
+]:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        sender.bind((source, 0))
+        for message in messages:
+            sender.sendto(message, target)
 
+expected = [
+    (gateway, "100201", "Network", "123", "10"),
+    *[(gateway, "100202", "Network", "544", "1")] * 2,
+    *((src, "100203", "OS", "123", "10") for src in (gateway, nvr, nas)),
+    *[(nvr, "100204", "Protect", "123", "10")] * 2,
+    *[(nas, "100205", "Drive", "123", "10")] * 2,
+]
 path = Path("logs/alerts/alerts.json")
 for _ in range(100):
-    if path.exists() and path.read_text().count("unifi-network-cef") >= 3:
+    if path.exists() and path.read_text().count("unifi-") >= len(expected):
         break
     time.sleep(0.1)
-time.sleep(1)  # Let late negative controls reach the alert writer.
+else:
+    raise TimeoutError("Waiting for expected UniFi alerts timed out")
+time.sleep(1)
 observed = []
 for line in path.read_text().splitlines():
     alert = json.loads(line)
-    if alert["location"] not in ("127.0.0.1", "127.0.0.2"):
+    src = alert.get("location", "")
+    if not src.startswith("127."):
         continue
-    assert alert["location"] == "127.0.0.1"
-    assert "full_log" not in alert and "private-marker" not in line
-    assert alert["decoder"]["name"] == "unifi-network-cef"
+    assert "full_log" not in alert and "private-marker" not in line, alert["rule"]["id"]
     data = alert["data"]["unifi"]
-    assert set(data) == {"event_class", "severity"}
-    observed.append((alert["rule"]["id"], data["event_class"], data["severity"]))
-assert sorted(observed) == [("100201", "123", "10"), ("100202", "544", "1"), ("100202", "544", "1")], observed
+    product = data.get("product", "Network")
+    decoder = "unifi-network-cef" if product == "Network" else "unifi-console-cef"
+    assert alert["decoder"]["name"] == decoder
+    fields = {"event_class", "severity"}
+    if product != "Network":
+        fields.add("product")
+    assert set(data) == fields
+    assert "unifi" in alert["rule"]["groups"]
+    assert "unifi_" + product.lower() in alert["rule"]["groups"]
+    observed.append((src, alert["rule"]["id"], product, data["event_class"], data["severity"]))
+assert sorted(observed) == sorted(expected), observed
