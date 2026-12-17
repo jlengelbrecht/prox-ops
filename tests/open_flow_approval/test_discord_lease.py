@@ -62,7 +62,7 @@ class DiscordLeaseTests(unittest.TestCase):
             return copy.deepcopy(self.message)
         self.assertEqual(method, "GET")
         choice = int(path.split("/answers/")[1].split("?")[0])
-        self.assertEqual(path, f"/polls/{MESSAGE_ID}/answers/{choice}?limit=1&after={int(APPROVER_ID) - 1}")
+        self.assertEqual(path, f"/polls/{MESSAGE_ID}/answers/{choice}?limit=100")
         return {"users": self.votes[choice]}
 
     def announce(self):
@@ -110,6 +110,25 @@ class DiscordLeaseTests(unittest.TestCase):
             with self.assertRaisesRegex(relay.RequestError, "window is not open"):
                 self.read()
             self.assertEqual(connector.call_count, 2)
+
+    def test_private_channel_matches_exact_account_without_cursor(self):
+        self.announce()
+        other = {"id": "100000000000000005"}
+        self.votes[8] = [other, {"id": APPROVER_ID}]
+        with patch.object(self.poll, "discord", side_effect=self.discord):
+            self.timed.reconcile()
+        self.assertEqual(self.status()["decision"], "approved")
+
+    def test_incomplete_or_invalid_account_lists_remain_pending(self):
+        self.announce()
+        self.votes[8] = [{"id": APPROVER_ID}]
+        with patch.object(self.poll, "discord", side_effect=self.discord):
+            for incomplete in [[{"id": "100000000000000005"}] * 100, [{}], [None]]:
+                self.votes[2] = incomplete
+                self.timed.reconcile()
+                self.assertEqual(self.status()["decision"], "pending")
+                self.assertEqual(self.close_count, 0)
+                self.advance()
 
     def test_interrupted_close_recovers_from_the_same_finalized_poll(self):
         self.announce()
