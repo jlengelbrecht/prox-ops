@@ -25,15 +25,15 @@ class MonitorTests(unittest.TestCase):
     def test_peer_snapshot_includes_only_connected_nodes(self):
         self.assertEqual(observer.connected_nodes([]), set())
         self.assertEqual(observer.connected_nodes([
-            {"name": "default/worker-a", "state": 1}, {"name": "worker-b", "state": 2},
-            {"name": "worker-c", "state": 4}, {"name": "worker-d", "state": True},
-            {"name": "other/node with spaces", "state": 1}]), {"worker-a"})
+            {"name": "default/worker-a", "state": "NODE_CONNECTED"}, {"name": "worker-b", "state": "NODE_UNAVAILABLE"},
+            {"name": "worker-c", "state": "NODE_ERROR"}, {"name": "worker-d", "state": True},
+            {"name": "other/node with spaces", "state": "NODE_CONNECTED"}]), {"worker-a"})
 
     def test_empty_scan_uses_current_relay_peers(self):
         with patch.object(observer.subprocess, "Popen") as start, patch.object(observer.subprocess, "run") as listing:
             start.return_value.__enter__.return_value.stdout = []
             start.return_value.__enter__.return_value.wait.return_value = 0
-            listing.return_value.stdout = b'[{"name":"worker-a","state":1}]'
+            listing.return_value.stdout = b'[{"name":"worker-a","state":"NODE_CONNECTED"}]'
             observer.scan()
             self.assertGreater(observer.last_success, 0)
             self.assertIn('relay_node="worker-a"', observer.metrics().decode())
@@ -41,6 +41,20 @@ class MonitorTests(unittest.TestCase):
             listing.return_value.stdout = b'[]'
             observer.scan()
             self.assertNotIn('relay_node=', observer.metrics().decode())
+
+    def test_connected_peer_with_a_query_error_is_not_healthy(self):
+        with patch.object(observer.subprocess, "Popen") as start, patch.object(observer.subprocess, "run") as listing:
+            child = start.return_value.__enter__.return_value
+            child.wait.return_value = 0
+            listing.return_value.stdout = json.dumps([
+                {"name": "worker-a", "state": "NODE_CONNECTED"},
+                {"name": "worker-b", "state": "NODE_CONNECTED"}])
+            for failed, healthy in [("worker-a", "worker-b"), ("worker-b", "worker-a")]:
+                child.stdout = [json.dumps({"node_status": {"state_change": "NODE_ERROR",
+                                                           "node_names": ["default/" + failed]}})]
+                observer.scan()
+                self.assertEqual(start.call_args.kwargs["stderr"], observer.subprocess.STDOUT)
+                self.assertEqual(observer.peers, {healthy})
 
     def test_source_boundary(self):
         manifest = (SIEM / "wazuh/app/syslog.yaml").read_text().split("  selector:", 1)[0]

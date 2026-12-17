@@ -27,10 +27,10 @@ peers = frozenset()
 
 
 def connected_nodes(records):
-    # Hubble CLI JSON uses the numeric NodeState enum (1 = NODE_CONNECTED).
+    # Hubble CLI JSON serializes the NodeState enum as text.
     names = set()
     for item in records:
-        if type(item.get("state")) is not int or item["state"] != 1:
+        if item.get("state") != "NODE_CONNECTED":
             continue
         name = item["name"].rsplit("/", 1)[-1]
         if re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name):
@@ -58,13 +58,28 @@ def scan():
     # Bound the CLI lifetime and process its output line by line. An empty
     # successful query advances scan health but never a sender's timestamp.
     global last_success, peers
+    # The CLI sends per-peer query errors to stderr even on a zero exit.
+    # JSON status records and flow records are both consumed in memory.
+    failed = set()
     with subprocess.Popen(COMMAND, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as child:
+                          stderr=subprocess.STDOUT) as child:
         timer = threading.Timer(20, child.kill)
         timer.start()
         try:
             for line in child.stdout:
-                update(json.loads(line), time.time())
+                record = json.loads(line)
+                if "flow" in record:
+                    update(record, time.time())
+                elif "node_status" in record:
+                    status = record["node_status"]
+                    if status.get("state_change") != "NODE_CONNECTED":
+                        names = status.get("node_names")
+                        if not isinstance(names, list) or not names:
+                            return
+                        failed.update(name.rsplit("/", 1)[-1] for name in names)
+                else:
+                    # An unclassified or lost-event record cannot establish visibility.
+                    return
             if child.wait() != 0:
                 return
         finally:
@@ -76,7 +91,7 @@ def scan():
     result = subprocess.run(["/tools/hubble", "list", "nodes", "--server", SERVER, "-o", "json"],
                             timeout=12, check=True, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    peers = connected_nodes(json.loads(result.stdout))
+    peers = connected_nodes(json.loads(result.stdout)) - failed
     last_success = int(time.time())
 
 
