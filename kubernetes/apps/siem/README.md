@@ -119,7 +119,12 @@ RPS and PDU. The source ranges in
 Check the adopted device and its current address against UniFi flows to the
 VIP before adding a sender. Recheck assignments on DHCP changes and remove
 retired addresses before reuse. Update the Service, policy, manager and
-boundary test together. Never admit a subnet or an unadopted device.
+boundary test together. The native probe maps the first address in
+`DEVICE_SENDERS` to `127.0.0.5`. Retiring a sender automatically selects
+another listed device. Keep the loopback alias in `manager_command` and
+`tests/wazuh/syslog_probe.py` consistent. If retiring the final direct
+sender, remove the device fixture and its positive assertion as well.
+Never admit a subnet or an unadopted device.
 
 Direct logs use the stock Wazuh rules. Search by sender (for example
 `location: "10.20.65.47"`) and compare with Hubble UDP 5514 forwarding.

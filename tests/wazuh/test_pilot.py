@@ -11,6 +11,10 @@ import yaml
 APP = Path(__file__).resolve().parents[2] / "kubernetes/apps/siem/wazuh/app"
 
 
+DEVICE_SENDERS = tuple(f"10.20.65.{host}" for host in
+                       (5, 42, 47, 117, 156, 159, 167, 176, 186, 198, 212, 226))
+
+
 class Pilot(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -158,7 +162,7 @@ cd /var/ossec
 """
         if loopback:
             # Exercise the actual receiver and rules with isolated sender aliases.
-            for src, alias in [("10.20.65.47", "127.0.0.5"), ("10.20.66.109", "127.0.0.4"),
+            for src, alias in [(DEVICE_SENDERS[0], "127.0.0.5"), ("10.20.66.109", "127.0.0.4"),
                                ("10.20.64.3", "127.0.0.3"), ("10.20.66.1", "127.0.0.1")]:
                 setup += f"sed -i 's@>{src.replace('.', '[.]')}<@>{alias}<@g' etc/ossec.conf\n"
                 pattern = re.escape(src.replace(".", "[.]"))
@@ -181,8 +185,7 @@ test -S queue/sockets/logtest
         self.assertEqual(spec["externalTrafficPolicy"], "Cluster")
         self.assertFalse(spec["allocateLoadBalancerNodePorts"])
         senders = ["10.20.66.1", "10.20.64.3", "10.20.66.109"]
-        devices = (5, 42, 47, 117, 156, 159, 167, 176, 186, 198, 212, 226)
-        senders.extend(f"10.20.65.{host}" for host in devices)
+        senders.extend(DEVICE_SENDERS)
         ranges = [f"{ip}/32" for ip in senders]
         self.assertEqual(spec["loadBalancerSourceRanges"], ranges)
         self.assertEqual(spec["ports"], [{"name": "syslog", "port": 514, "targetPort": 5514, "protocol": "UDP"}])
