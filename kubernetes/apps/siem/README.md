@@ -189,6 +189,11 @@ matching so a login failure cannot leak extensions through stock rule 2501.
 The AP rules accept both immediate exit messages and [messages with
 elapsed seconds](https://community.ui.com/questions/hostapd-error/2ca58848-cf93-4221-ab0d-19a6684c8d84).
 Check the rule ID against a real restart when one occurs on each firmware.
+Keep the mounted filename `0329-unifi_decoders.xml` ahead of the stock
+`0330-symantec_decoders.xml`. Both formats can begin with 12 characters
+and a comma. If Symantec claims the AP message first, rule 7300 suppresses
+it. Test the device prefix and the full hostapd path with a PID after
+upgrades. Directory order alone did not fix this in the pinned manager.
 The manager decodes these signals before generic syslog rules. It retains
 neither process arguments nor radio names from the message body.
 Each AP has a separate 900-second suppression window per signal. For the

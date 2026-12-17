@@ -229,6 +229,26 @@ test -S queue/sockets/logtest
         self.assertFalse(any(re.search(r"id: '1002[23]", case) for case in results[:-1]))
         self.assertIn("id: '100221'", results[-1])
 
+    def test_ap_prefix_and_stock_decoder(self):
+        # A 12-character prefix and comma also match the stock Symantec prematch.
+        header = "Dec 17 09:19:00 lab "
+        prefix = header + "aa00bb11cc22,Example-AP-X2-6.8.2+1234: "
+        lines = [
+            header + "202612170919,1,2,3,synthetic,test,",
+            prefix + "/usr/sbin/other[42]: atheros driver initialization failed.",
+            prefix + "procd: Process '/usr/sbin/hostapd -s' exited with status 0 - scheduling for restart",
+            prefix + "/usr/sbin/hostapd[42]: atheros driver initialization failed.",
+            prefix + "procd: Process '/usr/sbin/hostapd -s' exited with status 256 - scheduling for restart",
+        ]
+        cmd = self.manager_command("exec bin/wazuh-logtest -l 10.20.65.159 2>&1")
+        output = subprocess.check_output(cmd, input="\n".join(lines) + "\n", text=True, timeout=420)
+        results = output.split("**Phase 1:")[1:]
+        self.assertEqual(len(results), len(lines))
+        self.assertIn("name: 'symantec-av'", results[0])
+        self.assertFalse(any("unifi-ap-" in case for case in results[:3]))
+        self.assertIn("id: '100233'", results[3])
+        self.assertIn("id: '100223'", results[4])
+
     def test_rules(self):
         event = dict(actor="synthetic", auditID="00000000-0000-4000-8000-000000000001",
                      apiGroup="rbac.authorization.k8s.io", resource="clusterrolebindings",
