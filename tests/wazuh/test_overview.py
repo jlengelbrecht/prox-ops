@@ -1,0 +1,87 @@
+"""Check the native saved objects without credentials or a live cluster."""
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from urllib.parse import unquote
+from xml.etree import ElementTree
+
+SIEM = Path(__file__).resolve().parents[2] / "kubernetes/apps/siem"
+GENERATOR = SIEM / "overview/overview.py"
+PREFIX = "homelab-security-overview-v1"
+EXPECTED = [
+    {100211}, {100212}, {100210},
+    {100213, 100214, *range(100221, 100226), *range(100231, 100236)},
+    {100101}, {100102},
+]
+
+
+def rules(vis):
+    query = json.loads(vis["kibanaSavedObjectMeta"]["searchSourceJSON"])["query"]
+    assert query["language"] == "lucene"
+    assert re.fullmatch(r"rule\.id:\(\d+( OR \d+)*\)", query["query"])
+    return {int(rule) for rule in re.findall(r"\d+", query["query"])}
+
+
+class Overview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.raw = subprocess.check_output([sys.executable, GENERATOR])
+        cls.objects = [json.loads(line) for line in cls.raw.splitlines()]
+        cls.vis = [o["attributes"] for o in cls.objects if o["type"] == "visualization"]
+        cls.dashboard = cls.objects[-1]["attributes"]
+
+    def test_isolated_objects(self):
+        self.assertEqual(self.raw, subprocess.check_output([sys.executable, GENERATOR]))
+        ids = {(o["type"], o["id"]) for o in self.objects}
+        self.assertEqual(len(ids), len(self.objects))
+        self.assertEqual(len(ids), 12)
+        self.assertIn(("dashboard", PREFIX), ids)
+        self.assertEqual(self.objects[0]["attributes"],
+                         {"title": "wazuh-alerts-4.x-*", "timeFieldName": "timestamp"})
+        for obj in self.objects:
+            self.assertTrue(obj["id"] == PREFIX or obj["id"].startswith(PREFIX + "-"))
+            for ref in obj["references"]:
+                self.assertIn((ref["type"], ref["id"]), ids)
+        self.assertEqual((self.dashboard["timeFrom"], self.dashboard["timeTo"]), ("now-24h", "now"))
+        panels = json.loads(self.dashboard["panelsJSON"])
+        self.assertCountEqual([p["panelRefName"] for p in panels],
+                              [r["name"] for r in self.objects[-1]["references"]])
+        cells = set()
+        for panel in panels:
+            g = panel["gridData"]
+            for x in range(g["x"], g["x"] + g["w"]):
+                self.assertIn(x, range(48))
+                for y in range(g["y"], g["y"] + g["h"]):
+                    self.assertNotIn((x, y), cells)
+                    cells.add((x, y))
+
+    def test_filters_and_links(self):
+        defined = set()
+        for src in ("unifi_rules.xml", "kubernetes_rules.xml"):
+            xml = (SIEM / "wazuh/app" / src).read_text()
+            defined.update(int(r.attrib["id"]) for r in ElementTree.fromstring("<root>" + xml + "</root>").iter("rule")
+                           if int(r.attrib["level"]) >= 3)
+        self.assertEqual([rules(v) for v in self.vis[:6]], EXPECTED)
+        selected = set.union(*EXPECTED)
+        self.assertTrue(selected <= defined)
+        for item, group in zip(self.vis[6:8], (EXPECTED[:3], EXPECTED[4:])):
+            self.assertEqual(rules(item), set.union(*group))
+            filters = json.loads(item["visState"])["aggs"][2]["params"]["filters"]
+            self.assertEqual([{int(s) for s in re.findall(r"\d+", f["input"]["query"])} for f in filters], group)
+        self.assertEqual(rules(self.vis[8]), selected)
+        self.assertEqual(json.loads(self.vis[8]["visState"])["aggs"][-1]["params"]["field"], "timestamp")
+        notes = json.loads(self.vis[9]["visState"])["params"]["markdown"]
+        links = re.findall(r"\]\((/app/discover[^\s]+)\)", notes)
+        self.assertEqual(len(links), 6)
+        for card, link in zip(self.vis[:6], links):
+            self.assertIn("index:'" + PREFIX + "-alerts'", unquote(link))
+            self.assertIn("from:now-24h,to:now", link)
+            query = json.loads(card["kibanaSavedObjectMeta"]["searchSourceJSON"])["query"]
+            self.assertIn("query:'" + query["query"] + "'", unquote(link))
+
+
+if __name__ == "__main__":
+    unittest.main()

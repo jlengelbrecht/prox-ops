@@ -441,6 +441,7 @@ Do not remove the security index or either claim.
 ## Dashboard access
 
 Open **Monitoring → Wazuh** on Homepage or use [the internal dashboard](https://wazuh.homelab0.org).
+For the six security views, open [Homelab Security Overview](https://wazuh.homelab0.org/app/dashboards#/view/homelab-security-overview-v1) or see the [import and recovery guide](overview/README.md).
 Sign in with an account in `authentik Admins`, then choose **Sign in with
 Authentik**. The gateway still enforces forward auth. The separate SAML
 application requires the same group and agent exclusion. It signs an
