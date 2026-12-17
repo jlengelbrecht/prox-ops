@@ -111,6 +111,57 @@ class DiscordLeaseTests(unittest.TestCase):
                 self.read()
             self.assertEqual(connector.call_count, 2)
 
+    def test_interrupted_close_recovers_from_the_same_finalized_poll(self):
+        self.announce()
+        self.votes[8] = [{"id": APPROVER_ID}]
+
+        def interrupt(method, path):
+            response = self.discord(method, path)
+            if method == "POST":
+                raise relay.http.client.IncompleteRead(b"private evidence")
+            return response
+
+        with patch.object(self.poll, "discord", side_effect=interrupt), patch("builtins.print") as log:
+            self.timed.reconcile()
+            self.assertEqual(self.status()["decision"], "pending")
+            log.assert_called_once_with(
+                "discord_approval scope=homelab_vault_metadata stage=close reason=http_protocol", flush=True)
+        self.advance()
+        with patch.object(self.poll, "discord", side_effect=self.discord), patch.object(relay, "post_json") as post:
+            self.timed.reconcile()
+            self.assertEqual(self.status()["decision"], "approved")
+            self.assertEqual(self.close_count, 1)
+            post.assert_not_called()
+
+    def test_repeated_discord_errors_are_redacted_and_rate_limited(self):
+        self.announce()
+        failure = relay.urllib.error.HTTPError("private-url", 403, "private reason", {}, None)
+        self.addCleanup(failure.close)
+        with patch.object(self.poll, "discord", side_effect=failure), patch("builtins.print") as log:
+            for _ in range(2):
+                self.timed.reconcile()
+                self.advance()
+            self.assertEqual(self.status()["decision"], "pending")
+            log.assert_called_once_with(
+                "discord_approval scope=homelab_vault_metadata stage=message reason=http_403", flush=True)
+
+    def test_worker_survives_unexpected_failure_without_granting(self):
+        self.announce()
+        with patch.object(self.poll, "check", side_effect=[RuntimeError("private"), IndexError("private"), None]) as check:
+            def tick(_):
+                self.assertEqual(self.status()["decision"], "pending")
+                self.advance()
+                if check.call_count >= 3:
+                    raise StopIteration
+
+            with patch.object(relay.time, "sleep", side_effect=tick), patch("builtins.print") as log:
+                with self.assertRaises(StopIteration):
+                    self.timed.run()
+                self.assertEqual(check.call_count, 3)
+                log.assert_any_call(
+                    "discord_approval scope=homelab_vault_metadata stage=reconcile reason=internal", flush=True)
+                self.assertNotIn("private", str(log.call_args_list))
+
     def test_legacy_poll_still_requires_exact_request_text(self):
         self.announce()
         question = self.message["poll"]["question"]

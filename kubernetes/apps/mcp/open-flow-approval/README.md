@@ -65,6 +65,30 @@ for five minutes. Each read checks the lease and filters the upstream result.
 A rejected or timed-out request cannot run the operation. Polling a receipt does
 not invoke 1Password or extend the lease.
 
+### When a Discord approval stays pending
+
+Check the relay logs for `discord_approval` and the affected scope. The relay
+emits at most one line per scope, stage and reason per minute. No poll text,
+IDs, receipts or exception bodies are needed. A healthy pod can still be
+waiting for Discord.
+
+- `announce` covers the n8n acknowledgement. Check the workflow response if
+  Discord shows a poll but the relay cannot confirm the message ID.
+- `message` and `validate` cover reading the message and matching the exact
+  poll. Check channel access, bot identity and the published workflow template.
+- `waiting_reviewer` is normal until the configured reviewer submits a choice.
+  `reviewer` and `final_reviewer` cover checking that identity with Discord.
+- `close` and `waiting_finalization` cover ending the poll and waiting for the
+  confirmed result. An interrupted response can recover on the next check
+  against the same stored message.
+- `store_message`, `store_decision` and `reconcile` identify local processing
+  failures. Check storage health for `reason=storage`.
+
+Poll the original private receipt. A retry never moves the decision deadline
+or renews a lease. After a timeout, resolve the cause before requesting a
+fresh approval. Verify one approved read and check that the expired receipt
+cannot authorize another read.
+
 ### Provision and qualify
 
 1. Use the existing n8n workflow and publish the updated **Build fixed approval
