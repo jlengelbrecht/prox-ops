@@ -185,6 +185,9 @@ timestamp and event class in UniFi for client and threat details.
 Rules 100206 and 100207 classify recognized CEF before generic text
 matching so a login failure cannot leak extensions through stock rule 2501.
 
+The AP rules accept both immediate exit messages and [messages with
+elapsed seconds](https://community.ui.com/questions/hostapd-error/2ca58848-cf93-4221-ab0d-19a6684c8d84).
+Check the rule ID against a real restart when one occurs on each firmware.
 Each AP has a separate 900-second suppression window after its first
 matching restart. Rule 100223 covers the AC Pro. A manager restart resets
 these timers. One alert indicates a scheduled restart, not a confirmed

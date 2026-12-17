@@ -215,6 +215,8 @@ test -S queue/sockets/logtest
         # Validate negative cases in a separate session before cooldown can hide a false positive.
         lines = [
             "procd: Process '/usr/sbin/hostapd -P test' exited with status 0 - scheduling for restart",
+            "procd: Process '/usr/sbin/hostapd test' exited after 2 seconds with status 0. Scheduling for restart",
+            "procd: Process '/usr/sbin/hostapd test' exited after 0 seconds with status 256. Stopped",
             "procd: Process '/usr/sbin/other -P test' exited with status 256 - scheduling for restart",
             "hostapd: driver initialization failed.",
             "procd: Process '/usr/sbin/hostapd -P test' exited with status 256 - scheduling for restart",

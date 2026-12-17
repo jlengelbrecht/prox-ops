@@ -113,7 +113,7 @@
 </group>
 
 <!-- A distinct ignore timer for each AP keeps a noisy sender from silencing its peers. -->
-<var name="UNIFI_HOSTAPD_RESTART">(?:^|\s)Process ['"]?/usr/sbin/hostapd\s[^\r\n]{1,512}exited with status [1-9][0-9]* - scheduling for restart\b</var>
+<var name="UNIFI_HOSTAPD_RESTART">(?:^|\s)Process ['"]?/usr/sbin/hostapd\s[^\r\n]{1,512}exited(?: after [0-9]+ seconds?)? with status [1-9][0-9]*(?: - scheduling|\. Scheduling) for restart\b</var>
 <group name="unifi,unifi_device,unifi_detection,unifi_availability,">
   <rule id="100221" level="8" ignore="900">
     <match type="pcre2">$UNIFI_HOSTAPD_RESTART</match>
