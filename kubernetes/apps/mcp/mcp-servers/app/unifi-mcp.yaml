@@ -1,7 +1,7 @@
 ---
 # UniFi Network MCP server on its own Streamable HTTP transport, guarded by a
 # bearer token. It holds admin credentials for the UniFi controller, so it is
-# reachable only from the namespaces its network policy names (none yet) and
+# reachable only through the connection approval relay and
 # every request needs UNIFI_MCP_HTTP_AUTH_TOKEN.
 apiVersion: apps/v1
 kind: Deployment
@@ -38,7 +38,12 @@ spec:
             # Discover named read actions in Open Connector without exposing a generic dispatcher.
             - {name: UNIFI_TOOL_REGISTRATION_MODE, value: eager}
             - {name: UNIFI_META_TOOLS_ENABLED, value: "false"}
-            - {name: UNIFI_ENABLED_TOOLS, value: "unifi_list_devices,unifi_get_device_details,unifi_list_clients,unifi_list_networks"}
+            - name: UNIFI_ENABLED_TOOLS
+              value: >-
+                unifi_list_devices,unifi_get_device_details,unifi_list_clients,unifi_list_networks,
+                unifi_list_firewall_zones,unifi_list_firewall_policies,unifi_get_firewall_policy_order,
+                unifi_list_firewall_groups,unifi_list_active_routes,unifi_list_routes,
+                unifi_list_traffic_routes,unifi_list_events,unifi_get_traffic_flows
             # DNS-rebinding protection: the in-cluster Service names callers use.
             - {name: UNIFI_MCP_ALLOWED_HOSTS, value: "localhost,127.0.0.1,unifi-mcp-upstream.mcp.svc.cluster.local"}
             - {name: HOME, value: /tmp}
