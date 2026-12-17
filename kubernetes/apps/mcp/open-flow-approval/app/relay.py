@@ -483,10 +483,16 @@ class DiscordPoll:
 
     def vote(self, path, choices):
         def selected(label):
-            result = self.discord("GET", f"{path}/answers/{choices[label]}?limit=1&after={int(self.approver_id) - 1}")
+            # This is a private approval channel. Read one bounded page from the
+            # beginning and match the configured account locally. A full page
+            # is ambiguous, so leave the request pending instead of guessing.
+            result = self.discord("GET", f"{path}/answers/{choices[label]}?limit=100")
             users = result["users"]
-            if not isinstance(users, list) or len(users) > 1:
-                raise ValueError("invalid voter evidence")
+            if not isinstance(users, list) or len(users) >= 100:
+                raise ValueError("incomplete account list")
+            for user in users:
+                if not isinstance(user, dict) or not snowflake(user.get("id")):
+                    raise ValueError("invalid account")
             return any(user["id"] == self.approver_id and user.get("bot", False) is False for user in users)
 
         if selected("Reject"):
