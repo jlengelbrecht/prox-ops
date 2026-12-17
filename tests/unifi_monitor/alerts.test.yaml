@@ -1,0 +1,71 @@
+---
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: quiet sender, active senders, observer restart and stale scrape
+    interval: 1m
+    input_series:
+      - series: 'unifi_syslog_observer_last_success_seconds{namespace="siem",job="unifi-monitor"}'
+        values: '0+60x1441 86460+0x10'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="silent"}'
+        values: '0+0x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="restart"}'
+        values: '0+60x1420 0+0x31'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-1"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-2"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-3"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-4"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-5"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-6"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-7"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-8"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-9"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-10"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-11"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-12"}'
+        values: '0+60x1452'
+      - series: 'unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor",device="online-13"}'
+        values: '0+60x1452'
+    alert_rule_test:
+      - eval_time: 23h59m
+        alertname: UniFiSyslogSenderSilent
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: UniFiSyslogSenderSilent
+        exp_alerts:
+          - exp_labels: {namespace: siem, component: unifi-monitor, severity: warning, device: silent}
+            exp_annotations:
+              summary: No syslog traffic observed from silent for 24 hours
+              description: Check UniFi sender settings, the current IP, network policy and Hubble visibility before changing the device.
+      - eval_time: 24h10m
+        alertname: UniFiSyslogSenderSilent
+        exp_alerts: []
+      - eval_time: 24h10m
+        alertname: UniFiSyslogMonitorUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: siem, component: unifi-monitor, severity: warning}
+            exp_annotations:
+              summary: UniFi syslog monitoring is unavailable
+              description: Check the observer, its Prometheus scrape, Hubble Relay and the 15 expected device series.
+  - name: no scrape
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: UniFiSyslogMonitorUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: siem, component: unifi-monitor, severity: warning}
+            exp_annotations:
+              summary: UniFi syslog monitoring is unavailable
+              description: Check the observer, its Prometheus scrape, Hubble Relay and the 15 expected device series.

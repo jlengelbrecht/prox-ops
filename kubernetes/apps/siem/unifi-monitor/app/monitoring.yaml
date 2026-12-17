@@ -1,0 +1,51 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: unifi-monitor
+  labels: {release: kube-prometheus-stack}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: unifi-monitor}
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s
+      scrapeTimeout: 5s
+      relabelings:
+        - {action: replace, targetLabel: job, replacement: unifi-monitor}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: unifi-monitor
+  labels: {prometheus: kube-prometheus-stack, role: alert-rules}
+spec:
+  groups:
+    - name: unifi-syslog
+      interval: 1m
+      rules:
+        - record: unifi:syslog_observer_healthy
+          expr: |
+            (max(unifi_syslog_observer_last_success_seconds{namespace="siem",job="unifi-monitor"}) > bool time() - 120)
+            * (count(count by (device) (unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor"})) == bool 15)
+            or vector(0)
+        - alert: UniFiSyslogMonitorUnavailable
+          expr: unifi:syslog_observer_healthy == 0
+          for: 5m
+          labels: {namespace: siem, component: unifi-monitor, severity: warning}
+          annotations:
+            summary: UniFi syslog monitoring is unavailable
+            description: Check the observer, its Prometheus scrape, Hubble Relay and the 15 expected device series.
+        - alert: UniFiSyslogSenderSilent
+          expr: |
+            (
+              max by (device) (max_over_time(unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor"}[24h]))
+                <= time() - 86400
+            )
+            and on (device) unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor"}
+            and on (device) unifi_syslog_last_forwarded_seconds{namespace="siem",job="unifi-monitor"} offset 24h
+            and on () (unifi:syslog_observer_healthy == 1)
+          labels: {namespace: siem, component: unifi-monitor, severity: warning}
+          annotations:
+            summary: 'No syslog traffic observed from {{ $labels.device }} for 24 hours'
+            description: Check UniFi sender settings, the current IP, network policy and Hubble visibility before changing the device.
