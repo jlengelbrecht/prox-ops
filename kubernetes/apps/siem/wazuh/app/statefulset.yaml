@@ -132,7 +132,8 @@ spec:
             # The image copies these outside the persistent etc directory on boot.
             - name: config
               subPath: unifi_decoders.xml
-              mountPath: /wazuh-config-mount/unifi/decoders/unifi_decoders.xml
+              # Load before 0330-symantec_decoders.xml, which claims the AP prefix.
+              mountPath: /wazuh-config-mount/unifi/decoders/0329-unifi_decoders.xml
               readOnly: true
             - name: config
               subPath: unifi_rules.xml

@@ -36,9 +36,9 @@
   <prematch type="pcre2">$UNIFI_HOSTAPD_RESTART</prematch>
 </decoder>
 <decoder name="unifi-ap-driver">
-  <program_name type="pcre2">^hostapd$</program_name>
+  <program_name type="pcre2">^(?:/usr/sbin/)?hostapd$</program_name>
   <prematch type="pcre2">(?:^|\s)driver initialization failed[.]?\s*$</prematch>
 </decoder>
 <decoder name="unifi-ap-driver">
-  <prematch type="pcre2">(?:^|\s)hostapd:\s+(?:[^\r\n]{1,160}\s)?driver initialization failed[.]?\s*$</prematch>
+  <prematch type="pcre2">(?:^|\s)(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+(?:[^\r\n]{1,160}\s)?driver initialization failed[.]?\s*$</prematch>
 </decoder>
