@@ -16,6 +16,22 @@ other = b"CEF:0|Ubiquiti|UniFi Network|11.1.61|123|Synthetic event|10|msg=privat
 audit = b'{"auditID":"00000000-0000-4000-8000-000000000001","stage":"ResponseComplete","code":"403"}'
 target = ("127.0.0.1", 5514)
 header = b"<14>Dec 15 10:22:31 lab "
+
+
+def network(code, name, severity):
+    return f"CEF:0|Ubiquiti|UniFi Network|10.0|{code}|{name}|{severity}|msg=private-marker".encode()
+
+
+detections = [
+    (101, "Admin Login Failed", 5, "100210", 8),
+    (200, "Threat Detected", 7, "100211", 12),
+    (201, "Threat Detected and Blocked", 7, "100212", 7),
+    (512, "Device Offline", 8, "100213", 8),
+    (538, "STP Port Blocked", 8, "100214", 9),
+]
+security = [network(code, name, severity) for code, name, severity, _, _ in detections]
+restart = (b"procd: Process '/usr/sbin/hostapd -P /var/run/hostapd/wifi0ap1.pid private-marker.cfg'"
+           b" exited with status 256 - scheduling for restart (PID: 42)")
 console = other.replace(b"Network", b"OS")
 protect = other.replace(b"Network", b"Protect")
 drive = other.replace(b"Network", b"Drive")
@@ -23,7 +39,13 @@ gateway, nvr, nas = "127.0.0.1", "127.0.0.3", "127.0.0.4"
 # A direct device may trigger a stock rule, but cannot impersonate a console or the audit file.
 device = "127.0.0.5"
 login = header + b"sshd[42]: Accepted publickey for synthetic from 192.0.2.10 port 4567 ssh2"
+aps = [f"127.0.0.{i}" for i in range(5, 10)]
 for source, messages in [
+    ("127.0.0.10", [header + restart, *security]),
+    (gateway, [header + restart, *security, header + security[1],
+               network(401, "WiFi Client Disconnected", 2)]),
+    (nvr, [*security, header + restart]),
+    (nas, [*security, header + restart]),
     ("127.0.0.2", [other, console, protect, drive, login]),
     (device, [other, event, console, protect, drive, audit, login]),
     (gateway, [event.replace(b"Ubiquiti", b"Other"), event.replace(b"544", b"invalid"),
@@ -31,6 +53,12 @@ for source, messages in [
                console, protect, drive, console.replace(b"OS|", b"Unknown|")]),
     (nvr, [header + console, protect, header + protect, drive, event, audit]),
     (nas, [console, drive, header + drive, event, protect, audit, drive.replace(b"123", b"invalid")]),
+    (gateway, [console.replace(b"|10|", b"|7|"), console.replace(b"|10|", b"|8|")]),
+    (nvr, [protect.replace(b"|10|", b"|7|")]),
+    (nas, [drive.replace(b"|10|", b"|7|")]),
+    *[(ap, [header + restart.replace(b"256", b"0"), header + restart.replace(b"hostapd", b"other"),
+            header + b"hostapd: normal operation", *security]) for ap in aps],
+    *[(ap, [header + restart, b"<13>" + restart] * 10) for ap in aps],
 ]:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
         sender.bind((source, 0))
@@ -38,31 +66,51 @@ for source, messages in [
             sender.sendto(message, target)
 
 expected = [
+    *((gateway, rid, "Network", str(code), str(severity)) for code, _, severity, rid, _ in detections),
+    (gateway, "100211", "Network", "200", "7"),
+    (gateway, "100201", "Network", "401", "2"),
+    (gateway, "100203", "OS", "123", "7"),
+    (gateway, "100215", "OS", "123", "8"),
+    (nvr, "100204", "Protect", "123", "7"),
+    (nas, "100205", "Drive", "123", "7"),
     (gateway, "100201", "Network", "123", "10"),
     *[(gateway, "100202", "Network", "544", "1")] * 2,
-    *((src, "100203", "OS", "123", "10") for src in (gateway, nvr, nas)),
-    *[(nvr, "100204", "Protect", "123", "10")] * 2,
-    *[(nas, "100205", "Drive", "123", "10")] * 2,
+    *((src, "100215", "OS", "123", "10") for src in (gateway, nvr, nas)),
+    *[(nvr, "100216", "Protect", "123", "10")] * 2,
+    *[(nas, "100217", "Drive", "123", "10")] * 2,
 ]
 path = Path("logs/alerts/alerts.json")
 for _ in range(100):
-    if path.exists() and path.read_text().count("unifi-") >= len(expected):
-        break
+    if path.exists():
+        contents = path.read_text()
+        if contents.count("unifi-") >= len(expected) and contents.count("unifi_device") >= len(aps):
+            break
     time.sleep(0.1)
 else:
     raise TimeoutError("Waiting for expected UniFi alerts timed out")
 time.sleep(1)
 observed = []
 device_rules = []
+ap_alerts = []
+levels = {rid: level for _, _, _, rid, level in detections}
+levels.update({"100215": 9, "100216": 9, "100217": 9})
 for line in path.read_text().splitlines():
     alert = json.loads(line)
     src = alert.get("location", "")
     if not src.startswith("127."):
         continue
+    rule = alert["rule"]
+    if rule["id"] in {str(i) for i in range(100221, 100226)}:
+        assert "full_log" not in alert and "private-marker" not in line
+        assert "unifi_detection" in rule["groups"] and rule["level"] == 8
+        ap_alerts.append((src, rule["id"]))
+        continue
     if src == device:
         device_rules.append(alert["rule"]["id"])
         continue
     assert "full_log" not in alert and "private-marker" not in line, alert["rule"]["id"]
+    assert rule["level"] == levels.get(rule["id"], 3)
+    assert ("unifi_detection" in rule["groups"]) == (rule["id"] in levels)
     data = alert["data"]["unifi"]
     product = data.get("product", "Network")
     decoder = "unifi-network-cef" if product == "Network" else "unifi-console-cef"
@@ -76,3 +124,4 @@ for line in path.read_text().splitlines():
     observed.append((src, alert["rule"]["id"], product, data["event_class"], data["severity"]))
 assert sorted(observed) == sorted(expected), observed
 assert device_rules == ["5715"], device_rules
+assert sorted(ap_alerts) == [(ap, str(100221 + i)) for i, ap in enumerate(aps)], ap_alerts

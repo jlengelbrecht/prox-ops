@@ -13,6 +13,7 @@ APP = Path(__file__).resolve().parents[2] / "kubernetes/apps/siem/wazuh/app"
 
 DEVICE_SENDERS = tuple(f"10.20.65.{host}" for host in
                        (5, 42, 47, 117, 156, 159, 167, 176, 186, 198, 212, 226))
+AP_HOSTS = (5, 47, 159, 176, 186)
 
 
 class Pilot(unittest.TestCase):
@@ -162,8 +163,11 @@ cd /var/ossec
 """
         if loopback:
             # Exercise the actual receiver and rules with isolated sender aliases.
-            for src, alias in [(DEVICE_SENDERS[0], "127.0.0.5"), ("10.20.66.109", "127.0.0.4"),
-                               ("10.20.64.3", "127.0.0.3"), ("10.20.66.1", "127.0.0.1")]:
+            switch = next(ip for ip in DEVICE_SENDERS if int(ip.split(".")[-1]) not in AP_HOSTS)
+            aliases = [("10.20.66.109", "127.0.0.4"), ("10.20.64.3", "127.0.0.3"),
+                       ("10.20.66.1", "127.0.0.1"), (switch, "127.0.0.10")]
+            aliases.extend((f"10.20.65.{host}", f"127.0.0.{i}") for i, host in enumerate(AP_HOSTS, 5))
+            for src, alias in aliases:
                 setup += f"sed -i 's@>{src.replace('.', '[.]')}<@>{alias}<@g' etc/ossec.conf\n"
                 pattern = re.escape(src.replace(".", "[.]"))
                 replacement = alias.replace(".", "[.]")
@@ -206,6 +210,21 @@ test -S queue/sockets/logtest
         cmd = self.manager_command("bin/wazuh-remoted\nexec framework/python/bin/python3 -", loopback=True)
         subprocess.run(cmd, input=Path(__file__).with_name("syslog_probe.py").read_text(),
                        text=True, timeout=420, check=True)
+
+    def test_ap_restart_boundaries(self):
+        # Validate negative cases in a separate session before cooldown can hide a false positive.
+        lines = [
+            "procd: Process '/usr/sbin/hostapd -P test' exited with status 0 - scheduling for restart",
+            "procd: Process '/usr/sbin/other -P test' exited with status 256 - scheduling for restart",
+            "hostapd: driver initialization failed.",
+            "procd: Process '/usr/sbin/hostapd -P test' exited with status 256 - scheduling for restart",
+        ]
+        cmd = self.manager_command(f"exec bin/wazuh-logtest -l 10.20.65.{AP_HOSTS[0]} 2>&1")
+        output = subprocess.check_output(cmd, input="\n".join(lines) + "\n", text=True, timeout=420)
+        results = output.split("**Phase 1:")[1:]
+        self.assertEqual(len(results), len(lines))
+        self.assertFalse(any("id: '10022" in case for case in results[:-1]))
+        self.assertIn("id: '100221'", results[-1])
 
     def test_rules(self):
         event = dict(actor="synthetic", auditID="00000000-0000-4000-8000-000000000001",

@@ -101,7 +101,7 @@ policy. The cluster uses DSR to preserve the sender address across nodes.
 The load balancer, NetworkPolicy and manager restrict senders to individual
 addresses. The following consoles can trigger the custom CEF rules.
 
-| Sender | Expected source | Accepted CEF products | Rules |
+| Sender | Expected source | Accepted CEF products | Base rules |
 | --- | --- | --- | --- |
 | UDM SE | `10.20.66.1` | UniFi Network, OS | 100201, 100202, 100203 |
 | UNVR Pro | `10.20.64.3` | UniFi Protect, OS | 100204, 100203 |
@@ -119,19 +119,18 @@ RPS and PDU. The source ranges in
 Check the adopted device and its current address against UniFi flows to the
 VIP before adding a sender. Recheck assignments on DHCP changes and remove
 retired addresses before reuse. Update the Service, policy, manager and
-boundary test together. The native probe maps the first address in
-`DEVICE_SENDERS` to `127.0.0.5`. Retiring a sender automatically selects
-another listed device. Keep the loopback alias in `manager_command` and
-`tests/wazuh/syslog_probe.py` consistent. If retiring the final direct
-sender, remove the device fixture and its positive assertion as well.
-Never admit a subnet or an unadopted device.
+boundary test together. Keep the AP addresses in rules 100221–100225 and
+`AP_HOSTS` aligned. The probe maps these to five loopback aliases and
+uses a separate non-AP control. When retiring a source, update the matching
+rule and fixtures. Never admit a subnet or an unadopted device.
 
-Direct logs use the stock Wazuh rules. Search by sender (for example
-`location: "10.20.65.47"`) and compare with Hubble UDP 5514 forwarding.
+Direct logs use the stock Wazuh rules plus the AP restart rules below.
+Search by sender (for example `location: "10.20.65.47"`) and compare with
+Hubble UDP 5514 forwarding.
 The AC Pro at `10.20.65.159` sent 2,246 datagrams in a short sample.
 Compare indexed alerts for this source with receiver health, audit delivery
 and storage pressure. If it overwhelms ingestion, remove just its address
-from all three allowlists and update the boundary test. To pause all direct streams,
+from all three allowlists and adjust its rule and tests. To pause all direct streams,
 clear Access Points and Switches in CyberSecure while retaining Gateway
 and the system categories. This does not require disabling console CEF.
 
@@ -159,6 +158,39 @@ an explicit pilot exception.
    Allow for indexing delay. Check source, UDP delivery and CEF framing on
    a miss. Never widen to an entire VLAN. The Kubernetes-only MCP counts
    cannot validate this feed.
+
+### UniFi detections
+
+In Threat Hunting, use `rule.groups: "unifi_detection"` for actionable
+events and `rule.groups: "unifi"` for the full custom feed. These rules run
+only on the manager. They do not change devices or trigger active response.
+
+| Rule | Trigger | Level |
+| --- | --- | --- |
+| 100210 | Network class 101, admin login failure | 8 |
+| 100211 | Network class 200, threat detected without a reported block | 12 |
+| 100212 | Network class 201, threat detected and blocked | 7 |
+| 100213 | Network class 512, device offline | 8 |
+| 100214 | Network class 538, STP port blocked | 9 |
+| 100215–100217 | OS, Protect or Drive CEF severity 8–10 | 9 |
+| 100221–100225 | AP schedules a hostapd restart after a nonzero exit | 8 |
+
+The Network classes are based on observed CEF examples for [admin login
+failure](https://github.com/wazuh/wazuh/issues/31243), [detection](https://community.ui.com/questions/Wrong-timestamp-for-SEIM-Server-logs-from-Security-Detections/fbe29fe1-3636-4114-b71b-7f67c4b2c7f3),
+[blocked threats](https://graylog.org/post/ubiquiti-unifi-data-in-graylog/),
+[offline devices](https://community.ui.com/questions/e9be8e0f-27cd-4303-a184-8db89c36bb19)
+and [STP](https://community.ui.com/questions/3b49501e-5602-4314-8dc7-e7a05abc5d06).
+Verify class semantics against the console after upgrades. Look up the
+timestamp and event class in UniFi for client and threat details.
+Rules 100206 and 100207 classify recognized CEF before generic text
+matching so a login failure cannot leak extensions through stock rule 2501.
+
+Each AP has a separate 900-second suppression window after its first
+matching restart. Rule 100223 covers the AC Pro. A manager restart resets
+these timers. One alert indicates a scheduled restart, not a confirmed
+hardware failure. Check radio and virtual interface presence and compare
+restart counts before considering reprovisioning. Suppression reduces
+indexed alerts only. UDP traffic continues.
 
 Rules 100201–100205 keep numeric event class, severity and where applicable
 the product. Rule 100202 identifies [Network admin access class 544](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs-SIEM-Integration).
