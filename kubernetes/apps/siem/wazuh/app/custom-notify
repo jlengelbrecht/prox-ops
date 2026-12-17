@@ -1,0 +1,42 @@
+#!/var/ossec/framework/python/bin/python3 -I
+"""Publish only the most recent eligible manager timestamp, never event text."""
+import datetime
+import fcntl
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path("/var/ossec/notify")
+METRIC = "wazuh_unifi_threat_last_timestamp_seconds"
+
+
+def record(alert):
+    if (alert["rule"]["id"] != "100211"
+            or alert["decoder"]["name"] != "unifi-network-cef"
+            or alert["data"]["unifi"]["event_class"] != "200"):
+        return
+    stamp = int(datetime.datetime.strptime(alert["timestamp"], "%Y-%m-%dT%H:%M:%S.%f%z").timestamp())
+    if not 0 <= int(time.time()) - stamp < 600:
+        return
+
+    # Serialize concurrent alerts. An old delivery cannot extend the window.
+    with (ROOT / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        target = ROOT / "threat.prom"
+        if stamp <= int(target.read_text().split()[1]):
+            return
+        tmp = ROOT / "threat.tmp"
+        with tmp.open("w") as out:
+            out.write(f"{METRIC} {stamp}\n")
+            os.fchmod(out.fileno(), 0o644)
+        tmp.replace(target)
+
+
+if __name__ == "__main__":
+    try:
+        with open(sys.argv[1], "rb") as source:
+            record(json.loads(source.read(65536)))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError):
+        sys.exit("Wazuh notification marker update failed")

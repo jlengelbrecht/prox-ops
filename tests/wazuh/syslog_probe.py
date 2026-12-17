@@ -142,3 +142,13 @@ for line in path.read_text().splitlines():
 assert sorted(observed) == sorted(expected), observed
 assert device_rules == ["5715"], device_rules
 assert sorted(ap_alerts) == sorted(expected_ap), ap_alerts
+
+marker = Path("notify/threat.prom")
+for _ in range(120):
+    if int(marker.read_text().split()[1]) > 0:
+        break
+    time.sleep(0.1)
+else:
+    raise TimeoutError("No threat signal from the native Wazuh integration")
+metric, stamp = marker.read_text().split()
+assert metric == "wazuh_unifi_threat_last_timestamp_seconds" and abs(time.time() - int(stamp)) < 60

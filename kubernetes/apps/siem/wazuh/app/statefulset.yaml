@@ -122,6 +122,8 @@ spec:
             - {name: config, subPath: manager-rbac.py, mountPath: /run/manager-rbac.py, readOnly: true}
             - {name: manager-tls, mountPath: /run/manager-tls, readOnly: true}
             - {name: ca, subPath: ca.crt, mountPath: /etc/ssl/root-ca.pem, readOnly: true}
+            - {name: config, subPath: custom-notify, mountPath: /run/custom-notify, readOnly: true}
+            - {name: state, subPath: notify, mountPath: /var/ossec/notify}
             - {name: config, subPath: prepare-input.sh, mountPath: /entrypoint-scripts/10-input.sh, readOnly: true}
             - {name: config, subPath: api.yml, mountPath: /wazuh-config-mount/api/configuration/api.yaml, readOnly: true}
             - {name: config, subPath: ossec.conf, mountPath: /wazuh-config-mount/etc/ossec.conf, readOnly: true}
@@ -176,6 +178,11 @@ spec:
                 - |
                   pgrep -r RSD -x wazuh-analysisd >/dev/null
                   pgrep -r RSD -f '^/var/ossec/bin/wazuh-logcollector( |$)' >/dev/null
+                  # Refresh only the file mtime while the integration daemon runs.
+                  # Never take the SIEM offline over a notification failure.
+                  if pgrep -r RSD -f '(^|/)wazuh-integratord( |$)' >/dev/null; then
+                    touch -ch /var/ossec/notify/threat.prom || true
+                  fi
                   # UDP 5514 (0x158A). The separate TCP agent listener also runs as remoted.
                   grep -qE '^[[:space:]]*[0-9]+: 00000000:158A ' /proc/net/udp
                   pgrep -r RSD -x filebeat >/dev/null
@@ -246,7 +253,29 @@ spec:
             - {name: counts-code, mountPath: /app, readOnly: true}
             - {name: counts, mountPath: /run/counts, readOnly: true}
             - {name: counts-tls, mountPath: /tls, readOnly: true}
+        - name: notify
+          image: quay.io/prometheus/node-exporter:v1.10.2@sha256:337ff1d356b68d39cef853e8c6345de11ce7556bb34cda8bd205bcf2ed30b565
+          args:
+            - --collector.disable-defaults
+            - --collector.textfile
+            - --collector.textfile.directory=/signals
+            - --web.disable-exporter-metrics
+            - --web.listen-address=:9108
+            - --web.config.file=/run/notify-web.yaml
+          ports: [{name: notify, containerPort: 9108}]
+          securityContext:
+            <<: *nonroot
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - {name: config, subPath: notify-web.yaml, mountPath: /run/notify-web.yaml, readOnly: true}
+            - {name: state, subPath: notify, mountPath: /signals, readOnly: true}
+            - {name: notify-tls, mountPath: /tls, readOnly: true}
       volumes:
+        - name: notify-tls
+          secret: {secretName: wazuh-notify-server, defaultMode: 0440}
         - name: counts-code
           configMap: {name: wazuh-counts-code}
         - name: counts

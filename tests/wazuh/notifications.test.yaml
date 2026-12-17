@@ -1,0 +1,49 @@
+---
+rule_files: [notify-rules.yaml]
+evaluation_interval: 30s
+tests:
+  - name: idle, burst, loss of scrape, expiry and recovery without replay
+    interval: 1m
+    input_series:
+      - series: 'wazuh_unifi_threat_last_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0 60 120 stale _x9 120 120'
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '1x2 0x9 1 1'
+      - series: 'node_textfile_scrape_error{namespace="siem",job="wazuh-notify"}'
+        values: '0x2 stale _x9 0 0'
+      - series: 'node_textfile_mtime_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0 60 120 stale _x9 840 900'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 0m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="WazuhUniFiThreatDetected",alertstate="firing",severity="critical",namespace="siem",component="wazuh-notify",pager="true"})
+        eval_time: 11m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertname="WazuhNotificationSignalUnavailable",alertstate="firing",severity="warning",pager=""})
+        eval_time: 9m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="WazuhUniFiThreatDetected"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 15m
+        exp_samples: []
+  - name: daemon stopped with a healthy scrape
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '1x9'
+      - series: 'node_textfile_scrape_error{namespace="siem",job="wazuh-notify"}'
+        values: '0x9'
+      - series: 'node_textfile_mtime_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0x8 540'
+      - series: 'wazuh_unifi_threat_last_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0x9'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhNotificationSignalUnavailable",alertstate="firing"})
+        eval_time: 8m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS
+        eval_time: 9m
+        exp_samples: []
