@@ -82,6 +82,8 @@ triage guidelines. Only rule 100211 pages. Containment remains manual.
 | 100240 | Review firewall block volume separately from intrusion detections. |
 | 100241–100242 | Check configuration changes against planned work and the console audit history. |
 | 100243–100244 | Check routing activity in Network before investigating unexpected transitions. |
+| 100258, 100261 | Check Wi-Fi credentials or EAP/RADIUS health before attributing a failure to abuse. |
+| 100260 | Review the AP VLAN assignment and upstream port configuration. |
 | 100201–100205 | Use ordinary console events and administrative access as context. |
 | 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
 | 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
@@ -275,12 +277,13 @@ RPS and PDU. The source ranges in
 Check the adopted device and its current address against UniFi flows to the
 VIP before adding a sender. Recheck assignments on DHCP changes and remove
 retired addresses before reuse. Update the Service, policy, manager and
-boundary test together. Keep the AP addresses in rules 100221–100225, 100231–100235 and
-`AP_HOSTS` aligned. The probe maps these to five loopback aliases and
-uses a separate non-AP control. When retiring a source, update the matching
-rule and fixtures. Never admit a subnet or an unadopted device.
+boundary test together. Keep the exact addresses in
+`UNIFI_APS`, `UNIFI_SWITCHES`, the per-AP rules, `AP_HOSTS` and `SWITCH_HOSTS`
+aligned. The receiver tests map all 15 senders to separate loopback addresses.
+The RPS and PDU are outside both device roles. Never admit a subnet or
+an unadopted device.
 
-Direct logs use the stock Wazuh rules plus the AP availability rules below.
+Direct logs use the stock Wazuh rules plus the device rules below.
 Search by sender (for example `location: "10.20.65.47"`) and compare with
 Hubble UDP 5514 forwarding.
 The AC Pro at `10.20.65.159` sent 2,246 datagrams in a short sample.
@@ -345,6 +348,44 @@ routing activity without CEF IDs, so similar counts alone are inconclusive.
 The rules accept case and separator variants of the two fixed titles.
 Other titles remain under 100201 at level 3. Keep archives off.
 
+### Switch and access point logs
+
+Use `rule.groups:unifi_switch` or `rule.groups:unifi_ap` for the signals
+below. Use `rule.groups:unifi_device` to include earlier AP fault rules.
+Compare `location` with the sender inventory. These are source IP checks
+on LAN syslog. The model string alone cannot authorize a sender.
+
+| Rule | Signal | Level |
+| --- | --- | --- |
+| 100251–100253 | Switch loop protection, 802.1X or spanning-tree activity, respectively | 3 |
+| 100255, 100256 | Switch port link up or down | 3 |
+| 100258 | AP reports a possible pre-shared key mismatch | 5 |
+| 100260 | AP cannot assign a VLAN tag | 6 |
+| 100261 | AP reports EAP authentication failure | 5 |
+| 100271–100275 | DNS timeout, sampled once per AP in 300 seconds | 4 |
+| 100281–100285 | Association or disassociation, sampled once per AP in 900 seconds | 3 |
+
+Treat switch components as context. A subsystem name alone cannot establish
+a loop or failed login. Check Network rule 100214 for an STP block.
+Check the console for affected clients. These decoders extract only fixed
+component or authentication tokens, or a bounded port number and link state.
+They omit the message body, station identifiers and network names. Standard
+syslog metadata can remain. Only 100211 pages.
+
+Each sampled range follows the same AP order as 100221–100225. DNS and
+station timers are independent. These counts cannot measure client population
+or total failures. A manager restart resets the timers. For a rollout,
+compare new rule counts by sender with Hubble forwarding. Check for
+unexpected locations and any `full_log` fields. A quiet device needs a
+matching real event before claiming live coverage. Revert the rules and
+decoders together through Flux if routing, privacy or volume checks fail.
+
+The [switch](https://github.com/phastier/wazuh/blob/main/decoders/unifi_switch.xml)
+and [AP kernel](https://github.com/phastier/wazuh/blob/main/decoders/unifi_ap_kernel.xml)
+formats at revision `26e3d5fd` informed the synthetic tests. Keep the local decoder after the
+stock kernel parent and before the stock Symantec decoder. Rerun the
+isolated receiver tests after firmware or manager changes.
+
 ### UniFi detections
 
 In Threat Hunting, use `rule.groups: "unifi_detection"` for actionable
@@ -382,7 +423,7 @@ it. Test the device prefix and the full hostapd path with a PID after
 upgrades. Directory order alone did not fix this in the pinned manager.
 The manager decodes these signals before generic syslog rules. It retains
 neither process arguments nor radio names from the message body.
-Each AP has a separate 900-second suppression window per signal. For the
+Each AP has separate 900-second restart and driver suppression windows. For the
 AC Pro, check restart rule 100223 and driver failure rule 100233 separately.
 One may fire without the other. A manager restart resets the timers.
 Neither signal alone establishes hardware failure. Check radio and virtual interface presence and compare

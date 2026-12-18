@@ -42,3 +42,75 @@
 <decoder name="unifi-ap-driver">
   <prematch type="pcre2">(?:^|\s)(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+(?:[^\r\n]{1,160}\s)?driver initialization failed[.]?\s*$</prematch>
 </decoder>
+
+<!-- Direct device formats. Keep these narrow and ahead of the stock Symantec
+     prematch. The optional hostname covers messages without a BSD timestamp. -->
+<var name="USW_PREFIX">^(?:[A-Za-z0-9_.-]{1,64}\s+)?[0-9A-Fa-f]{12},USW-[A-Za-z0-9_.+-]{1,64}:\s+switch:</var>
+<decoder name="unifi-switch-component">
+  <prematch type="pcre2">$USW_PREFIX \s*(?=(?:LOOP_PROT|DOT1X|DOT1S):\s+)</prematch>
+  <regex type="pcre2" offset="after_prematch">^(LOOP_PROT|DOT1X|DOT1S):\s+</regex>
+  <order>unifi.component</order>
+</decoder>
+<decoder name="unifi-switch-link">
+  <prematch type="pcre2">$USW_PREFIX \s*[Pp]ort:?\s*(?=[0-9]{1,3}\s+link (?:up|down)(?:,|\s|\z))</prematch>
+  <regex type="pcre2" offset="after_prematch">^([0-9]{1,3})\s+link (up|down)(?:,|\s|\z)</regex>
+  <order>unifi.port,unifi.link</order>
+</decoder>
+
+<!-- Support MAC-first and model-first APs. Never extract the prefix, station,
+     network, process arguments or free-form details. -->
+<var name="AP_PREFIX">^(?:[A-Za-z0-9_.-]{1,64}\s+)?(?:[0-9A-Fa-f]{12},(?:UAP|U[67]|E7)[A-Za-z0-9_.+-]{0,64}|(?:UAP|U[67]|E7)[A-Za-z0-9_.+-]{0,32},(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2},[0-9.+-]{1,32}):</var>
+<var name="AP_DNS">\[STA_TRACKER\] DNS request timed out(?:\s|\z)</var>
+<var name="AP_VLAN">unable to assign vlan tag [0-9]{1,4} to node\s+</var>
+<decoder name="unifi-ap-dns">
+  <prematch type="pcre2">$AP_PREFIX \s*kernel:\s+$AP_DNS</prematch>
+</decoder>
+<decoder name="unifi-ap-vlan">
+  <prematch type="pcre2">$AP_PREFIX \s*kernel:\s+$AP_VLAN</prematch>
+</decoder>
+<!-- A BSD header has already selected the stock kernel parent. -->
+<decoder name="unifi-ap-dns">
+  <parent>kernel</parent>
+  <use_own_name>true</use_own_name>
+  <prematch type="pcre2">^$AP_DNS</prematch>
+</decoder>
+<decoder name="unifi-ap-vlan">
+  <parent>kernel</parent>
+  <use_own_name>true</use_own_name>
+  <prematch type="pcre2">^$AP_VLAN</prematch>
+</decoder>
+
+<var name="AP_AUTH">(?:[A-Za-z0-9_.-]{1,32}:\s+)?(?=(?:AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+)</var>
+<var name="AP_STA">[A-Za-z0-9_.-]{1,32}:\s+STA (?:[A-Fa-f0-9]{2}:){5}[A-Fa-f0-9]{2} IEEE 802[.]11: (?:associated|disassociated)\b</var>
+<decoder name="unifi-ap-auth">
+  <program_name type="pcre2">^(?:/usr/sbin/)?hostapd$</program_name>
+  <prematch type="pcre2">^$AP_AUTH</prematch>
+  <regex type="pcre2" offset="after_prematch">^(AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+</regex>
+  <order>unifi.auth</order>
+</decoder>
+<decoder name="unifi-ap-station">
+  <program_name type="pcre2">^(?:/usr/sbin/)?hostapd$</program_name>
+  <prematch type="pcre2">^$AP_STA</prematch>
+</decoder>
+<decoder name="unifi-ap-auth">
+  <prematch type="pcre2">$AP_PREFIX \s*(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_AUTH</prematch>
+  <regex type="pcre2" offset="after_prematch">^(AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+</regex>
+  <order>unifi.auth</order>
+</decoder>
+<decoder name="unifi-ap-station">
+  <prematch type="pcre2">$AP_PREFIX \s*(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_STA</prematch>
+</decoder>
+<decoder name="unifi-ap-dns">
+  <prematch type="pcre2">^kernel:\s+$AP_DNS</prematch>
+</decoder>
+<decoder name="unifi-ap-vlan">
+  <prematch type="pcre2">^kernel:\s+$AP_VLAN</prematch>
+</decoder>
+<decoder name="unifi-ap-auth">
+  <prematch type="pcre2">^(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_AUTH</prematch>
+  <regex type="pcre2" offset="after_prematch">^(AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+</regex>
+  <order>unifi.auth</order>
+</decoder>
+<decoder name="unifi-ap-station">
+  <prematch type="pcre2">^(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_STA</prematch>
+</decoder>
