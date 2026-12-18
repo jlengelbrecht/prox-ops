@@ -5,6 +5,21 @@ kind: Kustomization
 components:
   - ../../../../components/volsync
 
+# The Restic mover hit its 1Gi memory limit on repeated snapshot retries.
+# Scope this to Warpgate. Leave the shared component and live broker alone.
+patches:
+  - target:
+      group: volsync.backube
+      version: v1alpha1
+      kind: ReplicationSource
+    patch: |-
+      - op: replace
+        path: /spec/restic/moverResources/requests/memory
+        value: 1Gi
+      - op: replace
+        path: /spec/restic/moverResources/limits/memory
+        value: 2Gi
+
 resources:
   - ./ocirepository.yaml
   - ./openbao-ca.yaml
