@@ -34,6 +34,43 @@ WazuhAuditDeliveryFailed. Verify the UniFi source and receiver separately
 when syslog is quiet. Kubernetes readiness cannot establish delivery of a
 particular UDP datagram. No network access or alerts are configured here.
 
+## Check for repeated UniFi warnings
+
+In the Wazuh dashboard, open the indexer's **Dev Tools** console and run
+[unifi-repeat.http](unifi-repeat.http) as one request. Use an existing account
+with read access to the alert indices. The query returns aggregate counts and
+manager timestamps only. It runs on demand and changes no alert routes or
+saved objects.
+
+Check for a successful response, `timed_out: false`, no failed shards and
+an exact hits total equal to the sum of the three bucket document counts.
+Treat failed or incomplete searches as unknown. In
+`aggregations.signals.buckets`, use these initial triage thresholds.
+
+| Bucket | Review when | Next check |
+| --- | --- | --- |
+| `radius_24h` | At least two distinct 100317 alerts in 24 hours | Compare first and last times with UniFi Network authentication events and AP load. A delay alone does not establish a failed login or identify an AP. |
+| `tor_1h`, `alien_1h` | At least four distinct 100301 failures for the same list in one hour | Check gateway updates and whether the next list refresh succeeds. Keep the two lists separate. |
+
+`distinct_alerts.value` estimates unique manager IDs. Compare it with
+`doc_count` to spot possible replay. If `missing_id.doc_count` is nonzero,
+some documents cannot be deduplicated. Verify borderline results before
+taking action. Multiple alerts can describe one underlying incident.
+
+Only the UDM SE sender and expected decoders qualify. The search excludes
+documents with indexed `full_log` or `previous_output` fields, unnamed IPS
+lists and older generic Network events. Rule 100317 starts at rollout.
+An empty bucket has null timestamps. Verify sender health and indexing
+before interpreting silence. The query avoids manager frequency rules
+that can attach earlier message text to an alert.
+
+Test with Podman, Python and PyYAML using the pinned manager template and
+a disposable indexer with networking disabled.
+
+```sh
+python3 -m unittest discover -s tests/wazuh -p test_repeat.py
+```
+
 ## Build and install once
 
 Run from the repository root with Python 3.10 or later. The generator is
