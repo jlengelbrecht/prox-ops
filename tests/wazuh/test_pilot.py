@@ -288,7 +288,8 @@ exec framework/python/bin/python3 -
             for bad in [event(-600), event(120), event(rule="100212"), event(rule="100102"),
                         event(rule="100240", code="203"), event(rule="100241", code="545"),
                         event(rule="100242", code="546"), event(rule="100243", code="542"),
-                        event(rule="100244", code="543"), event(decoder="other"), event(code="201")]:
+                        event(rule="100244", code="543"), event(rule="100310", code="401"),
+                        event(rule="100311", code="529"), event(decoder="other"), event(code="201")]:
                 record(bad)
             self.assertEqual(marker.read_text(), initial)
             record(event())
@@ -311,13 +312,48 @@ exec framework/python/bin/python3 -
         subprocess.run(cmd, input=Path(__file__).with_name("syslog_probe.py").read_text(),
                        text=True, timeout=420, check=True)
 
-    def test_direct_device_syslog(self):
+    def run_syslog_probe(self, filename):
         cmd = self.manager_command("""
 bin/wazuh-remoted
 exec framework/python/bin/python3 -
 """, loopback=True)
-        subprocess.run(cmd, input=Path(__file__).with_name("device_probe.py").read_text(),
+        subprocess.run(cmd, input=Path(__file__).with_name(filename).read_text(),
                        text=True, timeout=420, check=True)
+
+    def test_gateway_syslog(self):
+        self.run_syslog_probe("gateway_probe.py")
+
+    def test_direct_device_syslog(self):
+        self.run_syslog_probe("device_probe.py")
+
+    def test_gateway_boundaries(self):
+        # Exercise negative cases without an active low-memory cooldown.
+        mem = "earlyoom[3]: mem avail: 410 of 4096 MiB ({}%)"
+        cases = [(mem.format(value), None) for value in ("10", "10.00", "91.4", "100", "9x7", "-1", "")]
+        cases += [
+            ("unrelated[3]: mem avail: 2 of 4096 MiB ( 0.05%)", None),
+            ("ips-update.sh[42]: File checksum verified for tor.list.gz.", None),
+            ("service[12]: ips-update.sh[42]: File checksum failed for tor.list.gz.", None),
+            ("dnsmasq[42]: using nameserver 192.0.2.1", None),
+            ("dnsmasq-dhcp[42]: DHCPACK(br1) 192.0.2.1", None),
+            ("systemd[1]: x.service: Succeeded.", None),
+            ("systemd[1]: Started example.", None),
+            ("systemd[1]: Time has been changed", "40705"),
+            ("systemd[1]: x.service: Main process exited, code=exited, status=1/FAILURE", "40704"),
+            ("CEF:0|Ubiquiti|UniFi Network|11.1|200|Internet Down|7|msg=test", "100211"),
+            ("CEF:0|Ubiquiti|UniFi Network|11.1|201|Internet Down|7|msg=test", "100212"),
+            ("CEF:0|Ubiquiti|UniFi OS|5.1|100|Internet Down|4|msg=test", "100203"),
+            ("dnsmasq[1]: Maximum number of concurrent DNS queries reached (max: 150)", "100309"),
+            (mem.format(" 9.99"), "100303"),
+        ]
+        cmd = self.manager_command("exec bin/wazuh-logtest -l 10.20.66.1 2>&1")
+        stream = "".join("Dec 18 12:30:00 lab " + line + "\n" for line, _ in cases)
+        output = subprocess.check_output(cmd, input=stream, text=True, timeout=420)
+        for (line, expected), result in zip(cases, output.split("**Phase 1:")[1:], strict=True):
+            if expected:
+                self.assertIn(f"id: '{expected}'", result, line)
+            else:
+                self.assertNotIn("**Alert to be generated.", result, line)
 
     def test_device_decoder_boundaries(self):
         header = "Dec 18 12:30:00 lab "

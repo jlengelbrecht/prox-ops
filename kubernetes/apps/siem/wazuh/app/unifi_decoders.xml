@@ -114,3 +114,52 @@
 <decoder name="unifi-ap-station">
   <prematch type="pcre2">^(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_STA</prematch>
 </decoder>
+
+<!-- Gateway system logs. BSD syslog can pre-decode the program, or leave
+     a repeated hostname and program in the message. Never capture paths,
+     service arguments, client data or arbitrary list names. -->
+<var name="GW_CHECKSUM">File checksum failed for \S</var>
+<var name="GW_LOW_MEMORY">mem avail:\s+[0-9]{1,9} of\s+[1-9][0-9]{0,8} MiB \(\s*[0-9](?:[.][0-9]{1,3})?%\)</var>
+<var name="GW_SERVICE_FAILURE">(?:[A-Za-z0-9_@.-]{1,128}[.]service: Failed with result '[a-z0-9-]{1,32}'[.]?|Failed to start [^\r\n]{1,256})\z</var>
+
+<decoder name="unifi-gateway-ips">
+  <program_name type="pcre2">^ips-update[.]sh$</program_name>
+  <prematch type="pcre2">^$GW_CHECKSUM</prematch>
+  <regex type="pcre2">^File checksum failed for (?:/run/ips/rules/)?(tor|alien)[.]list[.]gz[.]?\z</regex>
+  <order>unifi.ips_list</order>
+</decoder>
+<decoder name="unifi-gateway-ips">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?ips-update[.]sh(?:\[[0-9]{1,10}\])?:\s+$GW_CHECKSUM</prematch>
+  <regex type="pcre2">File checksum failed for (?:/run/ips/rules/)?(tor|alien)[.]list[.]gz[.]?\z</regex>
+  <order>unifi.ips_list</order>
+</decoder>
+<decoder name="unifi-gateway-memory">
+  <program_name type="pcre2">^earlyoom$</program_name>
+  <prematch type="pcre2">^$GW_LOW_MEMORY</prematch>
+</decoder>
+<decoder name="unifi-gateway-memory">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?earlyoom(?:\[[0-9]{1,10}\])?:\s+$GW_LOW_MEMORY</prematch>
+</decoder>
+<decoder name="unifi-gateway-service">
+  <program_name type="pcre2">^systemd$</program_name>
+  <prematch type="pcre2">^$GW_SERVICE_FAILURE</prematch>
+</decoder>
+<decoder name="unifi-gateway-service">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?systemd(?:\[[0-9]{1,10}\])?:\s+$GW_SERVICE_FAILURE</prematch>
+</decoder>
+<var name="GW_DHCP">no address range available for DHCP request\s+</var>
+<var name="GW_DNS">Maximum number of concurrent DNS queries(?: to \S{1,253})? reached \(max: [0-9]{1,9}\)\z</var>
+<decoder name="unifi-gateway-dhcp">
+  <program_name type="pcre2">^dnsmasq-dhcp$</program_name>
+  <prematch type="pcre2">^$GW_DHCP</prematch>
+</decoder>
+<decoder name="unifi-gateway-dhcp">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?dnsmasq-dhcp(?:\[[0-9]{1,10}\])?:\s+$GW_DHCP</prematch>
+</decoder>
+<decoder name="unifi-gateway-dns">
+  <program_name type="pcre2">^dnsmasq$</program_name>
+  <prematch type="pcre2">^$GW_DNS</prematch>
+</decoder>
+<decoder name="unifi-gateway-dns">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?dnsmasq(?:\[[0-9]{1,10}\])?:\s+$GW_DNS</prematch>
+</decoder>

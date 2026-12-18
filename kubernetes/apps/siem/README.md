@@ -84,6 +84,10 @@ triage guidelines. Only rule 100211 pages. Containment remains manual.
 | 100243–100244 | Check routing activity in Network before investigating unexpected transitions. |
 | 100258, 100261 | Check Wi-Fi credentials or EAP/RADIUS health before attributing a failure to abuse. |
 | 100260 | Review the AP VLAN assignment and upstream port configuration. |
+| 100310–100311 | Verify the honeypot or Wi-Fi impersonation warning and the affected device in Network. |
+| 100301 | Check the last successful IPS update and repeated checksum failures before relying on signature freshness. |
+| 100303, 100305, 100307, 100309 | Check gateway memory, failed services, DHCP scope and DNS load in the console. |
+| 100312–100316 | Compare outages, recovery, failover and WAN performance with ISP history. |
 | 100201–100205 | Use ordinary console events and administrative access as context. |
 | 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
 | 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
@@ -347,6 +351,54 @@ header confirms only that specific event. The controller API reports
 routing activity without CEF IDs, so similar counts alone are inconclusive.
 The rules accept case and separator variants of the two fixed titles.
 Other titles remain under 100201 at level 3. Keep archives off.
+
+### Gateway security and health
+
+Use `rule.groups:unifi_gateway` in Threat Hunting for these rules from
+the UDM SE. Only the existing Network threat rule 100211 pages. Recovery
+is level 3 context and stays outside `unifi_detection`.
+
+| Rule | Signal | Level |
+| --- | --- | --- |
+| 100301 | IPS list checksum verification failed | 5 |
+| 100303 | earlyoom reports less than 10% memory available | 8 |
+| 100305 | systemd service failed with a result or a start job failed | 6 |
+| 100307 | dnsmasq found no address range for a DHCP request | 6 |
+| 100309 | dnsmasq reached the concurrent DNS query limit | 6 |
+| 100310 | Honeypot triggered | 10 |
+| 100311 | Wi-Fi impersonation detected | 10 |
+| 100312, 100313 | Internet down, restored | 8, 3 |
+| 100314 | WAN failover | 6 |
+| 100315, 100316 | High latency, packet loss | 4 |
+
+The last seven rules check exact [UniFi Network CEF titles](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs-SIEM-Integration)
+in the header. The existing numeric classes take precedence. Update
+`UNIFI_RESERVED_CLASSES` when adding a Network class rule. A class number
+alone can be ambiguous across versions. In particular, class 401 also
+appears on client events. Check the originating console before taking action.
+
+The first five rules require matching system logs. They handle standard BSD
+syslog, repeated hostnames and bare program prefixes. Some
+[gateway examples](https://github.com/phastier/wazuh/blob/main/decoders/unifi_udm_syslog.xml)
+were observed with debug logging. Keep debug off. A quiet rule does not
+prove the event is exported or the system is healthy. Compare the event
+time against the console and the UDM forwarding timestamp. Recheck after
+firmware upgrades. Memory, DHCP and DNS each have a five-minute cooldown.
+A missing DHCP range can indicate a scope or VLAN mismatch.
+
+Only the known IPS list tokens `tor` and `alien` can be extracted. Other
+checksum failures retain no filename. Count 100301 by time and list in
+Threat Hunting. Avoid frequency rules on raw logs until the isolated UDP
+probe verifies that `previous_output` cannot retain prior messages.
+The new rules omit full messages, service arguments and DNS names.
+The stock systemd parent 40700 also handles ordinary BSD systemd messages.
+Keep the decoder guard on 100305 so unrelated stock rules still work.
+
+After a Flux update, confirm readiness, replay synthetic events in the
+isolated rule tester, and check new gateway alerts for unexpected senders,
+`full_log` or `previous_output`. Revert the gateway decoders and rules
+together through Flux if these checks fail. A single-pod restart can lose
+UDP events. No device changes are required.
 
 ### Switch and access point logs
 
