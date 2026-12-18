@@ -67,6 +67,54 @@ treating a missing series as an outage. A total cluster failure still needs
 external monitoring. To roll back, revert the rule additions through Flux.
 No Wazuh pod restart is needed.
 
+### Kubernetes audit indexing freshness
+
+The SIEM operator owns both warnings. Prometheus evaluates them outside
+Wazuh every 30 seconds and Alertmanager routes them to Discord. No pager
+label or automatic remediation is attached. Check these signals in order.
+
+1. Check `KubernetesAuditFeedMissing` and `KubernetesAuditWriteDrops` for
+   each control plane. Compare the node inventory with the expected nodes.
+2. Check `WazuhAuditDeliveryFailed`. The reader polls even during quiet
+   periods. The receiver tracks the latest source timestamp per rule after
+   syncing the journal to disk. It republishes on successful batches,
+   including empty polls, and recovers from both journal generations.
+3. `WazuhAuditTelemetryUnavailable` warns after three minutes without both
+   usable rule pairs. Check the `wazuh-notify` scrape, both textfiles and
+   `wazuh_audit_{journal,index}_success_timestamp_seconds` (two metrics).
+   Each success must be less than three minutes old. Check local indexer
+   TLS, shard health and the restricted reader if only index updates stop.
+   A successful empty search yields zero. A failed search cannot advance
+   the heartbeat. Allow up to six minutes for a frozen probe to warn.
+4. `WazuhAuditIndexBehind` warns per rule when the latest indexed Wazuh
+   timestamp stays behind the highest source timestamp Prometheus observed
+   through five minutes ago for three minutes. The 23-hour lookback spans
+   receiver restarts, even when a quiet rule has rotated out of both
+   journal files. This requires at least one successful scrape before the
+   record disappears and retention of that sample in Prometheus.
+   Check rule 100101 (denials) or 100102 (accepted
+   binding requests). Compare the receiver, manager and index over aligned
+   windows, allowing for clock skew. Inspect Filebeat output and indexer
+   disk pressure. Confirm both fresh rule series and renewed progress before
+   closing the incident. A missing probe can clear the lag warning.
+
+The existing audit-counts process queries only the maximum timestamp per
+rule over 24 hours once per minute using the restricted count identity.
+The MCP response still contains counts only. Neither metric file carries
+event text, audit IDs or actors. This checks progress, not completeness.
+A later event can mask an earlier gap. Journal source times older than
+23 hours age out of the comparison. A cleared warning alone cannot prove
+recovery. This monitor does not call Open Connector or validate UniFi
+decoding. Check the separate Hubble sender and UniFi correlation alerts.
+
+Keep Alloy and Loki running. Pause expansion on unknown coverage. If
+storage pressure or sustained loss risks overwriting recoverable input,
+coordinate a reviewed pause of the filtered reader, record the gap and
+plan replay within Loki's 14 days. UDP has no equivalent replay guarantee.
+For a failed rollout revert the freshness change through Flux. This
+restarts the core and reader. A whole-cluster outage requires an external
+heartbeat receiver, which is still outstanding.
+
 ### Threat Hunting priorities
 
 Use a fixed time range and filter on `rule.id` in Wazuh. These are operator
@@ -725,11 +773,12 @@ rule engine and synthetic input. Check the alert expressions using
 
 ```sh
 work=$(mktemp -d)
-cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml "$work/"
+cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml tests/wazuh/freshness.test.yaml "$work/"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/notifications.yaml > "$work/notify-rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/correlation.yaml > "$work/correlation-rules.yaml"
-(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml)
+yq '.spec' kubernetes/apps/siem/wazuh/app/freshness.yaml > "$work/freshness-rules.yaml"
+(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml freshness.test.yaml)
 ```
 
 ```sh

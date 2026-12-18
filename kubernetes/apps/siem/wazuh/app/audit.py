@@ -160,6 +160,25 @@ class Journal:
         # fail delivery without taking the dashboard out of service.
         self.dirty = True
         self.seen = {}
+        # Keep the latest source time even after the short dedup window expires.
+        self.latest = {"denial": 0, "binding": 0}
+
+    def observe(self, entries):
+        for stamp, kind in entries:
+            self.latest[kind] = max(self.latest[kind], stamp // SECOND)
+
+    def publish(self, target=Path("/journal/journal.prom")):
+        # A failed metric write must never turn a durable commit into a retry.
+        try:
+            temp = target.with_suffix(".tmp")
+            temp.write_text(
+                f'wazuh_audit_journal_timestamp_seconds{{signal="100101"}} {self.latest["denial"]}\n'
+                f'wazuh_audit_journal_timestamp_seconds{{signal="100102"}} {self.latest["binding"]}\n'
+                f'wazuh_audit_journal_success_timestamp_seconds {int(time.time())}\n'
+            )
+            temp.replace(target)
+        except OSError:
+            print("audit journal metrics unavailable", flush=True)
 
     def recover(self):
         seen = {}
@@ -176,6 +195,7 @@ class Journal:
                         seen[event["auditID"]] = (int(event["auditTimeNs"]), category(event))
                     # A prior write may have failed on fsync after complete lines.
                     os.fsync(lines.fileno())
+        self.observe(seen.values())
         self.seen = seen
         self.dirty = False
 
@@ -219,7 +239,9 @@ class Journal:
             if os.write(output.fileno(), payload) != len(payload):
                 raise OSError("short journal write")
             os.fsync(output.fileno())
-        self.seen.update({k: (int(v["auditTimeNs"]), category(v)) for k, v in accepted.items()})
+        durable = {k: (int(v["auditTimeNs"]), category(v)) for k, v in accepted.items()}
+        self.seen.update(durable)
+        self.observe(durable.values())
         self.dirty = False
         if len(accepted) < len(fresh):
             # Keep durable progress but signal incomplete coverage for retry and alerting.
@@ -247,6 +269,7 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, KeyError, ValueError, RecursionError):
             self.send_error(400)
             return
+        self.server.journal.publish()
         self.send_response(200)
         self.end_headers()
         self.wfile.write(str(count).encode())

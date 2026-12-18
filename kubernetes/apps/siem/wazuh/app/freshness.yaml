@@ -1,0 +1,58 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-audit-freshness
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-audit-freshness
+      interval: 30s
+      rules:
+        # Never use an old textfile or join samples from different scrape targets.
+        - record: wazuh:audit_index_timestamp_seconds:fresh
+          expr: |
+            max by (signal) (
+              wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",signal=~"100101|100102"}
+              and on (job,namespace,pod,instance,signal)
+              wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify"}
+              and on (job,namespace,pod,instance)
+              (abs(time() - wazuh_audit_journal_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}) < 180)
+              and on (job,namespace,pod,instance)
+              (abs(time() - wazuh_audit_index_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}) < 180)
+              and on (job,namespace,pod,instance)
+              (up{namespace="siem",job="wazuh-notify"} == 1)
+            )
+          labels:
+            namespace: siem
+        - alert: WazuhAuditTelemetryUnavailable
+          expr: |
+            (count(wazuh:audit_index_timestamp_seconds:fresh{namespace="siem"}) or vector(0)) < 2
+          for: 3m
+          labels:
+            namespace: siem
+            component: wazuh-audit
+            severity: warning
+          annotations:
+            summary: Wazuh audit freshness cannot be verified
+            description: Check both audit probes, the wazuh-notify scrape and restricted index access. Missing data can hide stalled ingestion.
+        # Keep progress across receiver restarts even when rotation removes
+        # a quiet rule from both journal files. Ignore the last five minutes
+        # for indexing and leave an hour of margin in the 24h search.
+        - alert: WazuhAuditIndexBehind
+          expr: |
+            (
+              max by (signal) (
+                max_over_time(wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",signal=~"100101|100102"}[23h] offset 5m)
+              ) > time() - 82800
+            ) > on (signal) wazuh:audit_index_timestamp_seconds:fresh{namespace="siem"}
+          for: 3m
+          labels:
+            namespace: siem
+            component: wazuh-audit
+            severity: warning
+          annotations:
+            summary: 'Wazuh indexing is behind for Kubernetes rule {{ $labels.signal }}'
+            description: Check manager processing, Filebeat and indexer health. Compare the journal with indexed alerts before replaying from Loki.
