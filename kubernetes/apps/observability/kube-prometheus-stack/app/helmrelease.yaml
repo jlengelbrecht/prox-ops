@@ -40,6 +40,44 @@ spec:
     # Never evicted when a large model wakes (kubernetes/apps/kube-system/priorityclasses).
     prometheus-node-exporter:
       priorityClassName: homelab-critical
+    # Track completed VolSync runs across namespaces. The chart also grants
+    # CRD list/watch for discovery when custom resource state is enabled.
+    kube-state-metrics:
+      rbac:
+        extraRules:
+          - apiGroups: ["volsync.backube"]
+            resources: ["replicationsources"]
+            verbs: ["list", "watch"]
+      customResourceState:
+        enabled: true
+        config:
+          kind: CustomResourceStateMetrics
+          spec:
+            resources:
+              - groupVersionKind:
+                  group: volsync.backube
+                  version: v1alpha1
+                  kind: ReplicationSource
+                metricNamePrefix: kube_volsync
+                labelsFromPath:
+                  backup_namespace: [metadata, namespace]
+                  backup: [metadata, name]
+                  schedule: [spec, trigger, schedule]
+                metrics:
+                  - name: created_timestamp_seconds
+                    help: Creation time of the VolSync source, including before its first backup.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
+                  - name: last_success_timestamp_seconds
+                    help: Last successful sync completion reported by VolSync, zero before first success.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, lastSyncTime]
+                        nilIsZero: true
+
     # Prometheus configuration
     prometheus:
       enabled: true
