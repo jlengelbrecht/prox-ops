@@ -50,6 +50,24 @@
     <description>UniFi Network configuration modified</description>
     <group>unifi_config_change,</group>
   </rule>
+  <!-- Verify the routing hypotheses from incoming headers. Keep all other
+       542/543 titles on the generic rule at the same level. -->
+  <rule id="100243" level="3">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2">^542$</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|542\|(?i:Policy[- _]Based[ _]Routing[ _]Started)\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network policy-based routing started</description>
+    <group>unifi_policy_routing,</group>
+  </rule>
+  <rule id="100244" level="3">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2">^543$</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|543\|(?i:Policy[- _]Based[ _]Routing[ _]Stopped)\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network policy-based routing stopped</description>
+    <group>unifi_policy_routing,</group>
+  </rule>
   <rule id="100210" level="8">
     <if_sid>100201</if_sid>
     <field name="unifi.event_class" type="pcre2">^101$</field>

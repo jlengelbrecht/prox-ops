@@ -81,6 +81,7 @@ triage guidelines. Only rule 100211 pages. Containment remains manual.
 | 100213–100214, 100221–100225, 100231–100235 | Check device availability, switching loops and wireless health. Repeated AP alerts can be suppressed for 15 minutes per rule. |
 | 100240 | Review firewall block volume separately from intrusion detections. |
 | 100241–100242 | Check configuration changes against planned work and the console audit history. |
+| 100243–100244 | Check routing activity in Network before investigating unexpected transitions. |
 | 100201–100205 | Use ordinary console events and administrative access as context. |
 | 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
 | 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
@@ -258,7 +259,7 @@ addresses. The following consoles can trigger the custom CEF rules.
 
 | Sender | Expected source | Accepted CEF products | Base rules |
 | --- | --- | --- | --- |
-| UDM SE | `10.20.66.1` | UniFi Network, OS | 100201, 100202, 100203, 100240–100242 |
+| UDM SE | `10.20.66.1` | UniFi Network, OS | 100201, 100202, 100203, 100240–100244 |
 | UNVR Pro | `10.20.64.3` | UniFi Protect, OS | 100204, 100203 |
 | UNAS Pro 8 | `10.20.66.109` | UniFi Drive, OS | 100205, 100203 |
 
@@ -324,6 +325,8 @@ They add no fields or notifications. Use these filters in Threat Hunting.
 | `rule.id:100240` | 203, firewall block | 3 |
 | `rule.id:100241` | 545 with title `Config Created` | 5 |
 | `rule.id:100242` | 546 with title `Config Modified` | 5 |
+| `rule.id:100243` | 542 with title `Policy-Based Routing Started` | 3 |
+| `rule.id:100244` | 543 with title `Policy-Based Routing Stopped` | 3 |
 
 Count configuration events with `rule.groups:unifi_config_change`. The
 [Network examples](https://github.com/Halino/Wazuh-Unifi/blob/a053096f5ab9e98900b041cfd759899649bcde1c/tests/sample_logs.txt)
@@ -332,10 +335,15 @@ stay under 100201. The rules check titles in memory and omit the full message.
 After rollout, compare new counts with the corresponding console events.
 Historical alerts retain their original IDs. Only 100211 pages.
 
-For discovery, filter `rule.id:100201 AND data.unifi.event_class:(542 OR 543)`.
-Both remain at level 3. Verify each class independently against the gateway
-CEF header before assigning meaning. Similar counts do not establish a pair.
-Keep archives off and record only validated categories and counts.
+To verify routing, select a time range entirely after rollout. Compare
+`rule.id:100243` and `rule.id:100244` separately against the totals for
+`rule.groups:unifi_network AND data.unifi.event_class:542` and the same
+query for 543. Check residuals with
+`rule.id:100201 AND data.unifi.event_class:(542 OR 543)`. A matching
+header confirms only that specific event. The controller API reports
+routing activity without CEF IDs, so similar counts alone are inconclusive.
+The rules accept case and separator variants of the two fixed titles.
+Other titles remain under 100201 at level 3. Keep archives off.
 
 ### UniFi detections
 

@@ -284,7 +284,8 @@ exec framework/python/bin/python3 -
             marker.write_text(initial)
             for bad in [event(-600), event(120), event(rule="100212"), event(rule="100102"),
                         event(rule="100240", code="203"), event(rule="100241", code="545"),
-                        event(rule="100242", code="546"), event(decoder="other"), event(code="201")]:
+                        event(rule="100242", code="546"), event(rule="100243", code="542"),
+                        event(rule="100244", code="543"), event(decoder="other"), event(code="201")]:
                 record(bad)
             self.assertEqual(marker.read_text(), initial)
             record(event())

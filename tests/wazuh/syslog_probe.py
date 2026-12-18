@@ -33,15 +33,22 @@ context = [
     (203, "Blocked by Firewall", 4, "100240", 3),
     (545, "Config Created", 5, "100241", 5),
     (546, "Config Modified", 5, "100242", 5),
+    (542, "Policy-Based Routing Started", 1, "100243", 3),
+    (543, "Policy-Based Routing Stopped", 2, "100244", 3),
 ]
 security = [network(code, name, severity) for code, name, severity, _, _ in detections + context]
+prefixed_context = [
+    header + network(code, name if code not in (542, 543) else name.replace("-", " ").upper().replace(" ", "_"),
+                     severity, "11.1.61")
+    for code, name, severity, _, _ in context
+]
 # A title in the extension cannot override a different or legacy header.
 fallback = [
     network(545, "Admin Made Config Changes", 5, "9.3.33") +
     b" CEF:0|Ubiquiti|UniFi Network|11.1.61|545|Config Created|5|",
     header + network(546, "Config Created", 5) + b" |546|Config Modified|",
-    network(542, "Synthetic Started", 1),
-    header + network(543, "Synthetic", 2),
+    network(542, "Policy-Based Routing Stopped", 1) + b" |542|Policy-Based Routing Started|",
+    header + network(543, "Policy-Based Routing Stopped Later", 2),
 ]
 restart = (b"procd: Process '/usr/sbin/hostapd -P /var/run/hostapd/wifi0ap1.pid private-marker.cfg'"
            b" exited with status 256 - scheduling for restart (PID: 42)")
@@ -63,7 +70,7 @@ for source, messages in [
     ("127.0.0.10", [header + restart, header + driver_failure, ac_header + restart, ac_header + ac_driver, *security]),
     (gateway, [header + restart, device_header + driver_failure, *security, header + security[1],
                network(401, "WiFi Client Disconnected", 2), *fallback,
-               *(header + network(code, name, severity, "11.1.61") for code, name, severity, _, _ in context)]),
+               *prefixed_context]),
     (nvr, [*security, header + restart]),
     (nas, [*security, header + restart]),
     ("127.0.0.2", [other, console, protect, drive, login]),
@@ -91,6 +98,8 @@ for source, messages in [
         sender.bind((source, 0))
         for message in messages:
             sender.sendto(message, target)
+        # Pace batches to keep the loopback UDP buffer from dropping later AP fixtures.
+        time.sleep(0.02)
 
 expected = [
     *((gateway, rid, "Network", str(code), str(severity)) for code, _, severity, rid, _ in detections),
@@ -148,6 +157,7 @@ for line in path.read_text().splitlines():
     assert ("unifi_detection" in rule["groups"]) == (rule["id"] in levels)
     assert ("unifi_config_change" in rule["groups"]) == (rule["id"] in {"100241", "100242"})
     assert ("unifi_firewall_block" in rule["groups"]) == (rule["id"] == "100240")
+    assert ("unifi_policy_routing" in rule["groups"]) == (rule["id"] in {"100243", "100244"})
     data = alert["data"]["unifi"]
     product = data.get("product", "Network")
     decoder = "unifi-network-cef" if product == "Network" else "unifi-console-cef"
