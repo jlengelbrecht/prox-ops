@@ -21,6 +21,7 @@ patches:
         value: 2Gi
 
 resources:
+  - ../restore
   - ./ocirepository.yaml
   - ./openbao-ca.yaml
   - ./k8s-read.yaml
