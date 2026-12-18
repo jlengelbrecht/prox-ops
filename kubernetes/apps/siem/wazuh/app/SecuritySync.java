@@ -31,6 +31,22 @@ class SecuritySync {
         Files.writeString(dir.resolve(type + ".new.yml"), yaml.dump(document));
     }
 
+    static boolean reader(Map<String, Object> users, Map<String, Object> definitions,
+                          String name, String directory, String dls, List<String> fields) throws Exception {
+        String secret = Files.readString(Path.of("/run", directory, "password"));
+        if (!secret.matches("[A-Za-z0-9]{48}")) throw new IllegalArgumentException("Invalid reader key");
+        var scope = Map.of("index_patterns", List.of("wazuh-alerts-4.x-*"),
+                           "dls", dls, "fls", fields,
+                           "allowed_actions", List.of("indices:data/read/search*"));
+        definitions.put(name, Map.of("reserved", true, "index_permissions", List.of(scope)));
+        var existing = child(users, name);
+        String oldHash = existing == null ? null : (String) existing.get("hash");
+        boolean rotate = oldHash == null || !BcryptFunction.getInstanceFromHash(oldHash).check(secret, oldHash);
+        var user = Map.of("reserved", true, "opendistro_security_roles", List.of(name),
+                          "hash", rotate ? BcryptFunction.getInstance(12).hash(secret).getResult() : oldHash);
+        return !user.equals(users.put(name, user));
+    }
+
     @SuppressWarnings("unchecked")
     public static void main(String[] args) throws Exception {
         if (args[0].equals("prepare")) {
@@ -50,23 +66,19 @@ class SecuritySync {
         var admin = child(users, "admin");
         String hash = (String) admin.get("hash");
         // No cluster permissions, no writes, and no dashboard/manager login.
-        String reader = "mcp_audit_counts";
-        String secret = Files.readString(Path.of("/run/counts/password"));
-        if (!secret.matches("[A-Za-z0-9]{48}")) throw new IllegalArgumentException("Invalid reader key");
         var definitions = read(dir.resolve("roles.yml"));
-        var scope = Map.of("index_patterns", List.of("wazuh-alerts-4.x-*"),
-                           "dls", "{\"terms\":{\"rule.id\":[\"100101\",\"100102\"]}}",
-                           "fls", List.of("timestamp", "rule.id"),
-                           "allowed_actions", List.of("indices:data/read/search*"));
-        var role = Map.of("reserved", true, "index_permissions", List.of(scope));
-        if (!role.equals(definitions.put(reader, role))) update(dir, "roles", definitions);
-
-        var existing = child(users, reader);
-        String oldHash = existing == null ? null : (String) existing.get("hash");
-        boolean rotate = oldHash == null || !BcryptFunction.getInstanceFromHash(oldHash).check(secret, oldHash);
-        var user = Map.of("reserved", true, "opendistro_security_roles", List.of(reader),
-                          "hash", rotate ? BcryptFunction.getInstance(12).hash(secret).getResult() : oldHash);
-        boolean changed = !user.equals(users.put(reader, user));
+        var previous = new java.util.HashMap<>(definitions);
+        boolean changed = reader(users, definitions, "mcp_audit_counts", "counts",
+                "{\"terms\":{\"rule.id\":[\"100101\",\"100102\"]}}", List.of("timestamp", "rule.id"));
+        // The negative exists checks must be visible to DLS. Exclude documents
+        // containing either raw field before allowing access to any fields.
+        changed |= reader(users, definitions, "unifi_repeat_counts", "repeat", """
+                {"bool":{"filter":[{"term":{"location":"10.20.66.1"}},
+                  {"terms":{"rule.id":["100301","100317"]}}],
+                  "must_not":[{"exists":{"field":"full_log"}},{"exists":{"field":"previous_output"}}]}}
+                """, List.of("timestamp", "id", "rule.id", "location", "decoder.name",
+                        "data.unifi.ips_list", "data.unifi.event_class", "full_log", "previous_output"));
+        if (!previous.equals(definitions)) update(dir, "roles", definitions);
         if (!BcryptFunction.getInstanceFromHash(hash).check(password, hash)) {
             admin.put("hash", BcryptFunction.getInstance(12).hash(password).getResult());
             changed = true;

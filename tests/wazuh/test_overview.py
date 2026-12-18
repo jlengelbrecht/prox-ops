@@ -37,7 +37,7 @@ class Overview(unittest.TestCase):
         self.assertEqual(self.raw, subprocess.check_output([sys.executable, GENERATOR]))
         ids = {(o["type"], o["id"]) for o in self.objects}
         self.assertEqual(len(ids), len(self.objects))
-        self.assertEqual(len(ids), 12)
+        self.assertEqual(len(ids), 15)
         self.assertIn(("dashboard", PREFIX), ids)
         self.assertEqual(self.objects[0]["attributes"],
                          {"title": "wazuh-alerts-4.x-*", "timeFieldName": "timestamp"})
@@ -69,6 +69,21 @@ class Overview(unittest.TestCase):
                 for y in range(g["y"], g["y"] + g["h"]):
                     self.assertNotIn((x, y), cells)
                     cells.add((x, y))
+
+    def test_repeat_panels(self):
+        self.assertEqual(len(self.vis[10:]), 3)
+        for vis, (rid, suffix, window, limit) in zip(self.vis[10:], [
+                ("100317", "event_class:534", "24h", 2), ("100301", "ips_list:tor", "1h", 4),
+                ("100301", "ips_list:alien", "1h", 4)], strict=True):
+            q = json.loads(vis["kibanaSavedObjectMeta"]["searchSourceJSON"])["query"]["query"]
+            for part in ["rule.id:" + rid, "data.unifi." + suffix, 'location:"10.20.66.1"',
+                         "timestamp:[now-" + window + " TO now}", "NOT _exists_:full_log",
+                         "NOT _exists_:previous_output"]:
+                self.assertIn(part, q)
+            state = json.loads(vis["visState"])
+            metric, = state["aggs"]
+            self.assertEqual((metric["type"], metric["params"]["field"]), ("cardinality", "id"))
+            self.assertEqual(state["params"]["metric"]["colorsRange"][1]["from"], limit)
 
     def test_filters_and_links(self):
         defined = set()

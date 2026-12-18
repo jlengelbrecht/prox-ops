@@ -1,0 +1,73 @@
+---
+rule_files: [correlation-rules.yaml]
+evaluation_interval: 30s
+tests:
+  - name: independent lists, below threshold, sustained crossing, hold, recovery, then stale data
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '1x20'
+      - series: 'wazuh_unifi_repeat_last_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0+60x10 600x10'
+      - series: 'wazuh_unifi_repeat_missing_ids{namespace="siem",job="wazuh-notify",signal="radius_24h"}'
+        values: '0x20'
+      - series: 'wazuh_unifi_repeat_missing_ids{namespace="siem",job="wazuh-notify",signal="tor_1h"}'
+        values: '0x20'
+      - series: 'wazuh_unifi_repeat_missing_ids{namespace="siem",job="wazuh-notify",signal="alien_1h"}'
+        values: '0x20'
+      - series: 'wazuh_unifi_repeat_distinct{namespace="siem",job="wazuh-notify",signal="radius_24h"}'
+        values: '1 2 2 0x17'
+      - series: 'wazuh_unifi_repeat_distinct{namespace="siem",job="wazuh-notify",signal="tor_1h"}'
+        values: '3 4 4 0x17'
+      - series: 'wazuh_unifi_repeat_distinct{namespace="siem",job="wazuh-notify",signal="alien_1h"}'
+        values: '3x20'
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 0m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 1m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="WazuhUniFiSlowRadiusRepeated",signal="radius_24h",pager="true",alertstate="firing"})
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertname="WazuhUniFiIPSChecksumRepeated",signal="tor_1h",pager="true",alertstate="firing"})
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{signal="alien_1h"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 7m
+        exp_samples: [{labels: '{}', value: 2}]
+      - expr: ALERTS
+        eval_time: 9m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="WazuhUniFiCorrelationUnavailable",severity="warning",pager="",alertstate="firing"})
+        eval_time: 16m
+        exp_samples: [{labels: '{}', value: 1}]
+  - name: missing ID suppresses just the affected list
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '1x5'
+      - series: 'wazuh_unifi_repeat_last_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0+60x5'
+      - series: 'wazuh_unifi_repeat_missing_ids{namespace="siem",job="wazuh-notify",signal="tor_1h"}'
+        values: '1x5'
+      - series: 'wazuh_unifi_repeat_missing_ids{namespace="siem",job="wazuh-notify",signal="alien_1h"}'
+        values: '0x5'
+      - series: 'wazuh_unifi_repeat_distinct{namespace="siem",job="wazuh-notify",signal="tor_1h"}'
+        values: '5x5'
+      - series: 'wazuh_unifi_repeat_distinct{namespace="siem",job="wazuh-notify",signal="alien_1h"}'
+        values: '4x5'
+    promql_expr_test:
+      - expr: ALERTS{signal="tor_1h"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="WazuhUniFiIPSChecksumRepeated",signal="alien_1h",alertstate="firing"})
+        eval_time: 4m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertname="WazuhUniFiCorrelationUnavailable",alertstate="firing"})
+        eval_time: 4m
+        exp_samples: [{labels: '{}', value: 1}]
