@@ -337,7 +337,9 @@ They add no fields or notifications. Use these filters in Threat Hunting.
 | `rule.id:100243` | 542 with title `Policy-Based Routing Started` | 3 |
 | `rule.id:100244` | 543 with title `Policy-Based Routing Stopped` | 3 |
 
-Count configuration events with `rule.groups:unifi_config_change`. The
+Count Network configuration events with
+`rule.groups:unifi_config_change AND rule.groups:unifi_network`.
+The `unifi_config_change` group alone also includes UniFi OS changes. The
 [Network examples](https://github.com/Halino/Wazuh-Unifi/blob/a053096f5ab9e98900b041cfd759899649bcde1c/tests/sample_logs.txt)
 include an older general change under 545. Unknown titles for 545 and 546
 stay under 100201. The rules check titles in memory and omit the full message.

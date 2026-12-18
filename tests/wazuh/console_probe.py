@@ -69,7 +69,9 @@ for host, model in models.items():
 
 for prefix in ("", header, header + "NVR Pro ", "lab UNVR Pro "):
     for signal in protect_signals:
-        emit(nvr, "Protect", *signal, severity=7, prefix=prefix)
+        # Distinguish the two class 2161 cases in the per-severity counters.
+        severity = 4 if signal[1] == "smartAudioDetect" else 7
+        emit(nvr, "Protect", *signal, severity=severity, prefix=prefix)
     emit(nvr, "Protect", 2161, "smartDetectTamper", 100216, 9, 8, prefix)
     emit(nvr, "Protect", 2103, "deviceConnected", 100216, 9, 9, prefix)
     emit(nvr, "Protect", 2161, "smartDetectZone", 100204, prefix=prefix,
