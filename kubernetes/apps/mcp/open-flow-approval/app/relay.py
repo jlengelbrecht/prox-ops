@@ -545,14 +545,13 @@ def expired_unifi_result(access):
         rows = db.execute("""
             SELECT id, message_id, deadline FROM discord_access_windows
             WHERE spec_hash=? AND decision='pending' AND closed=1 AND expires_at IS NULL
-              AND deadline BETWEEN ? AND ? LIMIT 2
+              AND deadline BETWEEN ? AND ?
         """, (access.fingerprint, _DIAGNOSTIC_DEADLINE - 60, _DIAGNOSTIC_DEADLINE + 60)).fetchall()
-    if len(rows) != 1:
+    matches = [candidate for candidate in rows if uuid4(candidate["id"])
+               and hashlib.sha256(candidate["id"][-6:].encode()).hexdigest() == _DIAGNOSTIC_SUFFIX]
+    if len(matches) != 1 or not snowflake(matches[0]["message_id"]):
         return "unavailable"
-    row = dict(rows[0], scope=access.scope)
-    if (not uuid4(row["id"]) or not snowflake(row["message_id"])
-            or hashlib.sha256(row["id"][-6:].encode()).hexdigest() != _DIAGNOSTIC_SUFFIX):
-        return "unavailable"
+    row = dict(matches[0], scope=access.scope)
     poll = access.poll
     message = poll.discord("GET", f"/messages/{row['message_id']}")
     choices = poll.validate(row, message)

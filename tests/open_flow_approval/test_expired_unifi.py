@@ -1,4 +1,5 @@
 import hashlib
+import uuid
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -44,6 +45,26 @@ class ExpiredUniFi(TestCase):
         self.assertEqual(relay.expired_unifi_result(self.fx.timed), "unavailable")
         with self.fx.store.connect() as db:
             db.execute("UPDATE discord_access_windows SET closed=0")
+        self.assertEqual(relay.expired_unifi_result(self.access), "unavailable")
+        self.api.assert_not_called()
+
+    def test_same_window_filters_before_checking_uniqueness(self):
+        # Force distinct UUIDs with different, then identical, suffixes.
+        target = self.fx.id
+        other = str(uuid.UUID(int=uuid.UUID(target).int ^ 1))
+        same_suffix = str(uuid.UUID(int=uuid.UUID(target).int ^ (1 << 100)))
+
+        def add_closed(request_id, message_id):
+            with self.fx.store.connect() as db:
+                db.execute("""
+                    INSERT INTO discord_access_windows(id,idem,spec_hash,deadline,message_id,closed)
+                    VALUES (?,?,?,?,?,1)
+                """, (request_id, str(uuid.uuid4()), self.access.fingerprint, self.row["deadline"], message_id))
+
+        add_closed(other, "100000000000000010")
+        self.assertEqual(relay.expired_unifi_result(self.access), "empty")
+        self.api.reset_mock()
+        add_closed(same_suffix, "100000000000000011")
         self.assertEqual(relay.expired_unifi_result(self.access), "unavailable")
         self.api.assert_not_called()
 
