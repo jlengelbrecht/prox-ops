@@ -9,21 +9,24 @@ provided by the backup. Use only a trusted backup.
 1. Confirm the latest successful backup timestamp and byte count from the
    encrypt step. In app/restore/job.yaml pin that exact subPath and
    EXPECTED_BYTES. Check the image digests, database major version, NFS
-   allowlist, scratch limits and worker readiness. Both Jobs must select
+   allowlist, scratch limits and worker readiness. All Jobs must select
    the same worker. Confirm no prior drill resources exist. Keep clear of
    the next backup and retention run.
 2. In a reviewed PR add `- ./authentik-restore/ks.yaml` to the parent
    kustomization.yaml. Leave app/restore excluded. Expect only the Flux
-   Kustomization, Cilium deny policy and an idle preflight Job with no
-   volumes or token. Confirm the live policy selects the preflight pod
-   and denies all ingress and egress. Check the pod's CiliumEndpoint is
-   ready and enforcing policy in both directions on the selected worker.
-   Flux Ready alone is insufficient. Stop and clean up if unverified.
+   Kustomization, Cilium deny policy and two probes with no volumes or
+   token. Confirm the policy selects the preflight pod and denies all
+   ingress and egress. Require three timed-out DNS lookups on that pod,
+   bracketed by successful control lookups on the same worker, and a
+   completed control Job. Compare the fixed epoch markers. This tests
+   outbound DNS. Check ingress by inspecting the rendered policy. No
+   inbound listener is started. Stop and clean up if unverified.
 3. Only after that check, add `- ./restore` under resources in
-   app/kustomization.yaml in a second reviewed PR. Recheck enforcement
-   before merging while the preflight pod is running (25 minutes). Stop
+   app/kustomization.yaml in a second reviewed PR. Recheck the policy
+   before merging while the preflight pod is running (about 24 minutes). Stop
    if the worker, Cilium agent or policy changed. Expect only a static
    read-only Retain PV and claim, script ConfigMap and restore Job.
+   The restore pod repeats the negative DNS check before decryption.
    The kubelet mounts the export. Only stage sees the pinned file. Only
    decrypt sees the key. The verifier sees the dump read-only and runs
    a socket-only database on memory-backed temporary storage.

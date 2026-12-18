@@ -31,6 +31,12 @@ spec:
             - -ec
             - |
               exec 2>/dev/null
+              # Stop before key access if the new pod can resolve cluster DNS.
+              start=$(date +%s)
+              if nslookup -type=a kubernetes.default.svc.cluster.local. >/dev/null 2>&1; then
+                exit 1
+              fi
+              test "$(( $(date +%s) - start ))" -ge 3
               umask 077
               test "$(stat -c %s /tmp/input.sops)" = "$EXPECTED_BYTES"
               cp /tmp/input.sops /encrypted/input.sops
