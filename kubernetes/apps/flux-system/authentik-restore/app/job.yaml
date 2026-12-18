@@ -1,0 +1,152 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: authentik-restore-drill
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: authentik-restore-drill
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [k8s-work-1, k8s-work-5, k8s-work-7]
+      initContainers:
+        - name: stage
+          image: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              exec 2>/dev/null
+              umask 077
+              test "$(stat -c %s /tmp/input.sops)" = "$EXPECTED_BYTES"
+              cp /tmp/input.sops /encrypted/input.sops
+              test "$(stat -c %s /encrypted/input.sops)" = "$EXPECTED_BYTES"
+              echo 'stage passed'
+          env:
+            - name: EXPECTED_BYTES
+              value: "41426189"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 192Mi
+          volumeMounts:
+            - name: backup
+              mountPath: /tmp/input.sops
+              subPath: authentik/authentik-20261218T081707Z.dump.sops
+              readOnly: true
+            - name: encrypted
+              mountPath: /encrypted
+        - name: decrypt
+          image: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              exec 2>/dev/null
+              umask 027
+              sops decrypt --input-type json --output-type binary /encrypted/input.sops >/dump/authentik.dump
+              test -s /dump/authentik.dump
+              chmod 0440 /dump/authentik.dump
+              echo 'decrypt passed'
+          env:
+            - name: SOPS_AGE_KEY_FILE
+              value: /keys/age.agekey
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: encrypted
+              mountPath: /encrypted
+              readOnly: true
+            - name: key
+              mountPath: /keys
+              readOnly: true
+            - name: dump
+              mountPath: /dump
+      containers:
+        - name: verify
+          image: docker.io/library/postgres:18.6-trixie@sha256:bd5dfa494a5a259704365813dbfa5fa6b3e69be7348d43b547f540c730478583
+          command: [/bin/sh, /checks/verify.sh]
+          securityContext:
+            runAsUser: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 3Gi
+          volumeMounts:
+            - name: dump
+              mountPath: /dump
+              readOnly: true
+            - name: checks
+              mountPath: /checks
+              readOnly: true
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: backup
+          persistentVolumeClaim:
+            claimName: authentik-restore-drill-nfs
+            readOnly: true
+        - name: key
+          secret:
+            secretName: sops-age
+            defaultMode: 0440
+            items:
+              - key: age.agekey
+                path: age.agekey
+        - name: checks
+          configMap:
+            name: authentik-restore-drill
+        - name: encrypted
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+        - name: dump
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
