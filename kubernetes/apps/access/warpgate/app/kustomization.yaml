@@ -19,11 +19,6 @@ patches:
       - op: replace
         path: /spec/restic/moverResources/limits/memory
         value: 2Gi
-      # VolSync records this marker in status after a successful run.
-      # Remove it after recovery. Plain restic unlock only removes stale locks.
-      - op: add
-        path: /spec/restic/unlock
-        value: warpgate-20261218-oom-recovery
 
 resources:
   - ./ocirepository.yaml
