@@ -27,9 +27,10 @@ tests:
       - expr: count(ALERTS{alertname="VolSyncBackupStale",severity="critical",namespace="access",backup="warpgate",pager="true",alertstate="firing"})
         eval_time: 24h1m
         exp_samples: [{labels: "{}", value: 1}]
-      - expr: ALERTS{severity="warning",alertstate="firing"}
+      # Alertmanager inhibits this warning while the page is firing.
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",severity="warning",alertstate="firing"})
         eval_time: 24h1m
-        exp_samples: []
+        exp_samples: [{labels: "{}", value: 1}]
       - expr: ALERTS{alertstate="firing"}
         eval_time: 24h2m
         exp_samples: []

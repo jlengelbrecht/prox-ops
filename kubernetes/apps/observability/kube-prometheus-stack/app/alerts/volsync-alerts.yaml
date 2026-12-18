@@ -61,7 +61,7 @@ spec:
             or (time() - volsync:backup_reference_seconds{schedule="0 3 * * *"}) / 86400
 
         - alert: VolSyncBackupOverdue
-          expr: volsync:backup_age_intervals >= 2 and volsync:backup_age_intervals < 4
+          expr: volsync:backup_age_intervals >= 2
           labels:
             severity: warning
             component: volsync
