@@ -38,8 +38,7 @@ spec:
       # The image runs as UID/GID 1000 and the files are owned by it.
       VOLSYNC_UID: "1000"
       VOLSYNC_GID: "1000"
-      # Temporary recovery cadence. Restore six hours after a fresh snapshot.
-      VOLSYNC_SCHEDULE: "0,30 * * * *"
+      VOLSYNC_SCHEDULE: "0 */6 * * *"
       # Restic exhausted its 1Gi cache while saving snapshots. Keep this
       # override after expansion because the cache PVC cannot shrink.
       VOLSYNC_CACHE_CAPACITY: "10Gi"
