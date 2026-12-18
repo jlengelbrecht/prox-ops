@@ -20,7 +20,7 @@ spec:
           labels:
             backup_namespace: access
             backup: warpgate
-            schedule: "0 */6 * * *"
+            schedule: "0,30 * * * *"
         - record: volsync:backup_expected_seconds
           expr: vector(time())
           labels:
