@@ -4,4 +4,4 @@ kind: Kustomization
 resources:
   - policy.yaml
   - preflight.yaml
-  # Add ./restore only after verifying the policy on the preflight endpoint.
+  - ./restore
