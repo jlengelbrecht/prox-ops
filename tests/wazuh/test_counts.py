@@ -113,16 +113,37 @@ class Counts(unittest.TestCase):
         server.finish_request(socket, ("127.0.0.1", 1234))
         server.RequestHandlerClass.assert_called_once_with(client, ("127.0.0.1", 1234), server)
 
-    def test_real_tool_inventory(self):
+    def test_real_tool_inventory_and_counts(self):
         # Check each image update against the actual MCP server with no external network.
         pod = render(APP)["Deployment", "wazuh-read-mcp"]["template"]["spec"]
         gen = pod["containers"][0]
         env = [arg for e in gen["env"] for arg in ("-e", f"{e['name']}={e['value']}")]
         script = """
+import json
+import sys
+import threading
+from contextlib import ExitStack
+from http.server import HTTPServer
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
 from wazuh_mcp_server.server import app
 
-with TestClient(app, base_url="http://127.0.0.1:3000") as client:
+sys.path.insert(0, "/probe")
+import counts
+
+# Use the real adapter over loopback. Substitute only the indexer response.
+sample = {"hits": {"total": {"value": 5, "relation": "eq"}},
+          "aggregations": {"by_rule": {"buckets": [
+              {"key": "100101", "doc_count": 3}, {"key": "100102", "doc_count": 2}]}}}
+with (
+    HTTPServer(("127.0.0.1", 9200), counts.Handler) as server,
+    patch.object(counts, "search", return_value=sample) as search,
+    TestClient(app, base_url="http://127.0.0.1:3000") as client,
+    ExitStack() as cleanup,
+):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cleanup.callback(server.shutdown)
     headers = {"Accept": "application/json, text/event-stream"}
     def call(method, params):
         body = {"jsonrpc": "2.0", "method": method, "params": params}
@@ -141,10 +162,23 @@ with TestClient(app, base_url="http://127.0.0.1:3000") as client:
     tools = call("tools/list", {})["tools"]
     assert [t["name"] for t in tools] == ["get_alerts_aggregated"]
     assert tools[0]["annotations"]["readOnlyHint"] is True
+    for args, window in [({"timestamp_start": "now-15m"}, "now-15m"), ({}, "now-24h")]:
+        result = call("tools/call", {"name": "get_alerts_aggregated", "arguments": args})
+        assert not result.get("isError"), result
+        text = result["content"][0]["text"]
+        data = json.loads(text[text.index("{"):])
+        assert data["total_alerts"] == 5
+        assert {r["rule_id"]: r["count"] for r in data["top_rules"]} == {"100101": 3, "100102": 2}
+        assert not data["by_level"] and not data["top_agents"]
+        search.assert_called_once()
+        filters = search.call_args.args[0]["query"]["bool"]["filter"]
+        assert filters[0] == {"range": {"timestamp": {"gte": window, "lte": "now"}}}
+        search.reset_mock()
     refusal = call("tools/call", {"name": "get_wazuh_alerts", "arguments": {}})
     assert refusal["isError"] is True
     assert "Tool 'get_wazuh_alerts' is disabled on this server" in refusal["content"][0]["text"]
 """
         subprocess.run(["podman", "run", "--rm", "-i", "--network", "none", "--cap-drop", "ALL",
-                        "--security-opt", "no-new-privileges", "--read-only", *env, gen["image"], "python", "-"],
+                        "--security-opt", "no-new-privileges", "--read-only",
+                        "-v", f"{APP}/counts.py:/probe/counts.py:ro", *env, gen["image"], "python", "-"],
                        input=script, text=True, check=True, timeout=90)

@@ -150,6 +150,7 @@ jobs:
           tar -xzf "$work/kustomize.tar.gz" -C "$work" kustomize
           python3 -m venv "$work/venv"
           "$work/venv/bin/pip" install PyYAML==6.0.3
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_counts.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_pilot.py -v
 
       - name: Test the diff comment builder
