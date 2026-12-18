@@ -1,0 +1,119 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openbao-restore-drill
+  namespace: openbao
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openbao-restore-drill
+    spec:
+      restartPolicy: Never
+      serviceAccountName: openbao-restore-drill
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-work-1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: stage
+          image: ghcr.io/jlengelbrecht/openbao-hsm:main@sha256:36795275411dbc244dd8386616ac88c8f945e866183f279568ec0f56148a852e
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              /bin/sh /openbao/userconfig/yubihsm/probe.sh
+              exec /bin/sh /checks/stage.sh
+          env:
+            - name: EXPECTED_BYTES
+              value: "107038"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: network
+              mountPath: /openbao/userconfig/yubihsm
+              readOnly: true
+            - name: checks
+              mountPath: /checks
+              readOnly: true
+            - name: backup
+              mountPath: /input/backup.snap
+              subPath: openbao/openbao-20261218T084702Z.snap
+              readOnly: true
+            - name: snapshot
+              mountPath: /snapshot
+      containers:
+        - name: verify
+          image: ghcr.io/jlengelbrecht/openbao-hsm:main@sha256:36795275411dbc244dd8386616ac88c8f945e866183f279568ec0f56148a852e
+          command: [/bin/sh, /checks/verify.sh]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: network
+              mountPath: /openbao/userconfig/yubihsm
+              readOnly: true
+            - name: checks
+              mountPath: /checks
+              readOnly: true
+            - name: snapshot
+              mountPath: /snapshot
+              readOnly: true
+            - name: work
+              mountPath: /work
+            - name: pin
+              mountPath: /openbao/userconfig/openbao-hsm-pin
+              readOnly: true
+      volumes:
+        - name: backup
+          persistentVolumeClaim:
+            claimName: openbao-backup-nfs
+            readOnly: true
+        - name: network
+          configMap:
+            name: openbao-drill-network
+        - name: checks
+          configMap:
+            name: openbao-drill-verifier
+        - name: pin
+          secret:
+            secretName: openbao-hsm-pin
+            defaultMode: 0440
+            items:
+              - key: pin
+                path: pin
+        - name: snapshot
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi

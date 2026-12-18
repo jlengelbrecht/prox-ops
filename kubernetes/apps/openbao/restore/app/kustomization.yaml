@@ -1,0 +1,13 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - policy.yaml
+  - preflight.yaml
+  # Include ./restore only after verifying preflight on the selected worker.
+configMapGenerator:
+  - name: openbao-drill-network
+    namespace: openbao
+    files:
+      - probe.sh
+      - yubihsm_pkcs11.conf
