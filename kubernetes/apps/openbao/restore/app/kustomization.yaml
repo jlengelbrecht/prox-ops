@@ -4,7 +4,7 @@ kind: Kustomization
 resources:
   - policy.yaml
   - preflight.yaml
-  # Include ./restore only after verifying preflight on the selected worker.
+  - ./restore
 configMapGenerator:
   - name: openbao-drill-network
     namespace: openbao
