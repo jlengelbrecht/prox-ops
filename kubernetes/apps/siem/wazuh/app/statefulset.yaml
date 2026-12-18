@@ -4,7 +4,7 @@ kind: StatefulSet
 metadata:
   name: wazuh-core
   annotations:
-    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp,wazuh-audit-server,wazuh-counts-server,wazuh-counts
+    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp,wazuh-audit-server,wazuh-counts-server,wazuh-counts,wazuh-repeat
 spec:
   serviceName: wazuh
   replicas: 1
@@ -43,6 +43,7 @@ spec:
             - {name: index, mountPath: /var/lib/wazuh-indexer}
             - {name: config, mountPath: /run/config, readOnly: true}
             - {name: counts, mountPath: /run/counts, readOnly: true}
+            - {name: repeat-password, mountPath: /run/repeat, readOnly: true}
             - {name: admin, mountPath: /run/admin, readOnly: true}
             - {name: sync-tls, mountPath: /run/sync, readOnly: true}
             - {name: idp, mountPath: /run/idp, readOnly: true}
@@ -253,12 +254,31 @@ spec:
             - {name: counts-code, mountPath: /app, readOnly: true}
             - {name: counts, mountPath: /run/counts, readOnly: true}
             - {name: counts-tls, mountPath: /tls, readOnly: true}
+        - name: unifi-repeat
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: [python, -IB, /app/correlation.py]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: repeat-code, mountPath: /app, readOnly: true}
+            - {name: repeat-password, mountPath: /run/repeat, readOnly: true}
+            - {name: ca, mountPath: /tls, readOnly: true}
+            - {name: repeat-signals, mountPath: /repeat}
         - name: notify
           image: quay.io/prometheus/node-exporter:v1.10.2@sha256:337ff1d356b68d39cef853e8c6345de11ce7556bb34cda8bd205bcf2ed30b565
           args:
             - --collector.disable-defaults
             - --collector.textfile
             - --collector.textfile.directory=/signals
+            - --collector.textfile.directory=/repeat
             - --web.disable-exporter-metrics
             - --web.listen-address=:9108
             - --web.config.file=/run/notify-web.yaml
@@ -272,8 +292,15 @@ spec:
           volumeMounts:
             - {name: config, subPath: notify-web.yaml, mountPath: /run/notify-web.yaml, readOnly: true}
             - {name: state, subPath: notify, mountPath: /signals, readOnly: true}
+            - {name: repeat-signals, mountPath: /repeat, readOnly: true}
             - {name: notify-tls, mountPath: /tls, readOnly: true}
       volumes:
+        - name: repeat-signals
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: repeat-password
+          secret: {secretName: wazuh-repeat, defaultMode: 0440}
+        - name: repeat-code
+          configMap: {name: wazuh-repeat-code}
         - name: notify-tls
           secret: {secretName: wazuh-notify-server, defaultMode: 0440}
         - name: counts-code

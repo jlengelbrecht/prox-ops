@@ -15,6 +15,11 @@ CARDS = (
     ("denials", "API denials", ("100101",), "Kubernetes · 401 / 403"),
     ("bindings", "Binding requests", ("100102",), "RBAC · accepted"),
 )
+REPEATS = (
+    ("radius", "Slow RADIUS · 24h", "100317", "unifi-network-cef", "24h", "event_class:534", 2),
+    ("tor", "Tor IPS checksum failures · 1h", "100301", "unifi-gateway-ips", "1h", "ips_list:tor", 4),
+    ("alien", "Alien IPS checksum failures · 1h", "100301", "unifi-gateway-ips", "1h", "ips_list:alien", 4),
+)
 INDEX_REF = "kibanaSavedObjectMeta.searchSourceJSON.index"
 
 
@@ -26,9 +31,9 @@ def expression(ids):
     return "rule.id:(" + " OR ".join(ids) + ")"
 
 
-def search(ids=()):
-    source = {"query": {"language": "lucene", "query": expression(ids) if ids else ""}, "filter": []}
-    if ids:
+def search(ids=(), query=None):
+    source = {"query": {"language": "lucene", "query": query or (expression(ids) if ids else "")}, "filter": []}
+    if ids or query:
         source["indexRefName"] = INDEX_REF
     return {"searchSourceJSON": compact(source)}
 
@@ -56,16 +61,16 @@ def build():
                 "attributes": {"title": "wazuh-alerts-4.x-*", "timeFieldName": "timestamp"}}]
     panels, refs = [], []
 
-    def panel(key, title, box, kind, params, aggs=(), ids=()):
+    def panel(key, title, box, kind, params, aggs=(), ids=(), query=None):
         x, y, w, h = box
         oid = DASHBOARD + "-" + key
         ref = "panel_" + key
         vis = {"title": title, "type": kind, "params": params, "aggs": aggs}
         attrs = {"title": "Homelab · " + title, "visState": compact(vis), "uiStateJSON": "{}",
-                 "kibanaSavedObjectMeta": search(ids)}
+                 "kibanaSavedObjectMeta": search(ids, query)}
         objects.append({"type": "visualization", "id": oid, "attributes": attrs,
                         "migrationVersion": {"visualization": "7.10.0"},
-                        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": PATTERN}] if ids else []})
+                        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": PATTERN}] if ids or query else []})
         refs.append({"name": ref, "type": "visualization", "id": oid})
         panels.append({"panelIndex": key, "panelRefName": ref, "version": "2.19.0",
                        "gridData": {"x": x, "y": y, "w": w, "h": h, "i": key},
@@ -105,6 +110,19 @@ def build():
     ])
     panel("investigate", "Investigate in Discover · last 24 hours", (27, 17, 21, 15),
           "markdown", {"markdown": notes, "fontSize": 13, "openLinksInNewTab": True})
+    for i, (key, name, rid, decoder, window, condition, limit) in enumerate(REPEATS):
+        query = (f'rule.id:{rid} AND location:"10.20.66.1" AND decoder.name:"{decoder}" '
+                 f'AND data.unifi.{condition} AND timestamp:[now-{window} TO now}} '
+                 'AND NOT _exists_:full_log AND NOT _exists_:previous_output')
+        params = {"addTooltip": True, "addLegend": False, "type": "metric",
+                  "metric": {"labels": {"show": True}, "style": {"fontSize": 32},
+                             "percentageMode": False, "useRanges": True, "metricColorMode": "Labels",
+                             "colorSchema": "Green to Red",
+                             "colorsRange": [{"from": 0, "to": limit}, {"from": limit, "to": 1e9}]}}
+        panel(key, name, (16*i, 32, 16, 7), "metric", params,
+              [agg(1, "cardinality", field="id", customLabel=f"Distinct alerts · warn at {limit}")],
+              query=query)
+
     objects.append({"type": "dashboard", "id": DASHBOARD, "references": refs,
                     "migrationVersion": {"dashboard": "7.9.3"},
                     "attributes": {"title": TITLE, "description": "Indexed alerts for selected UniFi and Kubernetes rules",

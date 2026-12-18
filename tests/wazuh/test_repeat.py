@@ -8,7 +8,7 @@ import unittest
 import yaml
 
 SIEM = Path(__file__).resolve().parents[2] / "kubernetes/apps/siem"
-QUERY = SIEM / "overview/unifi-repeat.http"
+QUERY = SIEM / "wazuh/app/unifi-repeat.http"
 PODMAN = ["podman", "run", "--rm", "--network=none", "--cap-drop=ALL",
           "--security-opt=no-new-privileges"]
 START = """

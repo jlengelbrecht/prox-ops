@@ -11,6 +11,7 @@ resources:
   - statefulset.yaml
   - audit-feed.yaml
   - notifications.yaml
+  - correlation.yaml
   - mcp.yaml
 configMapGenerator:
   - name: wazuh-config
@@ -37,3 +38,5 @@ configMapGenerator:
     files: [counts.py]
   - name: wazuh-mcp-envoy
     files: [mcp-envoy.yaml]
+  - name: wazuh-repeat-code
+    files: [correlation.py, unifi-repeat.http]

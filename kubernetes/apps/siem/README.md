@@ -137,6 +137,45 @@ Check related blocked events (100212) and affected devices before responding.
   the rule and receiver together. Removing the receiver alone would re-enable
   the generic pager routes. The core restarts and retains its volumes.
 
+### UniFi correlation
+
+Once per minute, the `unifi-repeat` sidecar runs the fixed
+[aggregate search](wazuh/app/unifi-repeat.http) against the loopback
+indexer using the pod CA and a generated, separate read-only identity.
+It can search only UniFi rules 100317 and 100301 from the gateway.
+Document security excludes indexed raw log and previous output fields.
+The field allowlist includes those two paths so the exclusion can operate.
+The existing MCP account still sees only Kubernetes audit counts.
+No new port, outbound connection or service account token is required.
+
+The worker atomically publishes three counts of distinct manager IDs,
+missing ID counts and a success timestamp in a separate memory volume.
+The existing mTLS exporter reads both directories. Only the threat
+file contributes to its original heartbeat. Partial responses and query
+errors never publish zeros. A missing ID suppresses that signal. Check
+`wazuh:unifi_repeat_distinct:fresh{namespace="siem"}` for three fresh
+series. After three minutes without a successful sample counts go stale.
+Three minutes of incomplete coverage raises a Discord warning, including
+when the exporter is absent. Check scrape health and `unifi-repeat`
+before interpreting silence. A successful search cannot prove UDP delivery.
+
+Two distinct delays in 24 hours or four checksum failures for a single
+list in an hour trigger separate warning alerts after one minute.
+They stay active for five minutes after the condition clears to absorb
+brief interruptions. Alertmanager sends both to Discord and priority-1
+Pushover via the existing pager and warning routes. Pushover repeats
+every two hours while active. A cleared message can mean the window
+expired or telemetry went missing. Verify recovery in UniFi.
+Compare with the [overview cards](overview/README.md#repeated-unifi-warnings)
+using the default filters. No automatic blocking is performed.
+
+For urgent suppression, silence only `WazuhUniFiSlowRadiusRepeated`
+or `WazuhUniFiIPSChecksumRepeated` with an expiry. A Flux revert
+restarts the core. The indexer persists users independently of Git.
+Before pruning the generated secret on permanent removal, retire the
+specific `unifi_repeat_counts` account and role through the offline sync
+and verify denial. Remove the three dashboard panels separately.
+
 ### Compare indexed documents with distinct audit requests
 
 The counts connector returns indexed documents for two rules. To check
@@ -676,10 +715,11 @@ rule engine and synthetic input. Check the alert expressions using
 
 ```sh
 work=$(mktemp -d)
-cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml "$work/"
+cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml "$work/"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/notifications.yaml > "$work/notify-rules.yaml"
-(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml)
+yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/correlation.yaml > "$work/correlation-rules.yaml"
+(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml)
 ```
 
 ```sh

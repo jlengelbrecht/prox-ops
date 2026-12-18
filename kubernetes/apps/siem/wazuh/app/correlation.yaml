@@ -1,0 +1,65 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-unifi-repeat
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-unifi-repeat
+      interval: 30s
+      rules:
+        # Only count a fresh sample from the same exporter and pod.
+        - record: wazuh:unifi_repeat_distinct:fresh
+          expr: |
+            max by (signal) (
+              wazuh_unifi_repeat_distinct{namespace="siem",job="wazuh-notify"}
+              and on (job,namespace,pod,instance,signal)
+              (wazuh_unifi_repeat_missing_ids{namespace="siem",job="wazuh-notify"} == 0)
+              and on (job,namespace,pod,instance)
+              (abs(time() - wazuh_unifi_repeat_last_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}) < 180)
+              and on (job,namespace,pod,instance)
+              (up{namespace="siem",job="wazuh-notify"} == 1)
+            )
+          labels:
+            namespace: siem
+        - alert: WazuhUniFiSlowRadiusRepeated
+          expr: wazuh:unifi_repeat_distinct:fresh{namespace="siem",signal="radius_24h"} >= 2
+          for: 1m
+          keep_firing_for: 5m
+          labels:
+            namespace: siem
+            component: wazuh-unifi-repeat
+            severity: warning
+            pager: "true"
+          annotations:
+            summary: "UniFi reported recurring slow RADIUS authentication"
+            description: "At least two distinct delay alerts in 24 hours. A delay alone does not establish a login failure."
+            action: "Review rule 100317 and compare event times with AP and RADIUS health. https://wazuh.homelab0.org/app/dashboards#/view/homelab-security-overview-v1"
+        - alert: WazuhUniFiIPSChecksumRepeated
+          expr: wazuh:unifi_repeat_distinct:fresh{namespace="siem",signal=~"tor_1h|alien_1h"} >= 4
+          for: 1m
+          keep_firing_for: 5m
+          labels:
+            namespace: siem
+            component: wazuh-unifi-repeat
+            severity: warning
+            pager: "true"
+          annotations:
+            summary: "UniFi IPS list verification repeatedly failed"
+            description: 'At least four checksum failures in one hour for the {{ if eq $labels.signal "tor_1h" }}Tor{{ else }}Alien{{ end }} list.'
+            action: "Review rule 100301 and verify the next gateway update. https://wazuh.homelab0.org/app/dashboards#/view/homelab-security-overview-v1"
+        - alert: WazuhUniFiCorrelationUnavailable
+          expr: |
+            (count(wazuh:unifi_repeat_distinct:fresh{namespace="siem",signal=~"radius_24h|tor_1h|alien_1h"}) or vector(0)) < 3
+          for: 3m
+          labels:
+            namespace: siem
+            component: wazuh-unifi-repeat
+            severity: warning
+          annotations:
+            summary: "Wazuh UniFi correlation data is incomplete"
+            description: "One or more RADIUS or IPS counts are missing, stale or lack alert IDs."
+            action: "Check the wazuh-notify scrape, unifi-repeat worker and indexer search health before interpreting silence."
