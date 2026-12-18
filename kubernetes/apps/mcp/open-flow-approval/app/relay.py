@@ -18,9 +18,10 @@ import urllib.error
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 FILTER_NAME = "__approval_probe_no_such_vault__"
 AI_ACCESS_VAULT = "AI-Access"
@@ -527,6 +528,58 @@ class DiscordPoll:
                 return None
         row["stage"] = "final_reviewer"
         return self.vote(path, choices)
+
+
+# Temporary startup diagnostic. The suffix digest and original deadline window
+# bind this read to one expired request without putting its ID in Git.
+_DIAGNOSTIC_SUFFIX = "61d5c8e2df3b8d67039de8375e3d27f059dfe289f311c173801c87b48144144e"
+_DIAGNOSTIC_DEADLINE = 1797551656  # 2026-12-17 23:54:16 UTC
+
+
+def expired_unifi_result(access):
+    now = access.store.clock()
+    if access.scope != "unifi-mcp" or not _DIAGNOSTIC_DEADLINE + 60 < now < _DIAGNOSTIC_DEADLINE + 10800:
+        return "unavailable"
+    with closing(sqlite3.connect(Path(access.store.path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("""
+            SELECT id, message_id, deadline FROM discord_access_windows
+            WHERE spec_hash=? AND decision='pending' AND closed=1 AND expires_at IS NULL
+              AND deadline BETWEEN ? AND ?
+        """, (access.fingerprint, _DIAGNOSTIC_DEADLINE - 60, _DIAGNOSTIC_DEADLINE + 60)).fetchall()
+    matches = [candidate for candidate in rows if uuid4(candidate["id"])
+               and hashlib.sha256(candidate["id"][-6:].encode()).hexdigest() == _DIAGNOSTIC_SUFFIX]
+    if len(matches) != 1 or not snowflake(matches[0]["message_id"]):
+        return "unavailable"
+    row = dict(matches[0], scope=access.scope)
+    poll = access.poll
+    message = poll.discord("GET", f"/messages/{row['message_id']}")
+    choices = poll.validate(row, message)
+    if message["poll"].get("results", {}).get("is_finalized") is not True:
+        return "unavailable"
+    # Ignore which option was selected. Never re-enter the decision path.
+    result = "empty"
+    for option in choices.values():
+        users = poll.discord("GET", f"/polls/{row['message_id']}/answers/{option}?limit=100")["users"]
+        if not isinstance(users, list) or len(users) >= 100:
+            return "unavailable"
+        for user in users:
+            if not isinstance(user, dict) or not snowflake(user.get("id")):
+                return "unavailable"
+            if user["id"] == poll.approver_id and user.get("bot", False) is False:
+                result = "matched"
+            elif result == "empty":
+                result = "unmatched"
+    return result
+
+
+def report_expired_unifi(access):
+    try:
+        result = expired_unifi_result(access)
+    except Exception:
+        # Never include a URL, user, credential or API error in logs.
+        result = "unavailable"
+    print(f"expired_unifi_diagnostic result={result}", flush=True)
 
 
 class TimedAccess:
@@ -1255,6 +1308,8 @@ def main():
         threading.Thread(target=gate_server.serve_forever, daemon=True).start()
     if listeners:
         print(f"Privileged MCP listeners ready for {', '.join(listeners)}", flush=True)
+    if "unifi-mcp" in privileged_windows:
+        threading.Thread(target=report_expired_unifi, args=(privileged_windows["unifi-mcp"],), daemon=True).start()
     server.serve_forever()
 
 
