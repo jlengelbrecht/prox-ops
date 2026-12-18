@@ -136,7 +136,7 @@ spec:
         runAsGroup: 1000
       containers:
         - name: gensecai
-          image: ghcr.io/gensecaihq/wazuh-mcp-server:5.1.1@sha256:67399dcecde249e16678be74cc66e69578a3d36f938ac866ae7b95216fef55bf
+          image: ghcr.io/gensecaihq/wazuh-mcp-server:v5.2.0@sha256:faccc92f76b261826e75cfed2248f727b914be1cd5c792efe032b61dac0fbbe4
           securityContext: &restricted
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
