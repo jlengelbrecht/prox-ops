@@ -1,0 +1,64 @@
+GET wazuh-alerts-4.x-*/_search?allow_no_indices=false&allow_partial_search_results=false
+{
+  "size": 0,
+  "_source": false,
+  "track_total_hits": true,
+  "timeout": "5s",
+  "query": {
+    "bool": {
+      "filter": [
+        { "term": { "location": "10.20.66.1" } },
+        { "range": { "timestamp": { "gte": "now-24h", "lt": "now" } } }
+      ],
+      "must_not": [
+        { "exists": { "field": "full_log" } },
+        { "exists": { "field": "previous_output" } }
+      ],
+      "should": [
+        {
+          "bool": {
+            "filter": [
+              { "term": { "rule.id": "100317" } },
+              { "term": { "decoder.name": "unifi-network-cef" } },
+              { "term": { "data.unifi.event_class": "534" } }
+            ]
+          }
+        },
+        {
+          "bool": {
+            "filter": [
+              { "term": { "rule.id": "100301" } },
+              { "term": { "decoder.name": "unifi-gateway-ips" } },
+              { "range": { "timestamp": { "gte": "now-1h" } } },
+              { "terms": { "data.unifi.ips_list": ["tor", "alien"] } }
+            ]
+          }
+        }
+      ],
+      "minimum_should_match": 1
+    }
+  },
+  "aggs": {
+    "signals": {
+      "filters": {
+        "filters": {
+          "radius_24h": { "term": { "rule.id": "100317" } },
+          "tor_1h": { "bool": { "filter": [
+            { "term": { "rule.id": "100301" } },
+            { "term": { "data.unifi.ips_list": "tor" } }
+          ] } },
+          "alien_1h": { "bool": { "filter": [
+            { "term": { "rule.id": "100301" } },
+            { "term": { "data.unifi.ips_list": "alien" } }
+          ] } }
+        }
+      },
+      "aggs": {
+        "distinct_alerts": { "cardinality": { "field": "id", "precision_threshold": 1000 } },
+        "missing_id": { "missing": { "field": "id" } },
+        "first_seen": { "min": { "field": "timestamp" } },
+        "last_seen": { "max": { "field": "timestamp" } }
+      }
+    }
+  }
+}
