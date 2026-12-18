@@ -10,6 +10,7 @@ resources:
   - ./policies/ks.yaml
   - ./openbao/ks.yaml
   - ./snapshots/ks.yaml
+  - ./restore/ks.yaml
   - ./gate-reader/ks.yaml
   - ./warpgate-tokens/ks.yaml
   - ./pam-page/ks.yaml

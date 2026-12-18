@@ -1,0 +1,54 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao-restore-drill
+  namespace: openbao
+automountServiceAccountToken: false
+---
+# The namespace already enforces default deny. Add only the HSM transport.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: openbao-restore-drill
+  namespace: openbao
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao-restore-drill
+      io.cilium.k8s.policy.serviceaccount: openbao-restore-drill
+  ingressDeny:
+    - fromEntities: [all]
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: hsm-system
+            app.kubernetes.io/name: yubihsm-connector
+      toPorts:
+        - ports:
+            - port: "12345"
+              protocol: TCP
+---
+# Additive, separate from the long-lived connector policy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: openbao-restore-drill
+  namespace: hsm-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: yubihsm-connector
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: openbao
+            app.kubernetes.io/name: openbao-restore-drill
+            io.cilium.k8s.policy.serviceaccount: openbao-restore-drill
+      toPorts:
+        - ports:
+            - port: "12345"
+              protocol: TCP
