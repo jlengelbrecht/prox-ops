@@ -49,3 +49,18 @@ is outside this test. Actual recovery still needs the age key independently
 of Flux, the Authentik secret key, database credentials, deployment settings
 and any external files. A database restart does not validate SSO or cutover.
 Never promote the temporary database.
+
+## Drill record
+
+On 2026-12-18 the drill restored the 08:17 UTC encrypted UNAS dump using
+PostgreSQL 18.6. All three isolated DNS lookups timed out during a series
+of 20 successful control lookups on the same worker. The deny policy was
+verified in the Flux render and inventory. Ingress was not exercised.
+
+The restore Job ran from 18:50:43 to 18:51:29 UTC (46 seconds). Staging,
+decryption, transactional restore, all seven population checks, PostgreSQL
+restart with matching counts and pg_amcheck passed. All three containers
+exited zero. Both production database instances, server and worker were
+Ready with no restarts before and after the test. The Job duration excludes
+review, rollout, provisioning prerequisites, application startup and cutover.
+The backup was about 10 hours 34 minutes old at the start of the Job.
