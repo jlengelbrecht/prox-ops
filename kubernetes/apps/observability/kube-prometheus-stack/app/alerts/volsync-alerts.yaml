@@ -1,0 +1,106 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: volsync-alerts
+  namespace: observability
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: volsync-backups
+      interval: 1m
+      rules:
+        # Keep inventory independent of discovery. Record the evaluation
+        # time so even an expected source never seen by the exporter has
+        # a start time for escalation. Match the schedules in the Flux ks.
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: access
+            backup: warpgate
+            schedule: "0 */6 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: volsync-test
+            backup: volsync-test
+            schedule: "0,30 * * * *"
+
+        # Prefer the live schedule. Keep the expected labels through
+        # deletion or scrape loss, even before the very first observation.
+        - record: volsync:backup_created_or_expected_seconds
+          expr: |
+            min by (backup_namespace, backup, schedule) (kube_volsync_created_timestamp_seconds)
+            or on (backup_namespace, backup) volsync:backup_expected_seconds
+
+        # Track the last positive success by logical source across retries,
+        # schedule changes and recreation. If none exists, start at the
+        # earliest creation or inventory observation. Five days exceeds
+        # four daily intervals, keeping prolonged outages critical.
+        - record: volsync:backup_reference_seconds
+          expr: |
+            0 * volsync:backup_created_or_expected_seconds
+            + on (backup_namespace, backup) group_left() (
+              max by (backup_namespace, backup) (
+                max_over_time(kube_volsync_last_success_timestamp_seconds[5d]) > 0
+              )
+              or
+              min by (backup_namespace, backup) (
+                min_over_time(volsync:backup_created_or_expected_seconds[5d])
+              )
+            )
+
+        # Cover all sources on these schedules, including the component
+        # default. Alarm on an unfamiliar schedule instead of guessing.
+        - record: volsync:backup_age_intervals
+          expr: |
+            (time() - volsync:backup_reference_seconds{schedule="0,30 * * * *"}) / 1800
+            or (time() - volsync:backup_reference_seconds{schedule="0 */6 * * *"}) / 21600
+            or (time() - volsync:backup_reference_seconds{schedule="0 3 * * *"}) / 86400
+
+        - alert: VolSyncBackupOverdue
+          expr: volsync:backup_age_intervals >= 2
+          labels:
+            severity: warning
+            component: volsync
+            namespace: '{{ $labels.backup_namespace }}'
+          annotations:
+            summary: "VolSync backup {{ $labels.backup_namespace }}/{{ $labels.backup }} overdue"
+            description: "No confirmed sync in two backup intervals. Check ReplicationSource status and mover failures."
+
+        - alert: VolSyncBackupStale
+          expr: volsync:backup_age_intervals >= 4
+          labels:
+            severity: critical
+            pager: "true"
+            component: volsync
+            namespace: '{{ $labels.backup_namespace }}'
+          annotations:
+            summary: "VolSync backup {{ $labels.backup_namespace }}/{{ $labels.backup }} stale"
+            description: "No confirmed sync in four backup intervals. Check the mover and verify the snapshot date after recovery."
+
+        - alert: VolSyncBackupMetricsMissing
+          expr: |
+            volsync:backup_expected_seconds
+            unless on (backup_namespace, backup) kube_volsync_created_timestamp_seconds
+          for: 10m
+          labels:
+            severity: warning
+            component: volsync
+            namespace: '{{ $labels.backup_namespace }}'
+          annotations:
+            summary: "VolSync source {{ $labels.backup_namespace }}/{{ $labels.backup }} missing"
+            description: "Check the expected ReplicationSource, kube-state-metrics access and Prometheus scrape."
+
+        - alert: VolSyncBackupScheduleUnknown
+          expr: volsync:backup_reference_seconds unless volsync:backup_age_intervals
+          for: 5m
+          labels:
+            severity: warning
+            component: volsync
+            namespace: '{{ $labels.backup_namespace }}'
+          annotations:
+            summary: "VolSync schedule unknown for {{ $labels.backup_namespace }}/{{ $labels.backup }}"
+            description: "Add this schedule to volsync:backup_age_intervals and check the missing-source inventory."
