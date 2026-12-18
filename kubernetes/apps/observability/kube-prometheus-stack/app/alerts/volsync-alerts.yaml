@@ -28,28 +28,29 @@ spec:
             backup: volsync-test
             schedule: "0,30 * * * *"
 
-        # Collapse scrape labels before joining. Never let a retry, running
-        # mover or failed Job reset the clock. Start at creation if new.
-        - record: volsync:backup_observed_seconds
+        # Prefer the live schedule. Keep the expected labels through
+        # deletion or scrape loss, even before the very first observation.
+        - record: volsync:backup_created_or_expected_seconds
           expr: |
-            max by (backup_namespace, backup, schedule) (
-              (kube_volsync_last_success_timestamp_seconds > 0)
-              or kube_volsync_created_timestamp_seconds
-            )
+            min by (backup_namespace, backup, schedule) (kube_volsync_created_timestamp_seconds)
+            or on (backup_namespace, backup) volsync:backup_expected_seconds
 
-        # If a source disappears, keep aging its last known backup. With
-        # no history, count from the first inventory observation. The 5d
-        # window exceeds four of the longest supported (daily) intervals,
-        # so a prolonged outage stays critical even after history ages out.
+        # Track the last positive success by logical source across retries,
+        # schedule changes and recreation. If none exists, start at the
+        # earliest creation or inventory observation. Five days exceeds
+        # four daily intervals, keeping prolonged outages critical.
         - record: volsync:backup_reference_seconds
           expr: |
-            volsync:backup_observed_seconds
-            or on (backup_namespace, backup) (
-              0 * volsync:backup_expected_seconds
-              + on (backup_namespace, backup) group_left
-                max by (backup_namespace, backup) (max_over_time(volsync:backup_observed_seconds[5d]))
+            0 * volsync:backup_created_or_expected_seconds
+            + on (backup_namespace, backup) group_left() (
+              max by (backup_namespace, backup) (
+                max_over_time(kube_volsync_last_success_timestamp_seconds[5d]) > 0
+              )
+              or
+              min by (backup_namespace, backup) (
+                min_over_time(volsync:backup_created_or_expected_seconds[5d])
+              )
             )
-            or on (backup_namespace, backup) min_over_time(volsync:backup_expected_seconds[5d])
 
         # Cover all sources on these schedules, including the component
         # default. Alarm on an unfamiliar schedule instead of guessing.
@@ -83,7 +84,7 @@ spec:
         - alert: VolSyncBackupMetricsMissing
           expr: |
             volsync:backup_expected_seconds
-            unless on (backup_namespace, backup) volsync:backup_observed_seconds
+            unless on (backup_namespace, backup) kube_volsync_created_timestamp_seconds
           for: 10m
           labels:
             severity: warning
