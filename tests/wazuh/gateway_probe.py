@@ -26,6 +26,7 @@ titles = [
     (100314, 6, 500, "WAN Failover"),
     (100315, 4, 501, "High Latency Detected"),
     (100316, 4, 502, "Packet Loss Detected"),
+    (100317, 6, 534, "Slow RADIUS Authentication"),
 ]
 
 
@@ -89,6 +90,11 @@ for line in path.read_text().splitlines():
     assert ("unifi_gateway" in rule["groups"]) == (rid != 100201)
     assert ("unifi_detection" in rule["groups"]) == (rid not in (100201, 100313))
     data = alert.get("data", {})
+    assert ("unifi_radius" in rule["groups"]) == (rid == 100317)
+    if rid == 100317:
+        assert "unifi_availability" in rule["groups"]
+        assert "unifi_authentication_failed" not in rule["groups"]
+        assert data == {"unifi": {"event_class": "534", "severity": "5"}}
     if rid == 100301:
         name = data.get("unifi", {}).get("ips_list")
         assert data == ({"unifi": {"ips_list": name}} if name else {})

@@ -90,6 +90,7 @@ triage guidelines. Only rule 100211 pages. Containment remains manual.
 | 100312–100316 | Compare outages, recovery, failover and WAN performance with ISP history. |
 | 100320–100322, 100326 | Verify administrator activity and user activation against planned changes in the source console. |
 | 100323–100325, 100327 | Check Protect for tampering, device state and the type of sound detected. A disconnect alone does not establish tampering. |
+| 100317 | Compare the timestamp and affected AP in UniFi with RADIUS service logs. A slow exchange can still succeed. |
 | 100201–100205 | Use ordinary console events and administrative access as context. |
 | 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
 | 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
@@ -415,8 +416,19 @@ is level 3 context and stays outside `unifi_detection`.
 | 100312, 100313 | Internet down, restored | 8, 3 |
 | 100314 | WAN failover | 6 |
 | 100315, 100316 | High latency, packet loss | 4 |
+| 100317 | Slow RADIUS authentication reported by Network | 6 |
 
-The last seven rules check exact [UniFi Network CEF titles](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs-SIEM-Integration)
+Rule 100317 matches UniFi Network class 534 and the exact CEF title
+`Slow RADIUS Authentication` from the UDM SE. Use `rule.groups:unifi_radius`
+in Threat Hunting. The console reported a delay over ten seconds on Network
+11.1.61. Wazuh does not measure elapsed time or infer failed authentication.
+Check the most recent event timestamp before treating a dashboard banner as
+a recurrence. Look up the AP in UniFi using that time. The CEF decoder
+discards AP and client details. Do not group these alerts by AP or count a
+persistent banner as multiple alerts. Older class 534 documents can remain
+on 100201 and lack the title needed to verify the match.
+
+Rules 100310–100316 check exact [UniFi Network CEF titles](https://help.ui.com/hc/en-us/articles/33349041044119-UniFi-System-Logs-SIEM-Integration)
 in the header. The existing numeric classes take precedence. Update
 `UNIFI_RESERVED_CLASSES` when adding a Network class rule. A class number
 alone can be ambiguous across versions. In particular, class 401 also
