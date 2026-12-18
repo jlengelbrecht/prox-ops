@@ -1,0 +1,155 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: warpgate-restore-drill
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: warpgate-restore-drill
+  ingressDeny:
+    - fromEntities: [all]
+  egressDeny:
+    - toEntities: [all]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: warpgate-restore-drill
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: warpgate-restore-drill
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [k8s-work-1, k8s-work-5, k8s-work-7]
+      initContainers:
+        # NFS is mounted by kubelet. Only this step can see the repository.
+        - name: restore
+          image: docker.io/restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              umask 077
+              trap 'echo "restore failed" >&2' EXIT
+              latest() {
+                restic --no-lock --no-cache snapshots --host volsync --latest 1 --json
+              }
+              latest > /meta/before 2>/dev/null
+              restic --no-lock --no-cache restore latest --host volsync --target /data --verify >/dev/null 2>&1
+              latest > /meta/after 2>/dev/null
+              cmp -s /meta/before /meta/after
+              trap - EXIT
+              echo "restore and content verification passed"
+          env:
+            - name: RESTIC_REPOSITORY
+              value: /repo
+            - name: RESTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: warpgate-volsync
+                  key: RESTIC_PASSWORD
+            - name: GOMAXPROCS
+              value: "4"
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {cpu: "4", memory: 3Gi}
+          volumeMounts:
+            - name: repository
+              mountPath: /repo
+              subPath: volsync/access/warpgate
+              readOnly: true
+            - {name: metadata, mountPath: /meta}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+        - name: inspect
+          image: &python python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: ["python", "-I", "-B", "/checks/verify.py", "inspect"]
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          volumeMounts:
+            - {name: checks, mountPath: /checks, readOnly: true}
+            - {name: metadata, mountPath: /meta, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+        # Native sidecar exits with the probe. No setup, admin token, service,
+        # external identity or live PVC. Run only against the restored copy.
+        - name: broker
+          restartPolicy: Always
+          image: ghcr.io/warp-tech/warpgate:0.30.6@sha256:0725845d25a70520c1024f53f1514b5c6c6159ff2d05c5d0e8566089f3481025
+          command: ["warpgate", "-c", "/data/warpgate.yaml", "run"]
+          env:
+            - name: WARPGATE_PEER_ADDRESS
+              value: "127.0.0.1:8888"
+            - name: RUST_LOG
+              value: "off"
+            - name: WARPGATE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: warpgate-secret
+                  key: encryptionKey
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: probe
+          image: *python
+          command: ["python", "-I", "-B", "/checks/verify.py", "probe"]
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts:
+            - {name: checks, mountPath: /checks, readOnly: true}
+            - {name: data, mountPath: /cert.pem, subPath: tls.certificate.pem, readOnly: true}
+      volumes:
+        - name: repository
+          persistentVolumeClaim:
+            claimName: warpgate-volsync-repo
+            readOnly: true
+        - name: metadata
+          emptyDir: {medium: Memory, sizeLimit: 2Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+        - name: checks
+          configMap:
+            name: warpgate-restore-checks
+        - name: data
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: ceph-block
+                resources:
+                  requests:
+                    storage: 100Gi
