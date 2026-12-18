@@ -68,3 +68,27 @@ tests:
       - expr: count(ALERTS{alertname="VolSyncBackupMetricsMissing",alertstate="firing"})
         eval_time: 11m
         exp_samples: [{labels: "{}", value: 2}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",alertstate="firing",pager="true"})
+        eval_time: 2h
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",alertstate="firing",pager="true"})
+        eval_time: 24h
+        exp_samples: [{labels: "{}", value: 2}]
+
+  - name: an overdue source disappears, still pages, then returns with a new success
+    interval: 1m
+    input_series:
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '0x75 stale _x53 0x5'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '60x75 stale _x53 7800x5'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",namespace="volsync-test",alertstate="firing"})
+        eval_time: 80m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",pager="true",alertstate="firing"})
+        eval_time: 121m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: ALERTS{namespace="volsync-test",alertstate="firing"}
+        eval_time: 132m
+        exp_samples: []

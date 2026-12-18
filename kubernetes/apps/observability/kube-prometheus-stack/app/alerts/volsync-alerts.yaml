@@ -12,14 +12,44 @@ spec:
     - name: volsync-backups
       interval: 1m
       rules:
+        # Keep inventory independent of discovery. Record the evaluation
+        # time so even an expected source never seen by the exporter has
+        # a start time for escalation. Match the schedules in the Flux ks.
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: access
+            backup: warpgate
+            schedule: "0 */6 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: volsync-test
+            backup: volsync-test
+            schedule: "0,30 * * * *"
+
         # Collapse scrape labels before joining. Never let a retry, running
         # mover or failed Job reset the clock. Start at creation if new.
-        - record: volsync:backup_reference_seconds
+        - record: volsync:backup_observed_seconds
           expr: |
             max by (backup_namespace, backup, schedule) (
               (kube_volsync_last_success_timestamp_seconds > 0)
               or kube_volsync_created_timestamp_seconds
             )
+
+        # If a source disappears, keep aging its last known backup. With
+        # no history, count from the first inventory observation. The 5d
+        # window exceeds four of the longest supported (daily) intervals,
+        # so a prolonged outage stays critical even after history ages out.
+        - record: volsync:backup_reference_seconds
+          expr: |
+            volsync:backup_observed_seconds
+            or on (backup_namespace, backup) (
+              0 * volsync:backup_expected_seconds
+              + on (backup_namespace, backup) group_left
+                max by (backup_namespace, backup) (max_over_time(volsync:backup_observed_seconds[5d]))
+            )
+            or on (backup_namespace, backup) min_over_time(volsync:backup_expected_seconds[5d])
 
         # Cover all sources on these schedules, including the component
         # default. Alarm on an unfamiliar schedule instead of guessing.
@@ -37,7 +67,7 @@ spec:
             namespace: '{{ $labels.backup_namespace }}'
           annotations:
             summary: "VolSync backup {{ $labels.backup_namespace }}/{{ $labels.backup }} overdue"
-            description: "No successful sync in two backup intervals. Check ReplicationSource status and mover failures."
+            description: "No confirmed sync in two backup intervals. Check ReplicationSource status and mover failures."
 
         - alert: VolSyncBackupStale
           expr: volsync:backup_age_intervals >= 4
@@ -48,14 +78,12 @@ spec:
             namespace: '{{ $labels.backup_namespace }}'
           annotations:
             summary: "VolSync backup {{ $labels.backup_namespace }}/{{ $labels.backup }} stale"
-            description: "No successful sync in four backup intervals. Check the mover and verify the snapshot date after recovery."
+            description: "No confirmed sync in four backup intervals. Check the mover and verify the snapshot date after recovery."
 
-        # Keep this inventory independent of discovery so deletion of even
-        # one expected source, or loss of the exporter, cannot go unnoticed.
         - alert: VolSyncBackupMetricsMissing
           expr: |
-            absent(kube_volsync_created_timestamp_seconds{backup_namespace="access",backup="warpgate"})
-            or absent(kube_volsync_created_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test"})
+            volsync:backup_expected_seconds
+            unless on (backup_namespace, backup) volsync:backup_observed_seconds
           for: 10m
           labels:
             severity: warning
