@@ -32,3 +32,13 @@ Actual disaster recovery also needs independent access to the repository
 password, original encryption key, certificate issuer, identity provider,
 OpenBao and cluster administration without relying on the failed broker.
 Never promote the drill copy. Its settings have been changed for isolation.
+
+## Drill record
+
+On 2026-12-18 the isolated Job completed in 5 minutes 31 seconds. Restic
+restore and content verification took 4 minutes 31 seconds. SQLite integrity,
+foreign keys, populated state, recording file presence and the three listener
+checks passed on Warpgate 0.30.6. All four containers exited successfully.
+The production pod remained Ready without a restart. This measures the Job
+from start to completion, excluding review, GitOps reconciliation, rebuilding
+dependencies and production cutover. It is not a guaranteed recovery time.
