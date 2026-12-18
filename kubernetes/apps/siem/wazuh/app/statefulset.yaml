@@ -235,6 +235,7 @@ spec:
             limits: {cpu: 200m, memory: 96Mi}
           volumeMounts:
             - {name: state, subPath: audit-feed, mountPath: /feed}
+            - {name: journal-signals, mountPath: /journal}
             - {name: audit-code, mountPath: /app, readOnly: true}
             - {name: audit-server, mountPath: /tls, readOnly: true}
         - name: audit-counts
@@ -251,6 +252,7 @@ spec:
             requests: {cpu: 10m, memory: 24Mi}
             limits: {cpu: 200m, memory: 96Mi}
           volumeMounts:
+            - {name: indexed-signals, mountPath: /indexed}
             - {name: counts-code, mountPath: /app, readOnly: true}
             - {name: counts, mountPath: /run/counts, readOnly: true}
             - {name: counts-tls, mountPath: /tls, readOnly: true}
@@ -279,6 +281,8 @@ spec:
             - --collector.textfile
             - --collector.textfile.directory=/signals
             - --collector.textfile.directory=/repeat
+            - --collector.textfile.directory=/journal
+            - --collector.textfile.directory=/indexed
             - --web.disable-exporter-metrics
             - --web.listen-address=:9108
             - --web.config.file=/run/notify-web.yaml
@@ -293,8 +297,14 @@ spec:
             - {name: config, subPath: notify-web.yaml, mountPath: /run/notify-web.yaml, readOnly: true}
             - {name: state, subPath: notify, mountPath: /signals, readOnly: true}
             - {name: repeat-signals, mountPath: /repeat, readOnly: true}
+            - {name: journal-signals, mountPath: /journal, readOnly: true}
+            - {name: indexed-signals, mountPath: /indexed, readOnly: true}
             - {name: notify-tls, mountPath: /tls, readOnly: true}
       volumes:
+        - name: journal-signals
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: indexed-signals
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: repeat-signals
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: repeat-password

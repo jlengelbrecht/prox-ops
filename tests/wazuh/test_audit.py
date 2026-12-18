@@ -160,3 +160,34 @@ class Delivery(unittest.TestCase):
         self.assertEqual(data["Certificate", audit.READER]["commonName"], audit.READER)
         self.assertEqual(data["Certificate", "wazuh-audit-server"]["dnsNames"], [audit.DESTINATION])
         self.assertEqual(data["Service", "wazuh-audit"]["selector"], policy["podSelector"]["matchLabels"])
+
+
+class JournalMetrics(unittest.TestCase):
+    def test_durable_progress_survives_quiet_polls_and_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "feed.json"
+            target = Path(directory) / "journal.prom"
+            journal = audit.Journal(path)
+            row = audit.select(str(NOW), EVENT, NOW)
+            self.assertEqual(journal.commit([row], NOW), 1)
+            journal.commit([], NOW + 400 * audit.SECOND)
+            journal = audit.Journal(path)
+            journal.commit([], NOW + 500 * audit.SECOND)
+            with patch.object(audit.time, "time", return_value=NOW // audit.SECOND + 500):
+                journal.publish(target)
+            self.assertEqual(target.read_text(), (
+                'wazuh_audit_journal_timestamp_seconds{signal="100101"} 0\n'
+                'wazuh_audit_journal_timestamp_seconds{signal="100102"} 1797206400\n'
+                'wazuh_audit_journal_success_timestamp_seconds 1797206900\n'
+            ))
+            failed = row | {"code": "403", "auditTimeNs": str(NOW + 501 * audit.SECOND),
+                            "auditID": "00000000-0000-4000-8000-000000000456"}
+            with patch.object(audit.os, "fsync", side_effect=OSError), self.assertRaises(OSError):
+                journal.commit([failed], NOW + 501 * audit.SECOND)
+            self.assertEqual(journal.latest["denial"], 0)
+            journal.commit([], NOW + 502 * audit.SECOND)
+            self.assertEqual(journal.latest["denial"], 1797206901)
+            before = target.read_bytes()
+            with patch.object(Path, "replace", side_effect=OSError):
+                journal.publish(target)
+            self.assertEqual(target.read_bytes(), before)

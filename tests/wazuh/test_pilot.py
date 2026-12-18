@@ -233,7 +233,7 @@ exec framework/python/bin/python3 -
         exporter, = [c for c in self.pod["containers"] if c["name"] == "notify"]
         self.assertTrue(exporter["securityContext"]["runAsNonRoot"])
         self.assertEqual({m["mountPath"] for m in exporter["volumeMounts"]},
-                         {"/run/notify-web.yaml", "/signals", "/repeat", "/tls"})
+                         {"/run/notify-web.yaml", "/signals", "/repeat", "/tls", "/journal", "/indexed"})
         self.assertTrue(all(m["readOnly"] for m in exporter["volumeMounts"]))
         tls = yaml.safe_load(config["notify-web.yaml"])["tls_server_config"]
         self.assertEqual(tls["client_auth_type"], "RequireAndVerifyClientCert")

@@ -1,0 +1,78 @@
+---
+rule_files: [freshness-rules.yaml]
+evaluation_interval: 30s
+tests:
+  - name: Quiet feed, delayed denial, independent binding progress, recovery, then frozen index probe
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '1x36'
+      - series: 'wazuh_audit_journal_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0+60x36'
+      - series: 'wazuh_audit_index_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0+60x20 1200x9 1800+60x6'
+      - series: 'wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100101"}'
+        values: '0x6 420x29'
+      - series: 'wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100101"}'
+        values: '0x16 425x19'
+      - series: 'wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100102"}'
+        values: '0+60x36'
+      - series: 'wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100102"}'
+        values: '0x2 65+60x33'
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS
+        eval_time: 18m
+        exp_samples: []
+      - expr: ALERTS
+        eval_time: 31m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: WazuhAuditIndexBehind
+        exp_alerts:
+          - exp_labels: {namespace: siem, component: wazuh-audit, severity: warning, signal: "100101"}
+            exp_annotations:
+              summary: Wazuh indexing is behind for Kubernetes rule 100101
+              description: Check manager processing, Filebeat and indexer health. Compare the journal with indexed alerts before replaying from Loki.
+      - eval_time: 27m
+        alertname: WazuhAuditTelemetryUnavailable
+        exp_alerts:
+          - exp_labels: {namespace: siem, component: wazuh-audit, severity: warning}
+            exp_annotations:
+              summary: Wazuh audit freshness cannot be verified
+              description: Check both audit probes, the wazuh-notify scrape and restricted index access. Missing data can hide stalled ingestion.
+  - name: No scrape or time series
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhAuditTelemetryUnavailable",alertstate="firing"})
+        eval_time: 4m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="WazuhAuditIndexBehind"}
+        eval_time: 12m
+        exp_samples: []
+  - name: Losing one rule must warn even if the second one has duplicate scrapes
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '1x12'
+      - series: 'wazuh_audit_journal_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0+60x12'
+      - series: 'wazuh_audit_index_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0+60x12'
+      - series: 'wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100101"}'
+        values: '0x12'
+      - series: 'wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100101",replica="a"}'
+        values: '0x12'
+      - series: 'wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100101",replica="b"}'
+        values: '0x12'
+      - series: 'wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",signal="100102"}'
+        values: '0x12'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhAuditTelemetryUnavailable",alertstate="firing"})
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 1}]

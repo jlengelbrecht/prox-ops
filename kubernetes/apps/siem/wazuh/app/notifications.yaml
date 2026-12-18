@@ -68,13 +68,13 @@ spec:
         - {action: replace, targetLabel: job, replacement: wazuh-notify}
       metricRelabelings:
         # The threat integration must prove its own heartbeat. Drop the
-        # second mtime before removing the file label.
+        # other mtimes before removing the file label.
         - action: drop
           sourceLabels: [__name__, file]
-          regex: 'node_textfile_mtime_seconds;(.*/)?repeat[.]prom'
+          regex: 'node_textfile_mtime_seconds;(.*/)?(repeat|journal|indexed)[.]prom'
         - action: keep
           sourceLabels: [__name__]
-          regex: 'wazuh_unifi_threat_last_timestamp_seconds|wazuh_unifi_repeat_(distinct|missing_ids|last_success_timestamp_seconds)|node_textfile_scrape_error|node_textfile_mtime_seconds'
+          regex: 'wazuh_unifi_threat_last_timestamp_seconds|wazuh_unifi_repeat_(distinct|missing_ids|last_success_timestamp_seconds)|wazuh_audit_(journal|index)(_success)?_timestamp_seconds|node_textfile_scrape_error|node_textfile_mtime_seconds'
         - action: labelkeep
           regex: '__name__|job|namespace|pod|instance|signal'
 ---
