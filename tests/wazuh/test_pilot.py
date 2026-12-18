@@ -18,6 +18,7 @@ APP = Path(__file__).resolve().parents[2] / "kubernetes/apps/siem/wazuh/app"
 DEVICE_SENDERS = tuple(f"10.20.65.{host}" for host in
                        (5, 42, 47, 117, 156, 159, 167, 176, 186, 198, 212, 226))
 AP_HOSTS = (5, 47, 159, 176, 186)
+SWITCH_HOSTS = (156, 167, 198, 212, 226)
 
 
 class Pilot(unittest.TestCase):
@@ -167,10 +168,12 @@ cd /var/ossec
 """
         if loopback:
             # Exercise the actual receiver and rules with isolated sender aliases.
-            switch = next(ip for ip in DEVICE_SENDERS if int(ip.split(".")[-1]) not in AP_HOSTS)
             aliases = [("10.20.66.109", "127.0.0.4"), ("10.20.64.3", "127.0.0.3"),
-                       ("10.20.66.1", "127.0.0.1"), (switch, "127.0.0.10")]
+                       ("10.20.66.1", "127.0.0.1"),
+                       ("10.20.65.42", "127.0.0.15"), ("10.20.65.117", "127.0.0.16")]
+            aliases.extend((f"10.20.65.{host}", f"127.0.0.{i}") for i, host in enumerate(SWITCH_HOSTS, 10))
             aliases.extend((f"10.20.65.{host}", f"127.0.0.{i}") for i, host in enumerate(AP_HOSTS, 5))
+            self.assertCountEqual([src for src, _ in aliases[3:]], DEVICE_SENDERS)
             for src, alias in aliases:
                 setup += f"sed -i 's@>{src.replace('.', '[.]')}<@>{alias}<@g' etc/ossec.conf\n"
                 pattern = re.escape(src.replace(".", "[.]"))
@@ -307,6 +310,31 @@ exec framework/python/bin/python3 -
 """, loopback=True)
         subprocess.run(cmd, input=Path(__file__).with_name("syslog_probe.py").read_text(),
                        text=True, timeout=420, check=True)
+
+    def test_direct_device_syslog(self):
+        cmd = self.manager_command("""
+bin/wazuh-remoted
+exec framework/python/bin/python3 -
+""", loopback=True)
+        subprocess.run(cmd, input=Path(__file__).with_name("device_probe.py").read_text(),
+                       text=True, timeout=420, check=True)
+
+    def test_device_decoder_boundaries(self):
+        header = "Dec 18 12:30:00 lab "
+        cases = [
+            ("kernel: [STA_TRACKER] DNS request timed out", "unifi-ap-dns"),
+            ("hostapd: ath0: STA 00:00:5e:00:53:02 IEEE 802.11: disassociated", "unifi-ap-station"),
+            (header + "kernel: unrelated status", "kernel"),
+            (header + "kernel: [STA_TRACKER] DNS request timed outside", "kernel"),
+            (header + "kernel: unable to assign vlan tag invalid to node", "kernel"),
+            (header + "00005e005301,USW-Ultra-7.4.2: switch: DOT1X_OTHER: change", "symantec-av"),
+            (header + "00005e005302,U6-IW-6.8.2: switch: DOT1X: change", "symantec-av"),
+            (header + "00005e005301,USW-Ultra-7.4.2: kernel: [STA_TRACKER] DNS request timed out", "symantec-av"),
+        ]
+        cmd = self.manager_command("exec bin/wazuh-logtest -l 10.20.65.47 2>&1")
+        output = subprocess.check_output(cmd, input="".join(m + "\n" for m, _ in cases), text=True, timeout=420)
+        for (_, decoder), result in zip(cases, output.split("**Phase 1:")[1:], strict=True):
+            self.assertIn(f"name: '{decoder}'", result.split("**Phase 2:")[1])
 
     def test_ap_restart_boundaries(self):
         # Validate negative cases in a separate session before cooldown can hide a false positive.
