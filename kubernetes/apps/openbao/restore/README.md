@@ -49,3 +49,19 @@ lost HSM, prove that the wrapped backup can provision a replacement device,
 compare a live production ID, test downstream clients or re-form a
 three-member cluster. Never promote the drill copy. The copied leases and
 integrations must stay isolated from production services.
+
+## Drill record
+
+On 2026-12-18 the isolated Job restored the 08:47 UTC snapshot on
+OpenBao 2.7.2 with the existing YubiHSM. All three preflight rounds and
+the in-pod check returned the expected DNS timeout and connector readiness.
+Flux reported both policies applied. Ingress was checked by configuration.
+
+The Job ran from 20:44:00 to 20:44:33 UTC (33 seconds). Both containers
+exited zero. The copy passed checksum verification and seal-checked restore.
+The active identity changed from the temporary bootstrap value and survived
+restart with automatic unseal. Clean shutdown passed. The three production
+replicas and HSM connector remained Ready without restarts.
+
+The snapshot was approximately 11 hours 57 minutes old. Job time excludes
+review, provisioning, Flux rollout, replacement hardware and cutover.
