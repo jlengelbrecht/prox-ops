@@ -38,13 +38,14 @@ spec:
           annotations:
             summary: Wazuh audit freshness cannot be verified
             description: Check both audit probes, the wazuh-notify scrape and restricted index access. Missing data can hide stalled ingestion.
-        # Allow five minutes for indexing. Ignore journal history outside the
-        # bounded search, with one hour of margin at the back of the window.
+        # Keep progress across receiver restarts even when rotation removes
+        # a quiet rule from both journal files. Ignore the last five minutes
+        # for indexing and leave an hour of margin in the 24h search.
         - alert: WazuhAuditIndexBehind
           expr: |
             (
               max by (signal) (
-                wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify"} offset 5m
+                max_over_time(wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",signal=~"100101|100102"}[23h] offset 5m)
               ) > time() - 82800
             ) > on (signal) wazuh:audit_index_timestamp_seconds:fresh{namespace="siem"}
           for: 3m

@@ -47,6 +47,32 @@ tests:
             exp_annotations:
               summary: Wazuh audit freshness cannot be verified
               description: Check both audit probes, the wazuh-notify scrape and restricted index access. Missing data can hide stalled ingestion.
+  - name: A receiver restart after rotation cannot clear a quiet rule's observed backlog
+    interval: 1m
+    input_series:
+      - series: 'wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",instance="old",signal="100101"}'
+        values: '0 60x2 stale'
+      - series: 'up{namespace="siem",job="wazuh-notify",instance="new"}'
+        values: '_ _ _ _ 1x20'
+      - series: 'wazuh_audit_journal_success_timestamp_seconds{namespace="siem",job="wazuh-notify",instance="new"}'
+        values: '_ _ _ _ 240+60x20'
+      - series: 'wazuh_audit_index_success_timestamp_seconds{namespace="siem",job="wazuh-notify",instance="new"}'
+        values: '_ _ _ _ 240+60x20'
+      - series: 'wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",instance="new",signal="100101"}'
+        values: '_ _ _ _ 0x20'
+      - series: 'wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",instance="new",signal="100101"}'
+        values: '_ _ _ _ 0x14 65x5'
+      - series: 'wazuh_audit_journal_timestamp_seconds{namespace="siem",job="wazuh-notify",instance="new",signal="100102"}'
+        values: '_ _ _ _ 240+60x20'
+      - series: 'wazuh_audit_index_timestamp_seconds{namespace="siem",job="wazuh-notify",instance="new",signal="100102"}'
+        values: '_ _ _ _ 245+60x20'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhAuditIndexBehind",signal="100101",alertstate="firing"})
+        eval_time: 17m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS
+        eval_time: 20m
+        exp_samples: []
   - name: No scrape or time series
     promql_expr_test:
       - expr: count(ALERTS{alertname="WazuhAuditTelemetryUnavailable",alertstate="firing"})

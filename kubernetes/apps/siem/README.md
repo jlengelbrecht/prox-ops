@@ -87,8 +87,12 @@ label or automatic remediation is attached. Check these signals in order.
    A successful empty search yields zero. A failed search cannot advance
    the heartbeat. Allow up to six minutes for a frozen probe to warn.
 4. `WazuhAuditIndexBehind` warns per rule when the latest indexed Wazuh
-   timestamp stays behind the journal's source timestamp from five minutes
-   ago for three minutes. Check rule 100101 (denials) or 100102 (accepted
+   timestamp stays behind the highest source timestamp Prometheus observed
+   through five minutes ago for three minutes. The 23-hour lookback spans
+   receiver restarts, even when a quiet rule has rotated out of both
+   journal files. This requires at least one successful scrape before the
+   record disappears and retention of that sample in Prometheus.
+   Check rule 100101 (denials) or 100102 (accepted
    binding requests). Compare the receiver, manager and index over aligned
    windows, allowing for clock skew. Inspect Filebeat output and indexer
    disk pressure. Confirm both fresh rule series and renewed progress before
