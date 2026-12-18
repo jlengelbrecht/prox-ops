@@ -386,3 +386,126 @@
     <description>UniFi AP station association or disassociation activity</description>
   </rule>
 </group>
+
+<!-- Only the UDM may emit gateway system alerts. -->
+<group name="unifi,unifi_gateway,">
+  <rule id="100300" level="0">
+    <decoded_as>unifi-gateway-ips</decoded_as>
+    <description>UniFi IPS update event</description>
+  </rule>
+  <rule id="100301" level="5">
+    <if_sid>100300</if_sid>
+    <location type="pcre2">^10[.]20[.]66[.]1$</location>
+    <options>no_full_log</options>
+    <description>UniFi gateway IPS list checksum verification failed</description>
+    <group>unifi_detection,unifi_ips_update,</group>
+  </rule>
+  <rule id="100302" level="0">
+    <decoded_as>unifi-gateway-memory</decoded_as>
+    <description>UniFi gateway memory event</description>
+  </rule>
+  <rule id="100303" level="8" ignore="300">
+    <if_sid>100302</if_sid>
+    <location type="pcre2">^10[.]20[.]66[.]1$</location>
+    <options>no_full_log</options>
+    <description>UniFi gateway earlyoom reported less than 10% available memory</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <!-- Pre-decoded systemd messages first hit stock parent 40700. -->
+  <rule id="100304" level="0">
+    <decoded_as>unifi-gateway-service</decoded_as>
+    <description>UniFi gateway systemd event</description>
+  </rule>
+  <rule id="100305" level="6">
+    <if_sid>100304,40700</if_sid>
+    <decoded_as>unifi-gateway-service</decoded_as>
+    <location type="pcre2">^10[.]20[.]66[.]1$</location>
+    <options>no_full_log</options>
+    <description>UniFi gateway systemd reported a failed service or start job</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <rule id="100306" level="0">
+    <decoded_as>unifi-gateway-dhcp</decoded_as>
+    <description>UniFi gateway DHCP event</description>
+  </rule>
+  <rule id="100307" level="6" ignore="300">
+    <if_sid>100306</if_sid>
+    <location type="pcre2">^10[.]20[.]66[.]1$</location>
+    <options>no_full_log</options>
+    <description>UniFi gateway reported no matching address range for a DHCP request</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <rule id="100308" level="0">
+    <decoded_as>unifi-gateway-dns</decoded_as>
+    <description>UniFi gateway DNS event</description>
+  </rule>
+  <rule id="100309" level="6" ignore="300">
+    <if_sid>100308</if_sid>
+    <location type="pcre2">^10[.]20[.]66[.]1$</location>
+    <options>no_full_log</options>
+    <description>UniFi gateway reached the concurrent DNS query limit</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+</group>
+
+<!-- Titles can move between CEF classes. Wazuh evaluates higher levels
+     first, so explicitly exclude classes with existing Network rules. -->
+<var name="UNIFI_RESERVED_CLASSES">^(?:101|200|201|203|512|538|54[2-6])$</var>
+<group name="unifi,unifi_network,unifi_gateway,">
+  <rule id="100310" level="10">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2" negate="yes">$UNIFI_RESERVED_CLASSES</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|[0-9]{1,8}\|Honeypot Triggered\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network honeypot triggered</description>
+    <group>unifi_detection,unifi_honeypot,</group>
+  </rule>
+  <rule id="100311" level="10">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2" negate="yes">$UNIFI_RESERVED_CLASSES</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|[0-9]{1,8}\|WiFi Impersonation Detected\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network Wi-Fi impersonation detected</description>
+    <group>unifi_detection,unifi_impersonation,</group>
+  </rule>
+  <rule id="100312" level="8">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2" negate="yes">$UNIFI_RESERVED_CLASSES</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|[0-9]{1,8}\|Internet Down\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network reported Internet down</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <rule id="100313" level="3">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2" negate="yes">$UNIFI_RESERVED_CLASSES</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|[0-9]{1,8}\|Internet Restored\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network reported Internet restored</description>
+    <group>unifi_recovery,</group>
+  </rule>
+  <rule id="100314" level="6">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2" negate="yes">$UNIFI_RESERVED_CLASSES</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|[0-9]{1,8}\|WAN Failover\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network reported WAN failover</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <rule id="100315" level="4">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2" negate="yes">$UNIFI_RESERVED_CLASSES</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|[0-9]{1,8}\|High Latency Detected\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network detected high WAN latency</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <rule id="100316" level="4">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2" negate="yes">$UNIFI_RESERVED_CLASSES</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|[0-9]{1,8}\|Packet Loss Detected\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network detected WAN packet loss</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+</group>
