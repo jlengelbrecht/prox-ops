@@ -320,6 +320,9 @@ exec framework/python/bin/python3 -
         subprocess.run(cmd, input=Path(__file__).with_name(filename).read_text(),
                        text=True, timeout=420, check=True)
 
+    def test_console_syslog(self):
+        self.run_syslog_probe("console_probe.py")
+
     def test_gateway_syslog(self):
         self.run_syslog_probe("gateway_probe.py")
 

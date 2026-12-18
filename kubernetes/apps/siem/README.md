@@ -88,6 +88,8 @@ triage guidelines. Only rule 100211 pages. Containment remains manual.
 | 100301 | Check the last successful IPS update and repeated checksum failures before relying on signature freshness. |
 | 100303, 100305, 100307, 100309 | Check gateway memory, failed services, DHCP scope and DNS load in the console. |
 | 100312–100316 | Compare outages, recovery, failover and WAN performance with ISP history. |
+| 100320–100322, 100326 | Verify administrator activity and user activation against planned changes in the source console. |
+| 100323–100325, 100327 | Check Protect for tampering, device state and the type of sound detected. A disconnect alone does not establish tampering. |
 | 100201–100205 | Use ordinary console events and administrative access as context. |
 | 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
 | 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
@@ -351,6 +353,47 @@ header confirms only that specific event. The controller API reports
 routing activity without CEF IDs, so similar counts alone are inconclusive.
 The rules accept case and separator variants of the two fixed titles.
 Other titles remain under 100201 at level 3. Keep archives off.
+
+### Console and Protect detections
+
+In Threat Hunting, filter new alerts with `rule.groups:unifi_console`.
+Use `rule.groups:unifi_console_audit` to narrow the view to recognized
+administrative events and user activation. Use the sender table above
+to check `location` against `data.unifi.product`. The new group applies
+only after deployment. Existing documents keep their original groups.
+
+| Rule | Product | CEF class and exact title | Level |
+| --- | --- | --- | --- |
+| 100320 | OS | 1000 Admin Accessed UniFi OS | 3 |
+| 100321 | OS | 1004 Admin Created New Config, 1005 Admin Modified, Changed or Updated Config, 1007 Admin Removed Config | 5 |
+| 100322 | OS | 1018 User Activated | 8 |
+| 100323 | Protect | 2161 smartDetectTamper | 9 |
+| 100324 | Protect | 2150 deviceDisconnected | 6 |
+| 100325 | Protect | 2103 deviceConnected | 3 |
+| 100326 | Protect | 2308 adminActivity | 5 |
+| 100327 | Protect | 2161 smartAudioDetect | 5 |
+
+These are candidate mappings informed by [Phastier's Protect events](https://github.com/phastier/wazuh/tree/26e3d5fdfc4a12002380519d58c063d5318c0c01)
+and [community OS observations](https://github.com/secopsxsaiyan/wazuh-unifi/blob/main/custom_rules/unifi_rules.xml).
+The 1005 title variants are hypotheses. Check each class and time against
+the console before relying on it. Titles are tested in the header only.
+The decoder also accepts a short site token and the model suffix NVR Pro,
+UNVR Pro, NAS Pro or UNAS Pro with an optional 8 on the NAS models.
+Rules keep only product, numeric class and severity from the CEF payload.
+
+Source severity 8–10 always retains rule 100215, 100216 or 100217 at
+level 9. Other unrecognized titles keep 100203, 100204 or 100205.
+For example, ordinary smart detections sharing class 2161 do not by
+themselves indicate tampering. Only 100211 pages.
+
+Verify with a fixed time window after the manager starts. Compare a known
+console action with the product, rule and sender in the index. Check
+`rule.groups:unifi_protect` for the UNVR and `rule.groups:unifi_drive`
+for the UNAS separately. A built-in test may only emit UniFi OS class 1.
+The UNAS integration observed so far offers OS categories. Leave Drive
+on its generic and high-severity rules until a distinct application event
+is confirmed. File access auditing remains unverified. Keep raw logs off
+on both consoles.
 
 ### Gateway security and health
 

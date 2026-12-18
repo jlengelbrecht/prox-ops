@@ -105,7 +105,7 @@
   </rule>
 </group>
 
-<group name="unifi,">
+<group name="unifi,unifi_console,">
   <rule id="100203" level="3">
     <if_sid>100207</if_sid>
     <location type="pcre2">^(10[.]20[.]66[.]1|10[.]20[.]64[.]3|10[.]20[.]66[.]109)$</location>
@@ -153,6 +153,70 @@
     <options>no_full_log</options>
     <description>UniFi Drive high severity event</description>
     <group>unifi_detection,unifi_drive,</group>
+  </rule>
+</group>
+
+<!-- Match only the class and title in the decoded CEF header. A BSD
+     header may consume "CEF:" as the program. Keep severity 8-10 on
+     100215-100217 even for recognized titles. -->
+<var name="CONSOLE_HEADER">^(?:(?:(?:[A-Za-z0-9_.-]{1,32} )?(?:U?NVR Pro|U?NAS Pro(?: 8)?) )?CEF:)?0\|Ubiquiti\|UniFi</var>
+<group name="unifi,unifi_console,unifi_os,">
+  <rule id="100320" level="3">
+    <if_sid>100203</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER OS\|[0-9.]{1,32}\|1000\|Admin Accessed UniFi OS\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi OS administrator accessed the console</description>
+    <group>unifi_console_audit,</group>
+  </rule>
+  <rule id="100321" level="5">
+    <if_sid>100203</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER OS\|[0-9.]{1,32}\|(?:1004\|Admin Created New Config|1005\|Admin (?:Modified|Updated|Changed) Config|1007\|Admin Removed Config)\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi OS administrator changed configuration</description>
+    <group>unifi_console_audit,unifi_config_change,</group>
+  </rule>
+  <rule id="100322" level="8">
+    <if_sid>100203</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER OS\|[0-9.]{1,32}\|1018\|User Activated\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi OS user activated</description>
+    <group>unifi_console_audit,unifi_detection,</group>
+  </rule>
+</group>
+
+<group name="unifi,unifi_console,unifi_protect,">
+  <rule id="100323" level="9">
+    <if_sid>100204</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER Protect\|[0-9.]{1,32}\|2161\|smartDetectTamper\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Protect reported camera tampering</description>
+    <group>unifi_detection,</group>
+  </rule>
+  <rule id="100324" level="6">
+    <if_sid>100204</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER Protect\|[0-9.]{1,32}\|2150\|deviceDisconnected\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Protect device disconnected</description>
+    <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <rule id="100325" level="3">
+    <if_sid>100204</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER Protect\|[0-9.]{1,32}\|2103\|deviceConnected\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Protect device connected</description>
+  </rule>
+  <rule id="100326" level="5">
+    <if_sid>100204</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER Protect\|[0-9.]{1,32}\|2308\|adminActivity\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Protect administrator activity</description>
+    <group>unifi_console_audit,</group>
+  </rule>
+  <rule id="100327" level="5">
+    <if_sid>100204</if_sid>
+    <match type="pcre2">$CONSOLE_HEADER Protect\|[0-9.]{1,32}\|2161\|smartAudioDetect\|[0-7]\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Protect smart audio detection</description>
   </rule>
 </group>
 

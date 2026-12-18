@@ -12,9 +12,12 @@
   <order>unifi.event_class,unifi.severity</order>
 </decoder>
 
+<!-- BSD pre-decoding can leave the model after the first hostname token.
+     Allow only the known console suffixes before CEF, never a free-text search. -->
+<var name="CONSOLE_PREFIX">^(?:(?:[A-Za-z0-9_.-]{1,32} )?(?:U?NVR Pro|U?NAS Pro(?: 8)?) )?CEF:0\|Ubiquiti\|UniFi</var>
 <decoder name="unifi-console-cef">
-  <prematch type="pcre2">^CEF:0\|Ubiquiti\|UniFi (OS|Protect|Drive)\|</prematch>
-  <regex type="pcre2">^CEF:0\|Ubiquiti\|UniFi (OS|Protect|Drive)\|[0-9.]{1,32}\|([0-9]{1,8})\|[^|\r\n]{1,160}\|(10|[0-9])\|</regex>
+  <prematch type="pcre2">$CONSOLE_PREFIX (OS|Protect|Drive)\|</prematch>
+  <regex type="pcre2">$CONSOLE_PREFIX (OS|Protect|Drive)\|[0-9.]{1,32}\|([0-9]{1,8})\|[^|\r\n]{1,160}\|(10|[0-9])\|</regex>
   <order>unifi.product,unifi.event_class,unifi.severity</order>
 </decoder>
 <!-- With a BSD syslog header Wazuh predecodes CEF as the program name. -->
