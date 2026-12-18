@@ -514,7 +514,7 @@
 
 <!-- Titles can move between CEF classes. Wazuh evaluates higher levels
      first, so explicitly exclude classes with existing Network rules. -->
-<var name="UNIFI_RESERVED_CLASSES">^(?:101|200|201|203|512|538|54[2-6])$</var>
+<var name="UNIFI_RESERVED_CLASSES">^(?:101|200|201|203|512|534|538|54[2-6])$</var>
 <group name="unifi,unifi_network,unifi_gateway,">
   <rule id="100310" level="10">
     <if_sid>100201</if_sid>
@@ -571,5 +571,14 @@
     <options>no_full_log</options>
     <description>UniFi Network detected WAN packet loss</description>
     <group>unifi_detection,unifi_availability,</group>
+  </rule>
+  <!-- A delay reported by Network, independent of the authentication outcome. -->
+  <rule id="100317" level="6">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2">^534$</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|534\|Slow RADIUS Authentication\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network reported slow RADIUS authentication</description>
+    <group>unifi_detection,unifi_availability,unifi_radius,</group>
   </rule>
 </group>
