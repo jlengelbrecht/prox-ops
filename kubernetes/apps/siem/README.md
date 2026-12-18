@@ -596,7 +596,7 @@ Service and DNS while other senders rely on them. No PVC deletion is needed.
 
 ## Read-only Wazuh MCP
 
-The [GenSecAI 5.1.1 server](https://github.com/gensecaihq/Wazuh-MCP-Server/releases/tag/v5.1.1)
+The [GenSecAI server](https://github.com/gensecaihq/Wazuh-MCP-Server)
 runs separately in `siem`. Its single tool `get_alerts_aggregated` counts only
 indexed rules 100101 and 100102 by Wazuh ingestion time. Use
 `timestamp_start` of `now-5m`, `now-15m`, `now-30m`, `now-1h`, `now-6h`,
@@ -605,6 +605,14 @@ its default. No agent, severity, description or raw document data is returned.
 A missing index, failed shard, timeout or inconsistent count fails the call.
 Compare successful counts with the same window in Threat Hunting. Source
 event times can differ from ingestion times during replay.
+
+Keep `WAZUH_API_VERSION=4` while the adapter targets Wazuh 4.x. The manager
+is deliberately unreachable. Automatic detection falls back to a 5.x
+findings probe that the adapter rejects with HTTP 400, even when the
+connector pod is Ready. Before changing major versions, review the adapter
+and run `python3 -m unittest discover -s tests/wazuh -p test_counts.py`.
+This exercises the pinned MCP image against the adapter with synthetic
+counts and no external network.
 
 Open Connector alone can reach the internal Envoy listener over HTTP on
 9090. The `X-Open-Connector-Connection` value `omarchy-wazuh` identifies
