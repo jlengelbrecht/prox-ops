@@ -18,8 +18,8 @@ target = ("127.0.0.1", 5514)
 header = b"<14>Dec 15 10:22:31 lab "
 
 
-def network(code, name, severity):
-    return f"CEF:0|Ubiquiti|UniFi Network|10.0|{code}|{name}|{severity}|msg=private-marker".encode()
+def network(code, name, severity, version="10.0"):
+    return f"CEF:0|Ubiquiti|UniFi Network|{version}|{code}|{name}|{severity}|msg=private-marker".encode()
 
 
 detections = [
@@ -29,7 +29,20 @@ detections = [
     (512, "Device Offline", 8, "100213", 8),
     (538, "STP Port Blocked", 8, "100214", 9),
 ]
-security = [network(code, name, severity) for code, name, severity, _, _ in detections]
+context = [
+    (203, "Blocked by Firewall", 4, "100240", 3),
+    (545, "Config Created", 5, "100241", 5),
+    (546, "Config Modified", 5, "100242", 5),
+]
+security = [network(code, name, severity) for code, name, severity, _, _ in detections + context]
+# A title in the extension cannot override a different or legacy header.
+fallback = [
+    network(545, "Admin Made Config Changes", 5, "9.3.33") +
+    b" CEF:0|Ubiquiti|UniFi Network|11.1.61|545|Config Created|5|",
+    header + network(546, "Config Created", 5) + b" |546|Config Modified|",
+    network(542, "Synthetic Started", 1),
+    header + network(543, "Synthetic", 2),
+]
 restart = (b"procd: Process '/usr/sbin/hostapd -P /var/run/hostapd/wifi0ap1.pid private-marker.cfg'"
            b" exited with status 256 - scheduling for restart (PID: 42)")
 timed_restart = (b"procd: Process '/usr/sbin/hostapd /etc/private-marker.cfg' (pid 42, uid 0, pending 0, crashes 5)"
@@ -49,7 +62,8 @@ aps = [f"127.0.0.{i}" for i in range(5, 10)]
 for source, messages in [
     ("127.0.0.10", [header + restart, header + driver_failure, ac_header + restart, ac_header + ac_driver, *security]),
     (gateway, [header + restart, device_header + driver_failure, *security, header + security[1],
-               network(401, "WiFi Client Disconnected", 2)]),
+               network(401, "WiFi Client Disconnected", 2), *fallback,
+               *(header + network(code, name, severity, "11.1.61") for code, name, severity, _, _ in context)]),
     (nvr, [*security, header + restart]),
     (nas, [*security, header + restart]),
     ("127.0.0.2", [other, console, protect, drive, login]),
@@ -80,6 +94,9 @@ for source, messages in [
 
 expected = [
     *((gateway, rid, "Network", str(code), str(severity)) for code, _, severity, rid, _ in detections),
+    *[(gateway, rid, "Network", str(code), str(severity)) for code, _, severity, rid, _ in context] * 2,
+    *((gateway, "100201", "Network", code, severity)
+      for code, severity in [("545", "5"), ("546", "5"), ("542", "1"), ("543", "2")]),
     (gateway, "100211", "Network", "200", "7"),
     (gateway, "100201", "Network", "401", "2"),
     (gateway, "100203", "OS", "123", "7"),
@@ -110,6 +127,7 @@ expected_ap = {(ap, str(base + i)): decoder
                for i, ap in enumerate(aps)}
 levels = {rid: level for _, _, _, rid, level in detections}
 levels.update({"100215": 9, "100216": 9, "100217": 9})
+context_levels = {rid: level for _, _, _, rid, level in context}
 for line in path.read_text().splitlines():
     alert = json.loads(line)
     src = alert.get("location", "")
@@ -126,8 +144,10 @@ for line in path.read_text().splitlines():
         device_rules.append(alert["rule"]["id"])
         continue
     assert "full_log" not in alert and "private-marker" not in line, alert["rule"]["id"]
-    assert rule["level"] == levels.get(rule["id"], 3)
+    assert rule["level"] == levels.get(rule["id"], context_levels.get(rule["id"], 3))
     assert ("unifi_detection" in rule["groups"]) == (rule["id"] in levels)
+    assert ("unifi_config_change" in rule["groups"]) == (rule["id"] in {"100241", "100242"})
+    assert ("unifi_firewall_block" in rule["groups"]) == (rule["id"] == "100240")
     data = alert["data"]["unifi"]
     product = data.get("product", "Network")
     decoder = "unifi-network-cef" if product == "Network" else "unifi-console-cef"

@@ -24,6 +24,32 @@
     <options>no_full_log</options>
     <description>UniFi Network administrative access</description>
   </rule>
+  <!-- Context for Threat Hunting. Never page on routine firewall or audit traffic. -->
+  <rule id="100240" level="3">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2">^203$</field>
+    <options>no_full_log</options>
+    <description>UniFi Network firewall blocked traffic</description>
+    <group>unifi_firewall_block,</group>
+  </rule>
+  <!-- Older releases used 545 for general changes. Match only the CEF header,
+       including when pre-decoding consumed the CEF program name. -->
+  <rule id="100241" level="5">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2">^545$</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|545\|Config Created\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network configuration created</description>
+    <group>unifi_config_change,</group>
+  </rule>
+  <rule id="100242" level="5">
+    <if_sid>100201</if_sid>
+    <field name="unifi.event_class" type="pcre2">^546$</field>
+    <match type="pcre2">^(?:CEF:)?0\|Ubiquiti\|UniFi Network\|[0-9.]{1,32}\|546\|Config Modified\|</match>
+    <options>no_full_log</options>
+    <description>UniFi Network configuration modified</description>
+    <group>unifi_config_change,</group>
+  </rule>
   <rule id="100210" level="8">
     <if_sid>100201</if_sid>
     <field name="unifi.event_class" type="pcre2">^101$</field>

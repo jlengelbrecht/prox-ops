@@ -79,6 +79,8 @@ triage guidelines. Only rule 100211 pages. Containment remains manual.
 | 100210 | Investigate clusters of administrator login failures and unexpected successful access. Confirm identity at the source. |
 | 100215–100217 | Review high-severity OS, Protect and Drive events in the corresponding console before escalation. |
 | 100213–100214, 100221–100225, 100231–100235 | Check device availability, switching loops and wireless health. Repeated AP alerts can be suppressed for 15 minutes per rule. |
+| 100240 | Review firewall block volume separately from intrusion detections. |
+| 100241–100242 | Check configuration changes against planned work and the console audit history. |
 | 100201–100205 | Use ordinary console events and administrative access as context. |
 | 100101 | Group denials by actor digest, verb and resource. Check failed automation and unusual bursts. |
 | 100102 | Compare accepted requests with actual RBAC state and approved changes. A patch can be a dry run or reconciliation. |
@@ -256,7 +258,7 @@ addresses. The following consoles can trigger the custom CEF rules.
 
 | Sender | Expected source | Accepted CEF products | Base rules |
 | --- | --- | --- | --- |
-| UDM SE | `10.20.66.1` | UniFi Network, OS | 100201, 100202, 100203 |
+| UDM SE | `10.20.66.1` | UniFi Network, OS | 100201, 100202, 100203, 100240–100242 |
 | UNVR Pro | `10.20.64.3` | UniFi Protect, OS | 100204, 100203 |
 | UNAS Pro 8 | `10.20.66.109` | UniFi Drive, OS | 100205, 100203 |
 
@@ -311,6 +313,29 @@ an explicit pilot exception.
    Allow for indexing delay. Check source, UDP delivery and CEF framing on
    a miss. Never widen to an entire VLAN. The Kubernetes-only MCP counts
    cannot validate this feed.
+
+### UniFi Network context
+
+Only the gateway can trigger the following children of rule 100201.
+They add no fields or notifications. Use these filters in Threat Hunting.
+
+| Filter | Network CEF header | Level |
+| --- | --- | --- |
+| `rule.id:100240` | 203, firewall block | 3 |
+| `rule.id:100241` | 545 with title `Config Created` | 5 |
+| `rule.id:100242` | 546 with title `Config Modified` | 5 |
+
+Count configuration events with `rule.groups:unifi_config_change`. The
+[Network examples](https://github.com/Halino/Wazuh-Unifi/blob/a053096f5ab9e98900b041cfd759899649bcde1c/tests/sample_logs.txt)
+include an older general change under 545. Unknown titles for 545 and 546
+stay under 100201. The rules check titles in memory and omit the full message.
+After rollout, compare new counts with the corresponding console events.
+Historical alerts retain their original IDs. Only 100211 pages.
+
+For discovery, filter `rule.id:100201 AND data.unifi.event_class:(542 OR 543)`.
+Both remain at level 3. Verify each class independently against the gateway
+CEF header before assigning meaning. Similar counts do not establish a pair.
+Keep archives off and record only validated categories and counts.
 
 ### UniFi detections
 

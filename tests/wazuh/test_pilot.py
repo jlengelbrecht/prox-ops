@@ -283,7 +283,8 @@ exec framework/python/bin/python3 -
             initial = "wazuh_unifi_threat_last_timestamp_seconds 0\n"
             marker.write_text(initial)
             for bad in [event(-600), event(120), event(rule="100212"), event(rule="100102"),
-                        event(decoder="other"), event(code="201")]:
+                        event(rule="100240", code="203"), event(rule="100241", code="545"),
+                        event(rule="100242", code="546"), event(decoder="other"), event(code="201")]:
                 record(bad)
             self.assertEqual(marker.read_text(), initial)
             record(event())
