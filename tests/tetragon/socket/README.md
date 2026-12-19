@@ -1,6 +1,6 @@
 # KRT-06 · Sonarr containerd connection guard
 
-This pilot covers the Sonarr app and Exportarr on k8s-work-7 in media.
+This pilot covers the Sonarr app and Exportarr on one approved worker.
 Sonarr does not mount the host socket. This limits future access by path
 if either socket becomes reachable. It does not grant access or mount it.
 
@@ -17,7 +17,7 @@ and the independent Sonarr miner guard unchanged.
 - Check the media namespace, all three Sonarr labels, ReplicaSet owner,
   deployment, two container names and worker together. Exclude processes
   using either the host mount or host network namespace. Keep the hostname
-  and control-plane exclusions. Spegel needs containerd in kube-system.
+  and control-plane exclusions. Preserve legitimate system clients.
 - Tetragon can load a policy if it cannot evaluate the
   [node selector](https://github.com/cilium/tetragon/blob/v1.8.0/docs/content/en/docs/concepts/tracing-policy/k8s-filtering.md).
   Node selection limits loading under normal conditions. Never rely on it
@@ -31,10 +31,11 @@ and the independent Sonarr miner guard unchanged.
 
 ## Offline rehearsal
 
-With the [disposable VM prerequisites](../outage/README.md), run from the root
+With the [disposable VM prerequisites](../outage/README.md), set
+`approved_worker` from the independently verified placement. Run from the root
 
 ```sh
-KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/busybox-static bash tests/tetragon/outage/run.sh --socket
+EXPECTED_SOCKET_WORKER="$approved_worker" KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/busybox-static bash tests/tetragon/outage/run.sh --socket
 ```
 
 The harness rejects changes to scope or hook shape, then substitutes
@@ -47,14 +48,18 @@ exercise Kubernetes attribution. Never run its scripts on a host.
 ## Production gates and recovery
 
 1. Verify Sonarr placement and readiness, the active node baseline and
-   access to Flux and Warpgate. Check critical services on the same worker
-   including Spegel, the Flux controllers, Open Connector and Wazuh.
+   emergency access. Verify reconciliation, recovery services, system
+   runtime clients and telemetry health before and after each step.
 2. Start with monitor. Check the live spec and wait for at least two
    60-second scrapes. Require eight enabled policies on just the intended
    worker, seven on each other active node and one skip per other agent.
    Check the guard's kernel memory on the selected worker only. Require
    normal Sonarr activity and no unexpected matches for at least ten
-   minutes before activation. Test removal through Flux before enforcing.
+   minutes before activation. Check scrape continuity and ring buffer,
+   export, rate-limit and downstream delivery loss across the entire
+   observation window. Stop on any loss or incomplete coverage and
+   restart the window after recovery. Test removal through Flux before
+   enforcing.
 3. Return to the verified monitor configuration before changing just
    policy-mode. Repeat placement and health checks for at least ten
    minutes after activation. Look for monitor_override or override in

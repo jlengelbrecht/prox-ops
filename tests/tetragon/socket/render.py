@@ -1,4 +1,5 @@
 """Check the entire guard before adapting its Kubernetes identity for a disposable VM."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,9 +12,12 @@ rendered = list(yaml.safe_load_all(subprocess.check_output(["kustomize", "build"
 guard, = [p for p in rendered if p["metadata"]["name"] == name]
 spec = guard["spec"]
 mode = spec["options"][0]["value"]
+worker = os.environ.get("EXPECTED_SOCKET_WORKER")
+if not worker:
+    raise SystemExit("Supply the independently verified EXPECTED_SOCKET_WORKER")
 expected = {
     "nodeSelector": {
-        "matchLabels": {"kubernetes.io/hostname": "k8s-work-7"},
+        "matchLabels": {"kubernetes.io/hostname": worker},
         "matchExpressions": [
             {"key": "node-role.kubernetes.io/" + role, "operator": "DoesNotExist"}
             for role in ("control-plane", "master")
