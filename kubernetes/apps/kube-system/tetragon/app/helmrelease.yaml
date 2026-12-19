@@ -28,7 +28,7 @@ spec:
     spec:
       chart: tetragon
       # renovate: datasource=helm registryUrl=https://helm.cilium.io
-      version: 1.6.0
+      version: 1.8.0
       sourceRef:
         kind: HelmRepository
         name: cilium-charts
@@ -48,6 +48,9 @@ spec:
     cleanupOnFail: true
     recreate: true
   values:
+    # Use the chart’s matching agent and operator images for every upgrade.
+    # Keep the existing bounded log rotation on the runtime filesystem.
+    exportDirectory: /var/run/cilium/tetragon
     # One unavailable worker can otherwise consume the entire rollout budget.
     updateStrategy:
       type: RollingUpdate
@@ -84,10 +87,6 @@ spec:
     # =============================================================================
     tetragon:
       enabled: true
-      image:
-        repository: quay.io/cilium/tetragon
-        # renovate: datasource=docker depName=quay.io/cilium/tetragon
-        tag: v1.6.1
 
       # -------------------------------------------------------------------------
       # SAFETY: OBSERVABILITY-ONLY MODE
@@ -165,10 +164,6 @@ spec:
     # =============================================================================
     tetragonOperator:
       enabled: true
-      image:
-        repository: quay.io/cilium/tetragon-operator
-        # renovate: datasource=docker depName=quay.io/cilium/tetragon-operator
-        tag: v1.6.1
       resources:
         limits:
           cpu: 100m
@@ -190,7 +185,7 @@ spec:
     # Runtime hooks (NRI/OCI) are disabled because:
     # 1. Talos containerd has NRI disabled by default
     # 2. Enabling NRI requires additional Talos machine config changes
-    # 3. Tetragon works fine without them (falls back to cgroup scanning)
+    # 3. API-based filtering is best effort at container startup.
     # =============================================================================
     rthooks:
       enabled: false

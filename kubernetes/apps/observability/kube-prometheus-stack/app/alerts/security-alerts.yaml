@@ -42,14 +42,17 @@ spec:
             summary: "Tetragon node inventory unavailable"
             description: "Check kube-state-metrics before relying on the agent coverage count."
 
-        # The agent can increment events_exported_total even when encoding fails.
-        # Compare attempts to independent CRI reads. Quiet nodes need no heartbeat.
+        # In 1.8, failed exports no longer advance the success counter.
+        # Exclude quiet nodes only when neither counter nor policy activity rose.
+        # The failure series may be absent on older agents during the roll.
         - alert: TetragonExportFeedMissing
           expr: |
             node:tetragon_agent_up:max
             unless on (node) (
               (
                 max by (node) (increase(tetragon_events_exported_total{job="tetragon"}[15m])) == 0
+                unless on (node)
+                sum by (node) (increase(tetragon_events_export_failed_total{job="tetragon"}[15m])) > 0
                 unless on (node)
                 sum by (node) (increase(tetragon_policy_events_total{job="tetragon",namespace!~"kube-system|cilium|"}[15m])) > 0
               )
