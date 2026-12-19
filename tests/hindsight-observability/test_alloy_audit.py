@@ -2,6 +2,7 @@
 import contextlib
 import json
 import os
+import runpy
 from pathlib import Path
 import signal
 import socket
@@ -155,6 +156,10 @@ class AuditTests(unittest.TestCase):
             self.assertNotIn(MARKER, line)
             data = json.loads(line)
             self.assertRegex(data.pop("actor"), "^[a-f0-9]{64}$")
+            if i == 1:
+                self.assertEqual(data.pop("actorClass"), "other")
+                self.assertEqual(data.pop("signal"), "denial")
+                self.assertEqual(data.pop("podSecurity"), "none")
             self.assertEqual(data, {"auditID": uid(i), "code": "403" if i == 1 else "200",
                                     "stage": "ResponseComplete" if i == 1 else "ResponseStarted",
                                     "apiGroup": "rbac.authorization.k8s.io" if i == 1 else "",
@@ -175,3 +180,75 @@ class AuditTests(unittest.TestCase):
             self.received(4)
         self.assertEqual([json.loads(line)["auditID"] for _, _, line in self.receiver.entries],
                          [uid(i) for i in range(1, 5)])
+
+    def test_review_signals_and_receiver_parity(self):
+        receiver = runpy.run_path(str(AUDIT.parents[3] / "siem/wazuh/app/audit.py"))
+        rows, expected = [], []
+        violation = "pod-security.kubernetes.io/audit-violations"
+        flux = "system:serviceaccount:flux-system:"
+        kustomize = "kustomize.toolkit.fluxcd.io"
+        helm = "helm.toolkit.fluxcd.io"
+
+        def add(signal, resource, verb, sub="", *, group="", ns="test", actor=MARKER,
+                role="other", code=200, phase="ResponseComplete", psa="none", **extras):
+            rows.append(event(len(rows) + 1, verb=verb, stage=phase, user={"username": actor},
+                              responseStatus={"code": code}, objectRef=dict(namespace=ns, resource=resource,
+                              subresource=sub, apiGroup=group, name=MARKER), **extras))
+            expected.append((signal, role, psa) if signal else (None,) * 3)
+
+        add("gitops", "kustomizations", "patch", group=kustomize)
+        add("rbac", "rolebindings", "create", group=receiver["RBAC"])
+        add("denial", "pods", "get", "exec", code=403)
+        add("access", "pods", "get", "exec", code=101, phase="ResponseStarted")
+        add("sensitive", "secrets", "get")
+        add(None, "pods", "get", "exec", code=101)
+        add("access", "pods", "create", "attach", annotations={violation: "privileged=true"})
+        add("access", "pods", "create", "portforward")
+        add("proxy", "nodes", "get", "proxy", ns="", code=101, phase="ResponseStarted")
+        add(None, "nodes", "get", "proxy", ns="", code=101)
+        add("proxy", "nodes", "get", "proxy", ns="")
+        add("pod", "pods", "patch", "ephemeralcontainers")
+        add("pod", "pods", "create", annotations={violation: MARKER + " privileged=true)"}, psa="privileged")
+        add("pod", "pods", "update", annotations={violation: MARKER + " unprivileged=true"}, psa="violation")
+        add(None, "pods", "create", annotations={"other": "privileged=true"})
+        add(None, "pods", "patch", "status", annotations={violation: MARKER})
+        add("sensitive", "serviceaccounts", "create", "token")
+        add("sensitive", "secrets", "list", ns="", actor=flux + "other", role="service")
+        add(None, "secrets", "get", actor=flux + "other")
+        add(None, "secrets", "get", actor="system:node:test")
+        add("binding", "clusterrolebindings", "patch", group=receiver["RBAC"], ns="",
+            actor=flux + "helm-controller", role="flux")
+        add("rbac", "roles", "update", group=receiver["RBAC"], actor=flux + "kustomize-controller", role="flux")
+        add(None, "kustomizations", "patch", group=kustomize, actor=flux + "kustomize-controller")
+        add(None, "helmreleases", "update", group=helm, actor=flux + "helm-controller")
+        add(None, "helmreleases", "patch", "status", group=helm)
+        add("gitops", "helmreleases", "patch", group=helm, actor=flux + "helm-controller-copy", role="service")
+        add("gitops", "helmreleases", "patch", group=helm, actor=flux + "helm-controller",
+            role="delegated", impersonatedUser={"username": MARKER})
+        add("access", "pods", "get", "exec", actor="", role="unknown")
+        add("denial", "secrets", "get", actor="system:anonymous", role="anonymous", code=401)
+        add("denial", "secrets", "get", actor="system:node:test", role="node", code=403)
+        self.source.touch()
+        with self.collector():
+            self.append(*rows)
+            self.received(len(rows))
+        self.assertEqual(len(self.receiver.entries), len(rows))
+        selected = []
+        for i, (labels, stamp, line) in enumerate(self.receiver.entries, 1):
+            self.assertEqual(labels, {"job": "kubernetes-audit", "node_name": "ctrl-test"})
+            self.assertEqual(stamp, (1797206400 + i) * 10**9 + 123456000)
+            self.assertNotIn(MARKER, line)
+            self.assertNotIn(flux, line)
+            data = json.loads(line)
+            self.assertEqual(data["auditID"], uid(i))
+            self.assertEqual((data.get("signal"), data.get("actorClass"), data.get("podSecurity")), expected[i-1], i)
+            if "signal" in data:
+                selected.append(receiver["select"](str(stamp), data, stamp))
+            else:
+                self.assertEqual(set(data), set(receiver["PATTERNS"]))
+        self.assertNotEqual(selected[0]["actor"], selected[-1]["actor"])
+        pairs = list(receiver["reviews"](reversed(selected[:5]), {}))
+        self.assertEqual([pair["reviewKind"] for pair in pairs],
+                         ["gitops_rbac", "rbac_access", "denied_access", "access_sensitive"])
+        self.assertTrue(all(0 < int(p["auditTimeNs"]) - int(p["priorTimeNs"]) <= 2 * 10**9 for p in pairs))
+        self.assertEqual(list(receiver["reviews"]([v for v in selected if v["actorClass"] == "flux"], {})), [])
