@@ -21,6 +21,9 @@ cleanup() {
 trap cleanup EXIT
 root=$work/root
 mkdir -p "$root"/{bin,etc,proc,sys,run,tmp,dev,var/run,root,usr/bin,var/lib}
+# cpio retains these modes. The guest reader drops to UID 65534.
+# Keep the enclosing host directory private regardless of the caller's umask.
+chmod 0755 "$root" "$root/tmp"
 # Tetragon 1.8.0. Extract only the binaries and BPF objects. Never start this container.
 cid=$(docker create --network none --entrypoint=/bin/true \
     quay.io/cilium/tetragon@sha256:5ed9088a1582131d71b06c98e0d549a37a71ae63ab13aabefc7a47553c822a9d)

@@ -37,7 +37,20 @@ def replay(records):
         {"result": "allowed"}, {"phase": "monitor"}, {"result": "NotifyEnforcer"}, {"policy": "other"}
     )]
     data = "".join(json.dumps({"drill": record}) + "\n" for record in records + controls)
-    result = subprocess.check_output(cmd, input=data, text=True, timeout=90)
+    # The manager drops privileges. Stage its read-only fixtures inside a
+    # private directory so restrictive checkout modes do not hide a rule.
+    with TemporaryDirectory() as tmp:
+        for i, arg in enumerate(cmd):
+            if arg != "-v":
+                continue
+            source, target, mode = cmd[i + 1].rsplit(":", 2)
+            if mode != "ro" or not Path(source).is_file():
+                raise RuntimeError("expected a read-only manager fixture")
+            fixture = Path(tmp) / str(i)
+            fixture.write_bytes(Path(source).read_bytes())
+            fixture.chmod(0o444)
+            cmd[i + 1] = f"{fixture}:{target}:ro"
+        result = subprocess.check_output(cmd, input=data, text=True, timeout=90)
     parts = result.split("**Phase 1:")[1:]
     if len(parts) != len(records + controls):
         raise RuntimeError("incomplete Wazuh replay")

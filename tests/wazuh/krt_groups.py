@@ -45,11 +45,15 @@ def run(records=(), replay=None):
         finally:
             subprocess.run(["docker", "rm", "-v", cid], check=True, stdout=subprocess.DEVNULL)
         binary.chmod(0o555)
+        # Only the private staging copy needs to be readable by container UID 65534.
+        script = Path(tmp) / "lab.py"
+        script.write_bytes(Path(__file__).read_bytes())
+        script.chmod(0o444)
         cmd = ["docker", "run", "--rm", "--cidfile", str(Path(tmp) / "id"), "-i", "--network=none", "--cap-drop=ALL",
                "--security-opt=no-new-privileges", "--read-only", "--user=65534:65534",
                "--tmpfs=/tmp:rw,noexec,nosuid,size=32m,mode=1777",
                "-v", f"{binary}:/bin/alertmanager:ro",
-               "-v", f"{Path(__file__).resolve()}:/lab.py:ro", PYTHON, "python", "-IB", "/lab.py", "sink"]
+               "-v", f"{script}:/lab.py:ro", PYTHON, "python", "-IB", "/lab.py", "sink"]
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
             try:
                 print(json.dumps([config(), records]), file=proc.stdin, flush=True)
