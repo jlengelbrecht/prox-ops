@@ -805,12 +805,13 @@ rule engine and synthetic input. Check the alert expressions using
 
 ```sh
 work=$(mktemp -d)
-cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml tests/wazuh/freshness.test.yaml "$work/"
+cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml tests/wazuh/freshness.test.yaml tests/wazuh/daily.test.yaml "$work/"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/notifications.yaml > "$work/notify-rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/correlation.yaml > "$work/correlation-rules.yaml"
 yq '.spec' kubernetes/apps/siem/wazuh/app/freshness.yaml > "$work/freshness-rules.yaml"
-(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml freshness.test.yaml)
+yq '.spec' kubernetes/apps/siem/wazuh/app/daily.yaml > "$work/daily-rules.yaml"
+(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml freshness.test.yaml daily.test.yaml)
 ```
 
 ```sh
