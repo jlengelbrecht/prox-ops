@@ -232,7 +232,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 6
         - name: audit-receiver
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
           command: [python, -IB, /app/audit.py, receive]
           securityContext:
             runAsUser: 1000
@@ -251,7 +251,7 @@ spec:
             - {name: audit-code, mountPath: /app, readOnly: true}
             - {name: audit-server, mountPath: /tls, readOnly: true}
         - name: krt-receiver
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
           command: [python, -IB, /app/krt.py, receive]
           securityContext:
             <<: *nonroot
@@ -265,7 +265,7 @@ spec:
             - {name: krt-code, mountPath: /app, readOnly: true}
             - {name: krt-server, mountPath: /tls, readOnly: true}
         - name: audit-counts
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
           command: [python, -IB, /app/counts.py]
           securityContext:
             runAsUser: 1000
@@ -283,7 +283,7 @@ spec:
             - {name: counts, mountPath: /run/counts, readOnly: true}
             - {name: counts-tls, mountPath: /tls, readOnly: true}
         - name: unifi-repeat
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
           command: [python, -IB, /app/correlation.py]
           securityContext:
             runAsUser: 1000
@@ -301,7 +301,7 @@ spec:
             - {name: ca, mountPath: /tls, readOnly: true}
             - {name: repeat-signals, mountPath: /repeat}
         - name: daily-summary
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
           command: [python, -IB, /app/daily.py]
           securityContext:
             runAsUser: 1000
