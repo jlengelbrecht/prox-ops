@@ -58,3 +58,10 @@ with urlopen(req, context=ssl.create_default_context(cafile="config/certs/ca.crt
         raise RuntimeError("Admin verification failed")
 PY
 echo "Indexer configuration verified"
+# A backup failure must not block ingestion. The separate freshness alarm
+# detects a missing or stalled native repository even if VolSync succeeds.
+if python3 -IB /run/config/snapshots.py configure >"$work/snapshot" 2>&1; then
+    echo "Native snapshot configuration verified"
+else
+    echo "Native snapshot configuration unavailable" >&2
+fi

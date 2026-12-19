@@ -28,6 +28,18 @@ spec:
             backup: volsync-test
             schedule: "0,30 * * * *"
 
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: siem
+            backup: wazuh-snapshots
+            schedule: "0 */6 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: siem
+            backup: wazuh-manager-backup
+            schedule: "0 */6 * * *"
         # Prefer the live schedule. Keep the expected labels through
         # deletion or scrape loss, even before the very first observation.
         - record: volsync:backup_created_or_expected_seconds

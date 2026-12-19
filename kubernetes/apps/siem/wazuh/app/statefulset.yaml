@@ -40,6 +40,7 @@ spec:
             - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
           command: [/bin/bash, /run/config/sync.sh]
           volumeMounts:
+            - {name: snapshots, mountPath: /snapshots}
             - {name: index, mountPath: /var/lib/wazuh-indexer}
             - {name: config, mountPath: /run/config, readOnly: true}
             - {name: counts, mountPath: /run/counts, readOnly: true}
@@ -68,13 +69,17 @@ spec:
               # Keep built-in dashboard roles. Supply only bcrypt hashes to the indexer.
               echo >> config/opensearch-security/roles.yml
               cat /run/writer.yml >> config/opensearch-security/roles.yml
+              python3 -IB /run/snapshots.py watch &
               exec /entrypoint.sh opensearchwrapper
           volumeMounts:
+            - {name: snapshots, mountPath: /snapshots}
             - {name: index, mountPath: /var/lib/wazuh-indexer}
             - name: idp
               subPath: authentik.xml
               mountPath: /usr/share/wazuh-indexer/config/authentik.xml
               readOnly: true
+            - {name: snapshot-signals, mountPath: /snapshot-signals}
+            - {name: config, subPath: snapshots.py, mountPath: /run/snapshots.py, readOnly: true}
             - {name: config, subPath: writer.yml, mountPath: /run/writer.yml, readOnly: true}
             - name: config
               subPath: opensearch.yml
@@ -280,6 +285,7 @@ spec:
             - --collector.disable-defaults
             - --collector.textfile
             - --collector.textfile.directory=/signals
+            - --collector.textfile.directory=/snapshot-signals
             - --collector.textfile.directory=/repeat
             - --collector.textfile.directory=/journal
             - --collector.textfile.directory=/indexed
@@ -299,8 +305,13 @@ spec:
             - {name: repeat-signals, mountPath: /repeat, readOnly: true}
             - {name: journal-signals, mountPath: /journal, readOnly: true}
             - {name: indexed-signals, mountPath: /indexed, readOnly: true}
+            - {name: snapshot-signals, mountPath: /snapshot-signals, readOnly: true}
             - {name: notify-tls, mountPath: /tls, readOnly: true}
       volumes:
+        - name: snapshots
+          persistentVolumeClaim: {claimName: wazuh-snapshots}
+        - name: snapshot-signals
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: journal-signals
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: indexed-signals

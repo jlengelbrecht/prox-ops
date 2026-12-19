@@ -1,0 +1,16 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - ../../../../components/volsync
+patches:
+  - target:
+      group: volsync.backube
+      kind: ReplicationSource
+    patch: |-
+      - op: replace
+        path: /spec/restic/moverResources/requests/memory
+        value: 512Mi
+      - op: replace
+        path: /spec/restic/moverResources/limits/memory
+        value: 2Gi

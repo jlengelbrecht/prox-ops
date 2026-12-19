@@ -4,6 +4,7 @@ kind: Kustomization
 namespace: siem
 resources:
   - isolation.yaml
+  - snapshot-store.yaml
   - syslog.yaml
   - certificates.yaml
   - credentials.yaml
@@ -30,6 +31,7 @@ configMapGenerator:
       - unifi_rules.xml
       - manager-rbac.py
       - sync.sh
+      - snapshots.py
       - SecuritySync.java
       - saml.yml
   - name: wazuh-audit-code

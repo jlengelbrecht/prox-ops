@@ -2,6 +2,7 @@ network.host: 127.0.0.1
 node.name: wazuh-indexer
 cluster.name: wazuh
 path.data: /var/lib/wazuh-indexer
+path.repo: ["/snapshots"]
 path.logs: /var/log/wazuh-indexer
 discovery.type: single-node
 node.store.allow_mmap: false

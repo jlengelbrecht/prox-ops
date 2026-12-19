@@ -7,6 +7,14 @@ tests:
   - name: two and four intervals since success, duplicate scrapes, recovery
     interval: 1m
     input_series:
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="siem",backup="wazuh-manager-backup",schedule="0 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="siem",backup="wazuh-manager-backup",schedule="0 */6 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="siem",backup="wazuh-snapshots",schedule="0 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="siem",backup="wazuh-snapshots",schedule="0 */6 * * *"}'
+        values: '0+60x1450'
       - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="access",backup="warpgate",schedule="0 */6 * * *"}'
         values: '0x1450'
       - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="access",backup="warpgate",schedule="0 */6 * * *"}'
@@ -68,13 +76,13 @@ tests:
     promql_expr_test:
       - expr: count(ALERTS{alertname="VolSyncBackupMetricsMissing",alertstate="firing"})
         eval_time: 11m
-        exp_samples: [{labels: "{}", value: 2}]
+        exp_samples: [{labels: "{}", value: 4}]
       - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",alertstate="firing",pager="true"})
         eval_time: 2h
         exp_samples: [{labels: "{}", value: 1}]
       - expr: count(ALERTS{alertname="VolSyncBackupStale",alertstate="firing",pager="true"})
         eval_time: 24h
-        exp_samples: [{labels: "{}", value: 2}]
+        exp_samples: [{labels: "{}", value: 4}]
 
   - name: an overdue source disappears, still pages, then returns with a new success
     interval: 1m
