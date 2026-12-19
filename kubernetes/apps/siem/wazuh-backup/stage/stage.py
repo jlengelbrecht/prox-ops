@@ -89,7 +89,9 @@ def add(out, path, name, work):
 
 def archive(source, stage):
     with (stage / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Wait for an overlapping commissioning or scheduled run. The Job's
+        # active deadline bounds lock acquisition and SQLite backup time.
+        fcntl.flock(lock, fcntl.LOCK_EX)
         # Recover only this writer's scratch files after a killed attempt.
         for path in stage.glob(".building-*"):
             if path.is_dir() and not path.is_symlink():
