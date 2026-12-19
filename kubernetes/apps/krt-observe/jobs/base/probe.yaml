@@ -45,19 +45,22 @@ spec:
 
               openat = ctypes.CDLL(None, use_errno=True).openat
               openat.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
-              for delay in (0, 45, 15):
-                  if delay:
-                      time.sleep(delay)
-                  for path in paths:
-                      fd = openat(-100, path, os.O_RDONLY)
-                      if fd < 0:
-                          raise RuntimeError("openat failed", ctypes.get_errno())
-                      try:
-                          if os.read(fd, 3) != b"ok":
-                              raise RuntimeError("read failed")
-                      finally:
-                          os.close(fd)
-                  print("both reads passed", flush=True)
+              # The export masks paths. Space the controls between target reads.
+              start = time.monotonic()
+              for offset, path in ((0, paths[0]), (15, paths[1]), (30, paths[1]),
+                                   (45, paths[0]), (60, paths[0]), (75, paths[1])):
+                  remaining = offset - (time.monotonic() - start)
+                  if remaining > 0:
+                      time.sleep(remaining)
+                  fd = openat(-100, path, os.O_RDONLY)
+                  if fd < 0:
+                      raise RuntimeError("openat failed", ctypes.get_errno())
+                  try:
+                      if os.read(fd, 3) != b"ok":
+                          raise RuntimeError("read failed")
+                  finally:
+                      os.close(fd)
+                  print("read passed", flush=True)
               time.sleep(5)
           resources:
             requests: {cpu: 5m, memory: 16Mi}
