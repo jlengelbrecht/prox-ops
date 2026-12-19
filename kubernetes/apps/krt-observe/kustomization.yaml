@@ -4,3 +4,6 @@ kind: Kustomization
 resources:
   - isolation.yaml
   - observe.yaml
+  - jobs/selected
+  - jobs/unlabelled
+  - jobs/other
