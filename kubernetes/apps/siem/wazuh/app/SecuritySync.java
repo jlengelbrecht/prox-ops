@@ -78,6 +78,9 @@ class SecuritySync {
                   "must_not":[{"exists":{"field":"full_log"}},{"exists":{"field":"previous_output"}}]}}
                 """, List.of("timestamp", "id", "rule.id", "location", "decoder.name",
                         "data.unifi.ips_list", "data.unifi.event_class", "full_log", "previous_output"));
+        // All alert documents contribute to the total. Only these two fields are visible.
+        changed |= reader(users, definitions, "daily_summary_counts", "daily",
+                "{\"match_all\":{}}", List.of("timestamp", "rule.id"));
         if (!previous.equals(definitions)) update(dir, "roles", definitions);
         if (!BcryptFunction.getInstanceFromHash(hash).check(password, hash)) {
             admin.put("hash", BcryptFunction.getInstance(12).hash(password).getResult());

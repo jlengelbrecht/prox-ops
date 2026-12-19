@@ -10,15 +10,15 @@ They share Kubernetes and storage failure modes with Wazuh.
 
 ## Operating limits
 
-- Reserve 1.785 CPU and 3680 MiB on one worker, with memory limits totaling
-  8032 MiB. The separate audit reader requests 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
+- Reserve 1.795 CPU and 3704 MiB on one worker, with memory limits totaling
+  8128 MiB. The separate audit reader requests 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
   index and manager request 50 GiB and 10 GiB of RWO block storage.
   These are pilot allocations. Daily index growth and snapshot size must
   be measured before agreeing a retention window.
 - Baseline admission allows the manager to start as root, change identity
   and chroot. The other containers run as UID 1000. No host namespaces,
   host mounts, privileged sysctls, Kubernetes API token or cluster RBAC.
-  The single-node indexer disables mmap. The seven core containers share one
+  The single-node indexer disables mmap. The eight core containers share one
   network trust boundary. The default deny policy blocks pod ingress and
   egress. Only the internal Envoy proxy may reach the dashboard on TCP
   5601. Only the audit reader may reach the receiver on TCP 8443.
@@ -186,6 +186,38 @@ Check related blocked events (100212) and affected devices before responding.
   the rule and receiver together. Removing the receiver alone would re-enable
   the generic pager routes. The core restarts and retains its volumes.
 
+### Daily Discord summary
+
+At 08:00 America/New_York the daily-summary worker refreshes the previous
+complete UTC day. It queries on startup, hourly and at UTC midnight as well.
+Allow a few minutes for collection, scrape, evaluation and delivery. The
+report counts indexed alert documents across all rules and breaks out
+100101, 100102, 100202, 100211, 100212, 100240, 100301 and 100317. Other
+rules contribute only to the total. A quiet count does not prove coverage.
+Review ingestion warnings and late arrivals separately.
+
+The generated daily_summary_counts login can search only wazuh-alerts-4.x-*
+and read timestamp and rule.id. The loopback request asks for zero hits.
+Only numeric metrics cross the existing mTLS scrape. Discord credentials
+stay with Alertmanager. No new listener, outbound access or MCP permission
+is needed. The dedicated info route groups by UTC report day, sends to
+Discord alone and skips resolved messages. Existing incident routes remain
+independent.
+
+Check for nine series with `count(wazuh:daily_documents:fresh{namespace="siem"})`.
+Compare the send and success timestamps after 08:00. A failed query retries
+every 30 seconds. Five minutes of incomplete coverage triggers a separate
+Discord warning. Only a complete post-schedule snapshot within the next
+30 minutes may trigger the report. A missed window is not backfilled.
+Check Alertmanager reload health and provider failures separately. Restarts
+or lost notification state can affect delivery. Avoid manually replaying a
+report until you have checked the channel.
+
+To suspend delivery, disable only the WazuhDailySummary rule via GitOps.
+Reverting the full change restarts the core and briefly interrupts UDP.
+The security sync does not prune existing indexer users. Revoke the daily
+role and user through a reviewed security update if retiring this reader.
+
 ### UniFi correlation
 
 Once per minute, the `unifi-repeat` sidecar runs the fixed
@@ -289,7 +321,7 @@ counts. Check shipper failures and both source feeds after each rollout.
 Document counts alone cannot prove complete delivery.
 
 Changing the startup script rolls the single core pod and can lose UDP
-during the interruption. Confirm seven ready containers, active Filebeat
+during the interruption. Confirm eight ready containers, active Filebeat
 output and healthy audit delivery. For a regression revert the change
 through Flux. This returns to generated IDs and can cause replay again.
 The networkless test in `tests/wazuh/test_pilot.py` checks the pinned
@@ -789,8 +821,8 @@ kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
-Expect a completed security-sync init container, seven ready core containers,
-a Ready reader and MCP deployment, eleven issued certificates, five synced ExternalSecrets, two active bound
+Expect a completed security-sync init container, eight ready core containers,
+a Ready reader and MCP deployment, eleven issued certificates, six synced ExternalSecrets, two active bound
 claims and a verified TLS handshake. Validate synthetic events in an
 isolated instance. Do not append records manually to the live journal.
 Check the reader's counters and confirm matching IDs in Threat Hunting.

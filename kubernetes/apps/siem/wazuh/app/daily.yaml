@@ -1,0 +1,70 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-daily
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-daily
+      interval: 30s
+      rules:
+        # Fail closed on stale scrapes, partial sets or multiple simultaneous readers.
+        - record: wazuh:daily_documents:fresh
+          expr: |
+            wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal=~"total|100101|100102|100202|100211|100212|100240|100301|100317"}
+            and on (namespace,job,pod,instance)
+              (up{namespace="siem",job="wazuh-notify"} == 1)
+            and on (namespace,job,pod,instance)
+              (node_textfile_scrape_error{namespace="siem",job="wazuh-notify"} == 0)
+            and on (namespace,job,pod,instance)
+              (wazuh_daily_end_timestamp_seconds{namespace="siem",job="wazuh-notify"} == time() - time() % 86400)
+            and on (namespace,job,pod,instance)
+              (abs(time() - wazuh_daily_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}) < 3900)
+            and on (namespace,job,pod,instance)
+              (wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"} > 0)
+        - alert: WazuhDailySummary
+          # One stable identity per UTC day. Require a successful post-schedule query.
+          expr: |
+            (max(wazuh_daily_end_timestamp_seconds{namespace="siem",job="wazuh-notify"}) - 86400)
+            and on() (count(wazuh:daily_documents:fresh{namespace="siem"}) == 9)
+            and on() (count(count by (signal) (wazuh:daily_documents:fresh{namespace="siem"})) == 9)
+            and on() (count(wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}) == 1)
+            and on() (max(wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}) > time() - 1800)
+            and on() (max(wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}) <= time())
+            and on() (max(wazuh_daily_success_timestamp_seconds{namespace="siem",job="wazuh-notify"})
+              >= max(wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}))
+          labels:
+            namespace: siem
+            component: wazuh-daily
+            severity: info
+            report_day: '{{ ($value | toTime).Format "2006-01-02" }}'
+          annotations:
+            summary: 'Wazuh daily summary · {{ ($value | toTime).Format "2006-01-02" }} UTC'
+            description: |-
+              **{{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"total\"}" | first | value | printf "%.0f" }} indexed alerts** across all rules
+              **Kubernetes**
+              API denials {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100101\"}" | first | value | printf "%.0f" }} · Accepted ClusterRoleBinding requests {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100102\"}" | first | value | printf "%.0f" }}
+              **UniFi**
+              Admin access {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100202\"}" | first | value | printf "%.0f" }} · Firewall blocks {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100240\"}" | first | value | printf "%.0f" }}
+              Threats without reported block {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100211\"}" | first | value | printf "%.0f" }} · Reported blocked {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100212\"}" | first | value | printf "%.0f" }}
+              IPS checksum failures {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100301\"}" | first | value | printf "%.0f" }} · Slow RADIUS {{ query "wazuh:daily_documents:fresh{namespace=\"siem\",signal=\"100317\"}" | first | value | printf "%.0f" }}
+              Selected rules only. Counts include routine reconciliation.
+              [Security overview](https://wazuh.homelab0.org/app/dashboards#/view/homelab-security-overview-v1)
+        - alert: WazuhDailySummaryUnavailable
+          expr: |
+            ((count(wazuh:daily_documents:fresh{namespace="siem"}) or vector(0)) != 9)
+            or ((count(count by (signal) (wazuh:daily_documents:fresh{namespace="siem"})) or vector(0)) != 9)
+            or (max(wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}) <= time()
+              and max(wazuh_daily_success_timestamp_seconds{namespace="siem",job="wazuh-notify"})
+                < max(wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}))
+          for: 5m
+          labels:
+            namespace: siem
+            component: wazuh-daily
+            severity: warning
+          annotations:
+            summary: "Wazuh daily summary data is unavailable"
+            description: "Check the daily reader, indexer and wazuh-notify scrape. Missing counts cannot establish a quiet day."

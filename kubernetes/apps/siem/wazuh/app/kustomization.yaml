@@ -14,6 +14,7 @@ resources:
   - freshness.yaml
   - notifications.yaml
   - correlation.yaml
+  - daily.yaml
   - mcp.yaml
 configMapGenerator:
   - name: wazuh-config
@@ -43,3 +44,5 @@ configMapGenerator:
     files: [mcp-envoy.yaml]
   - name: wazuh-repeat-code
     files: [correlation.py, unifi-repeat.http]
+  - name: wazuh-daily-code
+    files: [daily.py]
