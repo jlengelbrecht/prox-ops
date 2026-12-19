@@ -7,4 +7,3 @@ resources:
   - dashboard/ks.yaml
   - unifi-monitor/ks.yaml
   - wazuh-backup/ks.yaml
-  - wazuh-restore/ks.yaml
