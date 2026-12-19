@@ -261,7 +261,7 @@ spec:
                                     (eq $who "system:serviceaccount:flux-system:helm-controller")
                                     (eq .delegate "system:serviceaccount:flagger-pilot:flux-flagger-pilot")
                                     (regexMatch "[?&]labelSelector=([^&]*%2[Cc])*owner(%3[Dd]|=)helm(%2[Cc]|&|$)" .uri)
-                                    (not (regexMatch "[?&]labelSelector(=.*)?&labelSelector([=&]|$)" .uri)) -}}
+                                    (not (regexMatch "[?&]labelSelector([=&].*)?&labelSelector([=&]|$)" .uri)) -}}
                       {{- $target = "helm_storage" -}}
                     {{- end -}}
                   {{- else if and (eq $signal "denial" "access") (eq .resource "pods") (eq .sub "exec")

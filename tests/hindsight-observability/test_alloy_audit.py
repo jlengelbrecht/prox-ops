@@ -308,6 +308,10 @@ class AuditTests(unittest.TestCase):
         add(helm, "flagger-pilot", "secrets", None, "list", delegate=MARKER, uri=selector)
         add(helm, "flagger-pilot", "secrets", None, "list", delegate=pilot, uri=selector + "-other")
         add(helm, "flagger-pilot", "secrets", None, "list", delegate=pilot, uri=selector + "&labelSelector=all")
+        add(helm, "flagger-pilot", "secrets", None, "list", delegate=pilot,
+            uri="/api/test?labelSelector&limit=1&labelSelector=owner%3Dhelm")
+        add(helm, "flagger-pilot", "secrets", None, "list", delegate=pilot,
+            uri="/api/test?labelSelector=owner%3Dhelm&limit=1&labelSelector")
         for verb, code in (("get", 403), ("create", 101)):
             add(newsletter, "media", "pods", "tautulli-bcdd6d859d-2kmcs", verb, code=code, sub="exec",
                 client="kubectl/v1.37.4 " + MARKER, phase="ResponseStarted" if code == 101 else "ResponseComplete")
