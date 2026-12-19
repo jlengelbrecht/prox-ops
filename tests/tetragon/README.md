@@ -4,6 +4,25 @@ Run `python3 tests/tetragon/check.py` from the repository with PyYAML, Helm, Kus
 
 The agent writes a rotating file. The stdout sidecar reads it and Alloy counts process records after CRI decoding. Alloy forwards to Loki tenant `1`. The agent's [export counter](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/exporter/exporter.go) advances even on encoding errors. The independent Alloy counter measures reads before the write to Loki. Confirm storage separately.
 
+## Export burst sizing
+
+On 16–18 December 2026 the busiest CI node peaked at roughly 175 events/s
+during the 03:45–03:50 UTC window. Sum per-node irates of export attempts
+and rate-limit drops. The [exporter](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/exporter/exporter.go)
+counts rejected events separately. The [limiter](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/ratelimit/ratelimit.go)
+refills at 200/s with a burst capacity of 12,000 at the new setting.
+Each agent has its own bucket with the same limit. Neither CI events nor
+policy hits are excluded to meet it. The replay uses rounded one-minute
+rates and cannot guarantee delivery for shorter bursts.
+
+After rollout compare Ready nodes, active agent scrapes, enabled policies,
+ring buffer loss, per-node export drops and Alloy reads. Verify the next CI
+burst with the same checks. Watch the 512 MiB agent limit, restarts, log
+rotation, Loki write failures and the existing sustained 100 KiB/s cluster
+alarm. A short spike can exceed that threshold. If pressure or sustained
+ingestion failures develop, revert the budget and its test together through
+Flux. The old budget can drop events during CI. Keep the alerts active.
+
 ## Original ConfigMap inventory
 
 The original definitions remain in Git history. The stack selects PrometheusRule resources. The [event counters](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/metrics/eventmetrics/eventmetrics.go) use uppercase event types and policy and hook labels. The chart preserves event namespaces and supplies the agent node.
@@ -27,7 +46,7 @@ TetragonExportFeedMissing compares active export attempts or policy events again
 ## Rollout and acceptance
 
 1. Before merging, privately capture the current Prometheus rules and targets from the rules and targets pages. Compare the names above. Check `count by (job,node) (up{job="tetragon"})`, `count by (type) (tetragon_events_total)`, `count by (policy,hook) (tetragon_policy_events_total)` and `count by (state) (tetragon_tracingpolicy_loaded)`. Resolve label differences before relying on the alerts.
-2. Watch Flux and the first updated agent. The rolling budget permits two unavailable agents in total including any existing outage. Check for policy load failures and verify both containers are Ready. The agent limits exports to 3,000 per minute and rotates at 10 MiB with five backups. Verify the actual rotation, agent memory, log volume and drops. If readiness, privacy or volume checks fail, revert the change through GitOps. The previous version has a known monitoring gap.
+2. Watch Flux and the first updated agent. The rolling budget permits two unavailable agents in total including any existing outage. Check for policy load failures and verify both containers are Ready. The agent limits exports to 12,000 per minute and rotates at 10 MiB with five backups. Verify the actual rotation, agent memory, log volume and drops. If readiness, privacy or volume checks fail, revert the change through GitOps. The previous version has a known monitoring gap.
 3. In an approved test namespace use a uniquely named short-lived workload running /bin/true. Correlate the same name, event time and node in bounded export-stdout logs and a tenant 1 Loki search such as `{namespace="kube-system",container="export-stdout"} |= "process_exec" |= "unique-probe-name"`. Confirm arguments, ancestors and probe payloads are absent. Keep only timestamps and sanitized identifiers.
 4. Compare `node:tetragon_agent_up:max`, `max by (node) (tetragon_events_last_exported_timestamp)`, `sum by (node_name) (increase(loki_process_custom_tetragon_events_total[15m]))` and `sum by (node) (rate(tetragon_events_exported_bytes_total[15m]))`. Check per-node Loki results over the same interval including the media and download workloads. Verify all eight alerts and the recording rule are healthy in Prometheus.
 5. Use an isolated Alertmanager or approved test receiver for delivery tests. Production routes warning, high and critical alerts to Discord. These rules omit the pager label. Check firing, grouping, repeat suppression and resolution. For an event test use an approved isolated replica of the detection with the benign probe binary and namespace, and a test-only route. Capture redacted times and counts. Never generate a real policy violation or page production to exercise the route.

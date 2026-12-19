@@ -123,9 +123,9 @@ spec:
       # The chart prefixes both filenames with its shared exportDirectory.
       # The export-stdout sidecar tails this rotating file for Alloy.
       exportFilename: tetragon.log
-      # Busy agents sustain ~42 events/s. Keep a bounded 50/s average
-      # with the field mask below and alert on sustained byte volume.
-      exportRateLimit: 3000  # events per minute per agent
+      # Per-agent token bucket. CI bursts reached ~175 events/s for several
+      # scrapes. Allow 200/s sustained and retain the drop and byte alarms.
+      exportRateLimit: 12000  # events per minute per agent
       # Filter before file and stdout. Keep event time and node (envelope),
       # workload identity and policy context. Omit argv, ancestors and probe args.
       fieldFilters: |-

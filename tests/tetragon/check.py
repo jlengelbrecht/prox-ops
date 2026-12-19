@@ -31,6 +31,41 @@ def render(path, archive, repo):
     return [item for item in yaml.safe_load_all(output) if item]
 
 
+def check_export_budget(config):
+    # Tetragon 1.6.1 refills the bucket over one minute. Replay rounded
+    # one-minute rates (export attempts plus drops) at even spacing within
+    # each sample. This cannot model sub-scrape bursts or downstream loss.
+    samples = (
+        (4, 4, 11, 16, 137, 162, 173, 161, 8, 4),
+        (4, 4, 5, 21, 124, 172, 166, 163, 18, 4),
+        (5, 7, 5, 15, 132, 175, 171, 160, 11, 4),
+    )
+
+    def loss(limit, rates):
+        tokens = limit
+        dropped = 0
+        for rate in rates:
+            for _ in range(60):
+                tokens = min(limit, tokens + limit / 60)
+                dropped += max(0, rate - tokens)
+                tokens = max(0, tokens - rate)
+        return dropped
+
+    budget = int(config["export-rate-limit"])
+    assert 0 < budget <= 12000
+    for rates in samples:
+        assert loss(3000, rates) > 0
+        assert loss(budget, rates) == 0
+    assert loss(budget, [500] * 3) > 0
+    assert int(config["export-file-max-size-mb"]) == 10
+    assert int(config["export-file-max-backups"]) == 5
+    allowed = json.loads(config["export-allowlist"])["event_set"]
+    assert set(allowed) == {"PROCESS_EXEC", "PROCESS_EXIT", "PROCESS_KPROBE",
+                            "PROCESS_UPROBE", "PROCESS_TRACEPOINT", "PROCESS_LSM"}
+    denied = [json.loads(line) for line in config["export-denylist"].splitlines() if line.strip()]
+    assert denied == [{"health_check": True}, {"namespace": ["", "cilium", "kube-system"]}]
+
+
 def check_agent():
     docs = render(APPS / "kube-system/tetragon/app/helmrelease.yaml",
                   "TETRAGON_CHART", "https://helm.cilium.io")
@@ -43,8 +78,7 @@ def check_agent():
         mounts = containers[name]["volumeMounts"]
         assert any(m["name"] == "export-logs" and m["mountPath"] == str(writer.parent) for m in mounts)
     assert config["export-file-perm"] == "600"
-    assert 0 < int(config["export-rate-limit"]) <= 3000
-    assert all(int(config[key]) > 0 for key in ("export-file-max-size-mb", "export-file-max-backups"))
+    check_export_budget(config)
     mask = json.loads(config["field-filters"])
     assert set(mask) == {"action", "fields"} and mask["action"] == "INCLUDE"
     assert set(mask["fields"].split(",")) == {
