@@ -92,7 +92,8 @@ class Pilot(unittest.TestCase):
         self.assertEqual(workload["metadata"]["name"], "wazuh-core")
         self.assertEqual(self.resources["Service"]["spec"]["selector"],
                          workload["spec"]["selector"]["matchLabels"])
-        self.assertFalse(any("persistentVolumeClaim" in v for v in self.pod["volumes"]))
+        self.assertEqual([v["persistentVolumeClaim"]["claimName"] for v in self.pod["volumes"]
+                          if "persistentVolumeClaim" in v], ["wazuh-snapshots"])
         names = {v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
                                  "wazuh-core-dashboard", "wazuh-core-bootstrap", "wazuh-idp",
@@ -233,7 +234,7 @@ exec framework/python/bin/python3 -
         exporter, = [c for c in self.pod["containers"] if c["name"] == "notify"]
         self.assertTrue(exporter["securityContext"]["runAsNonRoot"])
         self.assertEqual({m["mountPath"] for m in exporter["volumeMounts"]},
-                         {"/run/notify-web.yaml", "/signals", "/repeat", "/tls", "/journal", "/indexed"})
+                         {"/run/notify-web.yaml", "/signals", "/repeat", "/tls", "/journal", "/indexed", "/snapshot-signals"})
         self.assertTrue(all(m["readOnly"] for m in exporter["volumeMounts"]))
         tls = yaml.safe_load(config["notify-web.yaml"])["tls_server_config"]
         self.assertEqual(tls["client_auth_type"], "RequireAndVerifyClientCert")

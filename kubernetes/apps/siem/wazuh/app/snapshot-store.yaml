@@ -1,0 +1,38 @@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wazuh-snapshots
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  storageClassName: ceph-block
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-snapshots
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-snapshots
+      rules:
+        # Successful Restic copies alone cannot establish native snapshot health.
+        - alert: WazuhNativeSnapshotStale
+          expr: |
+            absent(wazuh_native_snapshot_timestamp_seconds{namespace="siem",job="wazuh-notify"})
+            or abs(time() - max(wazuh_native_snapshot_timestamp_seconds{namespace="siem",job="wazuh-notify"})) > 25200
+          for: 15m
+          labels:
+            namespace: siem
+            severity: warning
+            component: wazuh
+          annotations:
+            summary: Wazuh native snapshots are missing or over seven hours old
+            description: Check the ops08 repository and policy, completed alert and dashboard indices, snapshot PVC and exporter before trusting a VolSync copy.

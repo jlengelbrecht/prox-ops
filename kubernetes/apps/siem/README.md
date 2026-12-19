@@ -804,6 +804,9 @@ onboarding them.
 
 ## Lifecycle and recovery
 
+See [OPS-08 off-cluster backups and recovery](wazuh-backup/README.md) for the
+two encrypted repositories, required credentials and isolated restore procedure.
+
 External Secrets creates the immutable wazuh-core-bootstrap Secret once.
 Recreating the ExternalSecret preserves existing Secret data. Only the
 hashes are mounted in the indexer. Its security index persists accounts
