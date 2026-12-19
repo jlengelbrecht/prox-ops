@@ -60,7 +60,7 @@ def configure():
             raise ValueError("initial snapshot failed")
 
 
-def last_success(repo):
+def evidence(repo):
     # The pinned indexer stores a big-endian repository generation and a JSON
     # manifest. Require a successful, published snapshot with both data sets.
     generation = (repo / "index.latest").read_bytes()
@@ -77,9 +77,14 @@ def last_success(repo):
             alerts.update(meta["snapshots"])
         elif name.startswith((".kibana", ".opensearch_dashboards")):
             dashboards.update(meta["snapshots"])
-    return max(int((repo / ("snap-" + snap["uuid"] + ".dat")).stat().st_mtime)
-               for snap in catalog["snapshots"]
-               if snap["state"] == 1 and snap["uuid"] in alerts & dashboards)
+
+    def published(snap):
+        return int((repo / ("snap-" + snap["uuid"] + ".dat")).stat().st_mtime)
+
+    latest = max(published(snap) for snap in catalog["snapshots"]
+                 if snap["state"] == 1 and snap["uuid"] in alerts & dashboards)
+    seed = next((published(snap) for snap in catalog["snapshots"] if snap["name"] == "seed"), 0)
+    return latest, seed
 
 
 def watch():
@@ -88,8 +93,9 @@ def watch():
     temp = target.with_suffix(".tmp")
     while True:
         try:
-            stamp = last_success(REPO)
-            temp.write_text(f"wazuh_native_snapshot_timestamp_seconds {stamp}\n")
+            stamp, seed = evidence(REPO)
+            temp.write_text(f"wazuh_native_snapshot_timestamp_seconds {stamp}\n"
+                            f"wazuh_seed_snapshot_timestamp_seconds {seed}\n")
             temp.replace(target)
         except Exception:
             print("Native snapshot evidence unavailable", flush=True)

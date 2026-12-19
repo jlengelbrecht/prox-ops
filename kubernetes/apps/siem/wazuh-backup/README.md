@@ -96,3 +96,23 @@ the Job name suffix in a reviewed change. Verify the new Job completes
 and the ReplicationSource succeeds. Remove the commissioning Job from
 Git after verification. Later CronJob failures use the normal retry and
 freshness alarms.
+
+## Retire the commissioning snapshot after seven days
+
+The first manually created snapshot, `seed`, is outside policy expiry.
+It pins its segments on Ceph and in every Restic copy until retired.
+At the seven-day warning, require all of the following before removal.
+
+- Confirm the dedicated ops08 filesystem path, a successful isolated
+  restore, and at least eight newer successful scheduled recovery points
+  with both alert and dashboard indices.
+- Verify two newer completed VolSync copies on UNAS and a clean read-only
+  restore of a scheduled replacement. Check no repository task is running.
+- With operator approval use the authenticated local indexer snapshot
+  API to issue only `DELETE /_snapshot/ops08/seed`. Never delete individual
+  files, use wildcards, change the policy or prune UNAS history manually.
+- Confirm the seed lookup returns 404, newer recovery points remain
+  available, the seed gauge becomes zero, the native gauge stays fresh
+  and the next VolSync copy succeeds. Previously copied segments expire
+  through Restic retention. If any prerequisite fails, retain the seed,
+  keep the warning open and check available space until recovery is proven.

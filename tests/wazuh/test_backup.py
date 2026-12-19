@@ -73,7 +73,7 @@ class Backup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             (repo / "index.latest").write_bytes((7).to_bytes(8, "big"))
-            snap = {"state": 1, "uuid": "fixture"}
+            snap = {"state": 1, "uuid": "fixture", "name": "seed"}
             indices = {"wazuh-alerts-4.x-date": {"snapshots": ["fixture"]},
                        ".kibana_1": {"snapshots": ["fixture"]}}
             (repo / "snap-fixture.dat").touch()
@@ -82,10 +82,15 @@ class Backup(unittest.TestCase):
                 indices[".kibana_1"]["snapshots"] = [dashboard]
                 (repo / "index-7").write_text(json.dumps({"snapshots": [snap], "indices": indices}))
                 if success:
-                    self.assertGreater(native["last_success"](repo), 0)
+                    latest, seed = native["evidence"](repo)
+                    self.assertGreater(latest, 0)
+                    self.assertEqual(seed, latest)
+                    snap["name"] = "ops08-scheduled"
+                    (repo / "index-7").write_text(json.dumps({"snapshots": [snap], "indices": indices}))
+                    self.assertEqual(native["evidence"](repo), (latest, 0))
                 else:
                     with self.assertRaises(ValueError):
-                        native["last_success"](repo)
+                        native["evidence"](repo)
         self.assertFalse(native["OPTIONS"]["partial"])
         self.assertFalse(native["OPTIONS"]["include_global_state"])
         self.assertNotIn(".opendistro_security", native["OPTIONS"]["indices"])
