@@ -75,3 +75,39 @@ then verify both namespaces are gone and policy counts return to baseline.
 See [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/),
 [Tetragon scope](https://tetragon.io/docs/concepts/tracing-policy/k8s-filtering/)
 and [return overrides](https://tetragon.io/docs/concepts/enforcement/).
+
+## Evidence from 19 December 2026 UTC
+
+[Stage one](https://github.com/jlengelbrecht/prox-ops/pull/2440) installed
+the two audit labels and isolated the test. Flux reconciled d713f916.
+All 15 pilot Deployments remained available. The original namespace
+manifests were reproduced by reversing only the audit changes locally.
+Both test namespaces were empty with Restricted admission and one
+deny-all NetworkPolicy each. The only tracing policy in them selected
+the labelled Pod in krt-canary. All 13 Ready agents reported seven
+enabled policies before the [test Jobs](https://github.com/jlengelbrecht/prox-ops/pull/2441).
+
+All 13 current agents reported override_return false, kprobe_multi true,
+fmodret_syscall true and lsm true in their startup feature checks. The
+[pinned direct action](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/sensors/tracing/generickprobe.go#L456-L467)
+checks for the missing helper. Do not deploy the direct Override fixture
+even if it passes CRD validation. The [separate enforcer](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/sensors/tracing/enforcer.go#L167-L193)
+can select fmod_ret. Treat that as a candidate only. First verify the
+selector and syscall pairing, namespace isolation and startup behavior
+in observation mode. Require a new review before testing any denial.
+
+The [probe revision](https://github.com/jlengelbrecht/prox-ops/tree/93a9f879e17dece7ece80a553db5d28376ac9cd3/kubernetes/apps/krt-observe)
+used one worker and three identical processes. The target schedule was
+0, 45 and 60 seconds. The control schedule was 15, 30 and 75 seconds.
+Use event times relative to container start. File paths are masked, so
+the distinction relies on timing. Do not reapply the whole directory
+in one step. Verify isolation and policy loading first.
+
+Flux reconciled 93a9f879. From 16:52:13 to 16:53:34 UTC all three
+Jobs ran on the same worker and completed with exit zero, no restarts
+and 18 successful reads in total. Loki saw all three workloads. Only
+the intended workload produced matches, at 1.43, 46.43 and 61.43
+seconds after container start. All three were Post events without
+arguments or parent details. No events occurred at the control times.
+This is one startup sample on one worker. The chart disables runtime
+hooks, so a later startup can still be missed. There was no denial.
