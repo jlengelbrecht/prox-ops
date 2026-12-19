@@ -35,7 +35,7 @@ spec:
           containers:
             - name: check
               # Keep the helper runtime aligned with the proxy pin.
-              image: ghcr.io/berriai/litellm:v1.111.1@sha256:83ead050a8e93842f3468a6cad3c43a0abb267915cdc84a0db8354cfd42dfd7c
+              image: ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
               command: [python3, -B, /opt/subscription-auth/subscription_auth.py, check, codex]
               securityContext:
                 runAsUser: 65532
@@ -109,7 +109,7 @@ spec:
           containers:
             - name: check
               # Keep the helper runtime aligned with the proxy pin.
-              image: ghcr.io/berriai/litellm:v1.111.1@sha256:83ead050a8e93842f3468a6cad3c43a0abb267915cdc84a0db8354cfd42dfd7c
+              image: ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
               command: [python3, -B, /opt/subscription-auth/subscription_auth.py, check, grok]
               securityContext:
                 runAsUser: 65532
