@@ -1,6 +1,6 @@
 # Tetragon event delivery and alert checks
 
-[Sonarr miner guard](sonarr/README.md) · [Sonarr containerd guard](socket/README.md)
+[Sonarr runtime guard and verification](sonarr/README.md)
 
 Run `python3 tests/tetragon/check.py` from the repository with PyYAML, Helm, Kustomize and promtool 3.8 on PATH. To use downloaded archives set `TETRAGON_CHART` and `KPS_CHART`. The check verifies their names and versions against Flux, renders both charts, builds the actual rule resource, runs the rule fixtures and parses the dashboard queries.
 
