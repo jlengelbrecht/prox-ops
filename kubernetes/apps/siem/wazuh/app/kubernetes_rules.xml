@@ -39,11 +39,25 @@
     <options>no_full_log</options>
     <description>Kubernetes role or namespaced binding mutation request accepted</description>
   </rule>
+  <rule id="100130" level="3">
+    <if_sid>100112</if_sid>
+    <field name="baseline" type="pcre2">^reconcile$</field>
+    <options>no_full_log</options>
+    <description>Flux Operator dry-run patch matched a known RBAC target</description>
+    <group>kubernetes_routine,</group>
+  </rule>
   <rule id="100113" level="6">
     <if_sid>100100</if_sid>
     <field name="signal" type="pcre2">^sensitive$</field>
     <options>no_full_log</options>
     <description>Kubernetes sensitive read or service account token request accepted</description>
+  </rule>
+  <rule id="100131" level="3">
+    <if_sid>100113</if_sid>
+    <field name="baseline" type="pcre2">^(?:token|watch|config|storage)$</field>
+    <options>no_full_log</options>
+    <description>Sensitive API request matched a known controller pattern</description>
+    <group>kubernetes_routine,</group>
   </rule>
   <rule id="100114" level="6">
     <if_sid>100100</if_sid>
@@ -83,6 +97,13 @@
     <field name="reviewKind" type="pcre2">^denied_access$</field>
     <options>no_full_log</options>
     <description>Review forbidden pod operation followed by accepted access to the same subresource type</description>
+  </rule>
+  <rule id="100132" level="3">
+    <if_sid>100123</if_sid>
+    <field name="baseline" type="pcre2">^possible_retry$</field>
+    <options>no_full_log</options>
+    <description>Possible scheduled newsletter exec transport retry after denial</description>
+    <group>kubernetes_routine,</group>
   </rule>
   <rule id="100124" level="6">
     <if_sid>100120</if_sid>

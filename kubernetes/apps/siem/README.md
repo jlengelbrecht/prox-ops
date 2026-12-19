@@ -454,6 +454,44 @@ collectors healthy and allow six minutes for the old window to drain before
 reverting the Wazuh changes. Preserve the journal and archive. Recheck delivery
 and indexing separately. The isolated manager tests use synthetic events only.
 
+### Tuning controller activity
+
+The journal classifies only the new complete projection with fixed `dryRun`
+and `targetClass` values. The collector checks target metadata before
+discarding it. The receiver verifies known actor hashes and the operation
+independently, and adds `controller` and, only on a match, `baseline`.
+The collector is trusted for facts that the receiver cannot reconstruct.
+An unavailable or ambiguous dry-run flag leaves the original severity.
+Legacy input remains accepted without tuning.
+
+Use `rule.groups: "kubernetes_routine"` for the level 3 records and
+`rule.groups: "kubernetes_audit" AND NOT rule.groups: "kubernetes_routine"`
+for the rest. A child rule replaces its parent's ID for the matching event.
+Include both when comparing historical counts. The existing binding,
+denial, freshness and notification rules keep their IDs and scope.
+
+- 100130 replaces 100112 only for successful dry-run patches by Flux
+  Operator to the approved gate bindings, scoped Flux gate Role or three
+  Flux ClusterRoles. Even an identical patch without the dry-run flag
+  stays at level 7. Keep the namespace test aligned with the ResourceSet.
+- 100131 replaces 100113 for the two known Talos configuration reads,
+  cluster Secret watches by Talos, the API server or controller manager,
+  built-in controller token requests in kube-system by controller manager
+  and the delegated Helm storage listing in flagger-pilot.
+- 100132 replaces 100123 for a possible newsletter client retry. Require
+  a kubectl-shaped GET 403 followed within one second by a CREATE 101 on
+  pod exec, the newsletter service account, media namespace, Tautulli
+  target class and the 06:00–06:05 UTC window. The review group and both
+  primary records remain visible. No command or object identifier is
+  collected, so the two targets could be different replicas.
+
+These matches describe behavior. A compromised
+controller could repeat the same actions. Keep all evidence and review
+frequency changes. A cluster watch is counted once per completed request,
+regardless of how many updates the watch returned. Existing limits on
+service and node reads remain. No historical reclassification is performed.
+Use the collector-first rollback order above.
+
 ## Kubernetes audit transport
 
 The separate `wazuh-audit-reader` queries Loki tenant 1 every 30 seconds

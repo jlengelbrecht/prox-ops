@@ -10,7 +10,7 @@ import sqlite3
 import tarfile
 import time
 
-RULE_HASH = "7ce7f3d7ea1ab7c07b38c344dc7a7b353218a8a38fc66042865902b4df22e5f1"
+RULE_HASH = "bd883907d981dceff4dbc2431c4fd14cd662b4079ca4ff8e57b460a4ee3df25b"
 RULE = "etc/rules/kubernetes_rules.xml"
 DATABASES = {"api/security/rbac.db": "users", "queue/db/global.db": "agent"}
 

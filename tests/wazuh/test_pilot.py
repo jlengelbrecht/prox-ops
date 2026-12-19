@@ -473,6 +473,25 @@ assert all(d['data']['krt'] in events for d in hits)
 """
         subprocess.run(cmd, input=f"events={valid!r}\n" + test, text=True, timeout=120, check=True)
 
+    def test_routine_level_and_groups(self):
+        from test_audit import audit, context, retry_pair
+        gate = context(1, "rbac", "flux_operator", "gate_binding", actorClass="service", dryRun="yes")
+        backup = context(2, "sensitive", "talos", "backup", namespace="etcd-backup")
+        retry, = audit.reviews(map(audit.annotate, retry_pair()), {})
+        rows = [audit.annotate(gate), audit.annotate(backup), retry,
+                audit.annotate(gate | dict(dryRun="no")), audit.annotate(backup | dict(namespace="other")),
+                {k: v for k, v in retry.items() if k != "baseline"}]
+        cmd = self.manager_command("exec bin/wazuh-logtest -l /feed/kubernetes-audit.json 2>&1")
+        data = "".join(json.dumps(row) + "\n" for row in rows)
+        phases = subprocess.check_output(cmd, input=data, text=True, timeout=120).split("**Phase 1:")[1:]
+        self.assertEqual(len(phases), 6)
+        for i, (case, rule, level) in enumerate(zip(phases, [130, 131, 132, 112, 113, 123], [3, 3, 3, 7, 6, 6])):
+            self.assertIn(f"id: '100{rule}'", case)
+            self.assertIn(f"level: '{level}'", case)
+            self.assertIn("kubernetes_audit", case)
+            self.assertEqual("kubernetes_routine" in case, i < 3)
+            self.assertEqual("kubernetes_review" in case, i in (2, 5))
+
     def test_audit_activity(self):
         from test_audit import audit, record, NOW
         rows = [record(i, name) for i, name in enumerate(("gitops", "rbac", "denial", "access", "sensitive",

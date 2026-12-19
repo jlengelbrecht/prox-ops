@@ -290,3 +290,67 @@ class Activity(unittest.TestCase):
                               'wazuh_krt_journal_timestamp_seconds{signal="krt-sentinel"} 1797206400\n'
                               'wazuh_krt_journal_timestamp_seconds{signal="fileflows-privilege-monitor"} 0\n')
             self.assertEqual(audit.runtime_times(source), {"detect-cryptominers": NOW})
+
+
+def context(i, signal, role, target, **extra):
+    actor = next(key for key, name in audit.CONTROLLERS.items() if name == role)
+    return record(i, signal, actor=actor, targetClass=target, dryRun="no") | extra
+
+
+def retry_pair():
+    start = NOW + 21630 * audit.SECOND
+    common = dict(actorClass="service", namespace="media")
+    return [context(1, "denial", "newsletter", "newsletter_exec", auditTimeNs=str(start), **common),
+            context(2, "access", "newsletter", "newsletter_exec", auditTimeNs=str(start + 100_000_000),
+                    stage="ResponseStarted", code="101", verb="create", **common)]
+
+
+class Tuning(unittest.TestCase):
+    def test_gate_scope(self):
+        manifest = APP.parents[2] / "openbao/gate-reader/app/resourceset.yaml"
+        inputs = yaml.safe_load(manifest.read_text())["spec"]["inputs"]
+        self.assertEqual(audit.GATE_NAMESPACES, {row["namespace"] for row in inputs})
+
+    def test_controller_bounds(self):
+        gate = context(1, "rbac", "flux_operator", "gate_binding", actorClass="service", dryRun="yes")
+        config = context(2, "sensitive", "talos", "backup", namespace="etcd-backup")
+        watch = context(3, "sensitive", "apiserver", "cluster_watch", verb="watch", namespace="")
+        token = context(4, "sensitive", "controller_manager", "controller_token", verb="create",
+                        resource="serviceaccounts", subresource="token", namespace="kube-system", code="201")
+        helm = context(5, "sensitive", "helm", "helm_storage", actorClass="delegated", verb="list",
+                       namespace="flagger-pilot")
+        for row, label in ((gate, "reconcile"), (config, "config"), (watch, "watch"), (token, "token"),
+                           (helm, "storage")):
+            self.assertEqual(audit.annotate(row).get("baseline"), label)
+            for patch_ in (dict(actor="0"*64), dict(actorClass="anonymous"), dict(namespace="unexpected"),
+                           dict(dryRun="unknown"), dict(targetClass="none"), dict(code="202"), dict(verb="delete")):
+                self.assertNotIn("baseline", audit.annotate(row | patch_))
+        for dry in ("no", "unknown"):
+            self.assertNotIn("baseline", audit.annotate(gate | dict(dryRun=dry)))
+        for patch_ in (dict(controller="flux_operator"), dict(baseline="reconcile"), dict(dryRun="true"),
+                       dict(targetClass="raw"), dict(targetClass=[]), dict(requestURI="/")):
+            bad = gate | patch_
+            with self.assertRaises(ValueError):
+                audit.select(bad.pop("auditTimeNs"), bad, NOW)
+
+    def test_possible_retry_and_recovery(self):
+        before, after = retry_pair()
+        now = int(after["auditTimeNs"])
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "journal"
+            self.assertEqual(audit.Journal(path).commit([after], now), 1)
+            self.assertEqual(audit.Journal(path).commit([before], now), 1)
+            self.assertEqual(audit.Journal(path).commit([before, after], now), 0)
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual([r.get("baseline") for r in rows], [None, None, "possible_retry"])
+            self.assertEqual(rows[-1]["reviewKind"], "denied_access")
+        for patch_ in (dict(verb="get"), dict(targetClass="none"), dict(dryRun="yes"),
+                       dict(auditTimeNs=str(now + audit.SECOND)), dict(stage="ResponseComplete", code="200")):
+            review, = audit.reviews(map(audit.annotate, [before, after | patch_]), {})
+            self.assertNotIn("baseline", review)
+        for key, value in (("actor", "b"*64), ("namespace", "elsewhere"), ("subresource", "attach")):
+            review, = audit.reviews([audit.annotate(row | {key: value}) for row in (before, after)], {})
+            self.assertNotIn("baseline", review)
+        review, = audit.reviews([audit.annotate(row | dict(auditTimeNs=str(int(row["auditTimeNs"]) + 3600*audit.SECOND)))
+                                 for row in (before, after)], {})
+        self.assertNotIn("baseline", review)
