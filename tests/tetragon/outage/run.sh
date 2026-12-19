@@ -9,8 +9,14 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 cid=
 cleanup() {
+    local status=$?
+    if (( status != 0 )) && [[ -s $work/serial ]]; then
+        # Keep only bounded, printable diagnostics from the disposable guest.
+        tail -c 8192 "$work/serial" | LC_ALL=C tr -cd '[:print:]\n' >&2 || true
+    fi
     if [[ -n $cid ]]; then docker rm -v "$cid" >/dev/null || true; fi
-    rm -rf -- "$work"
+    rm -rf -- "$work" || true
+    exit "$status"
 }
 trap cleanup EXIT
 root=$work/root
