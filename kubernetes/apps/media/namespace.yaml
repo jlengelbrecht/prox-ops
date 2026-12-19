@@ -8,5 +8,7 @@ metadata:
     # Using privileged to allow Prowlarr's Gluetun VPN sidecar
     # which requires NET_ADMIN capability and hostPath for /dev/net/tun
     pod-security.kubernetes.io/enforce: privileged
-    pod-security.kubernetes.io/audit: privileged
+    # Observe VPN and host access before any enforcement change.
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/audit-version: v1.37
     pod-security.kubernetes.io/warn: privileged
