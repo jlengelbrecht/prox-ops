@@ -4,7 +4,7 @@ kind: StatefulSet
 metadata:
   name: wazuh-core
   annotations:
-    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp,wazuh-audit-server,wazuh-counts-server,wazuh-counts,wazuh-repeat,wazuh-daily
+    secret.reloader.stakater.com/reload: wazuh-core-indexer,wazuh-core-dashboard,wazuh-core-manager,wazuh-admin,wazuh-idp,wazuh-audit-server,wazuh-krt-server,wazuh-counts-server,wazuh-counts,wazuh-repeat,wazuh-daily
 spec:
   serviceName: wazuh
   replicas: 1
@@ -138,6 +138,10 @@ spec:
               subPath: kubernetes_rules.xml
               mountPath: /wazuh-config-mount/etc/rules/kubernetes_rules.xml
               readOnly: true
+            - name: config
+              subPath: krt_rules.xml
+              mountPath: /wazuh-config-mount/etc/rules/krt_rules.xml
+              readOnly: true
             # The image copies these outside the persistent etc directory on boot.
             - name: config
               subPath: unifi_decoders.xml
@@ -151,6 +155,7 @@ spec:
             - {name: state, subPath: api, mountPath: /var/ossec/api/configuration}
             - {name: state, subPath: etc, mountPath: /var/ossec/etc}
             - {name: state, subPath: audit-feed, mountPath: /feed}
+            - {name: state, subPath: krt-feed, mountPath: /krt}
             - {name: state, subPath: logs, mountPath: /var/ossec/logs}
             - {name: state, subPath: queue, mountPath: /var/ossec/queue}
             - {name: state, subPath: filebeat, mountPath: /var/lib/filebeat}
@@ -244,6 +249,20 @@ spec:
             - {name: journal-signals, mountPath: /journal}
             - {name: audit-code, mountPath: /app, readOnly: true}
             - {name: audit-server, mountPath: /tls, readOnly: true}
+        - name: krt-receiver
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: [python, -IB, /app/krt.py, receive]
+          securityContext:
+            <<: *nonroot
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: state, subPath: krt-feed, mountPath: /krt}
+            - {name: krt-signals, mountPath: /krt-signals}
+            - {name: krt-code, mountPath: /app, readOnly: true}
+            - {name: krt-server, mountPath: /tls, readOnly: true}
         - name: audit-counts
           image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
           command: [python, -IB, /app/counts.py]
@@ -309,6 +328,7 @@ spec:
             - --collector.textfile.directory=/daily
             - --collector.textfile.directory=/journal
             - --collector.textfile.directory=/indexed
+            - --collector.textfile.directory=/krt-signals
             - --web.disable-exporter-metrics
             - --web.listen-address=:9108
             - --web.config.file=/run/notify-web.yaml
@@ -326,6 +346,7 @@ spec:
             - {name: daily-signals, mountPath: /daily, readOnly: true}
             - {name: journal-signals, mountPath: /journal, readOnly: true}
             - {name: indexed-signals, mountPath: /indexed, readOnly: true}
+            - {name: krt-signals, mountPath: /krt-signals, readOnly: true}
             - {name: snapshot-signals, mountPath: /snapshot-signals, readOnly: true}
             - {name: notify-tls, mountPath: /tls, readOnly: true}
       volumes:
@@ -334,6 +355,8 @@ spec:
         - name: snapshot-signals
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: journal-signals
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: krt-signals
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: indexed-signals
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
@@ -357,6 +380,10 @@ spec:
           secret: {secretName: wazuh-counts, defaultMode: 0440}
         - name: counts-tls
           secret: {secretName: wazuh-counts-server, defaultMode: 0440}
+        - name: krt-code
+          configMap: {name: wazuh-krt-code}
+        - name: krt-server
+          secret: {secretName: wazuh-krt-server, defaultMode: 0440}
         - name: audit-code
           configMap: {name: wazuh-audit-code}
         - name: audit-server

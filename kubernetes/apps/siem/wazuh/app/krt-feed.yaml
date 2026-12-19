@@ -1,0 +1,189 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-krt-server
+spec:
+  secretName: wazuh-krt-server
+  issuerRef: {name: wazuh-core-ca}
+  dnsNames: [wazuh-krt.siem.svc]
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, key encipherment, server auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-krt-reader
+spec:
+  secretName: wazuh-krt-reader
+  issuerRef: {name: wazuh-core-ca}
+  dnsNames: [wazuh-krt-reader.siem.svc]
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, client auth]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-krt
+spec:
+  selector: {app.kubernetes.io/name: wazuh-core}
+  ports:
+    - {name: https, port: 8446, targetPort: 8446}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-krt-receive
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-core}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: wazuh-krt-reader}
+      ports: [{port: 8446, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-krt-reader
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-krt-reader}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+              app.kubernetes.io/component: single-binary
+      ports: [{port: 3100, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: wazuh-core}
+      ports: [{port: 8446, protocol: TCP}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wazuh-krt-reader
+  annotations:
+    secret.reloader.stakater.com/reload: wazuh-krt-reader
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: wazuh-krt-reader}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wazuh-krt-reader}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: reader
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: [python, -IB, /app/krt.py, read, --canary]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: client, mountPath: /tls, readOnly: true}
+            - {name: health, mountPath: /health}
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -IBc
+                - "import os,time,sys; sys.exit(time.time()-os.stat('/health/delivered').st_mtime > 105)"
+            periodSeconds: 15
+            timeoutSeconds: 4
+            failureThreshold: 1
+      volumes:
+        - name: code
+          configMap: {name: wazuh-krt-code}
+        - name: client
+          secret: {secretName: wazuh-krt-reader, defaultMode: 0440}
+        - name: health
+          emptyDir: {sizeLimit: 1Mi}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-krt
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-krt
+      rules:
+        - alert: WazuhTetragonDeliveryFailed
+          expr: |
+            (kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-krt-reader"} < 1)
+            or absent(kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-krt-reader"})
+          for: 2m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: "Wazuh cannot confirm complete delivery of the selected Tetragon window"
+            description: "Check reader counts, source health, storage and mTLS. Review gaps longer than five minutes in Loki."
+        # Compare policy-level evidence without carrying process or pod labels.
+        - alert: WazuhTetragonJournalGap
+          expr: |
+            sum by (signal) (
+              label_replace(
+                increase(tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor"}[10m]) > 0
+                or (
+                  tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor"} > 0
+                  unless tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor"} offset 10m
+                ),
+                "signal", "$1", "policy", "(.+)"
+              )
+            )
+            unless on (signal)
+            (abs(time() - (wazuh_krt_journal_timestamp_seconds{namespace="siem",job="wazuh-notify"} > 0)) < 720)
+          for: 3m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: Tetragon observed activity without recent Wazuh journal evidence
+            description: "Compare the named policy in Loki with reader counts and journal metrics. Check export loss before replay."
+        - alert: WazuhTetragonJournalCapacity
+          expr: |
+            wazuh_krt_journal_bytes{namespace="siem",job="wazuh-notify"} >= 1572864
+          for: 1m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: Tetragon journal is at least half full
+            description: "Review volume and confirm indexing and backup before maintenance. New rows stop at 3 MiB."

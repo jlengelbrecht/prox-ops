@@ -9,7 +9,7 @@ prove that a usable application snapshot was copied.
 | Data | UTC staging schedule | Restic repository under the UNAS export |
 | --- | --- | --- |
 | Wazuh alerts, monitoring and dashboard indices | 05:30, 11:30, 17:30, 23:30 | `volsync/siem/wazuh-snapshots` |
-| Manager state and audit journal | 05:35, 11:35, 17:35, 23:35 | `volsync/siem/wazuh-manager-backup` |
+| Manager state and audit and KRT journals | 05:35, 11:35, 17:35, 23:35 | `volsync/siem/wazuh-manager-backup` |
 
 VolSync takes Ceph snapshots of both staging claims every six hours at
 00:00, 06:00, 12:00 and 18:00 UTC. It encrypts separate Restic repositories
@@ -30,9 +30,11 @@ that format and restore compatibility on upgrade.
 
 The manager Job reads only the live state claim on its current worker.
 It uses an online backup of each SQLite database and stages a tar archive
-with ownership and mode metadata for api, etc, queue, logs, audit-feed and
+with ownership and mode metadata for api, etc, queue, logs, audit-feed, krt-feed and
 filebeat. It omits symlinks, sockets, devices, notification state and selected
-API key material. Treat the archive as sensitive. Other files can change
+API key material. The KRT journal has a fixed path and no automatic
+rotation. A missing or changing journal aborts the attempt and preserves
+the previous archive for the Job retry. Treat the archive as sensitive. Other files can change
 during packaging. The two applications and individual databases have
 independent recovery points. A crash can leave scratch files. Use only
 the atomically published manager.tar from a verified Restic restore.

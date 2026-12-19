@@ -11,6 +11,7 @@ resources:
   - metadata.yaml
   - statefulset.yaml
   - audit-feed.yaml
+  - krt-feed.yaml
   - freshness.yaml
   - notifications.yaml
   - correlation.yaml
@@ -28,6 +29,7 @@ configMapGenerator:
       - custom-notify
       - notify-web.yaml
       - kubernetes_rules.xml
+      - krt_rules.xml
       - unifi_decoders.xml
       - unifi_rules.xml
       - manager-rbac.py
@@ -35,6 +37,8 @@ configMapGenerator:
       - snapshots.py
       - SecuritySync.java
       - saml.yml
+  - name: wazuh-krt-code
+    files: [krt.py]
   - name: wazuh-audit-code
     files:
       - audit.py

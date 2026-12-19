@@ -1,0 +1,33 @@
+<group name="tetragon,">
+  <rule id="100410" level="0">
+    <decoded_as>json</decoded_as>
+    <location type="pcre2">^/krt/events[.]json$</location>
+    <field name="krt.action" type="pcre2">^post$</field>
+    <field name="krt.node" type="pcre2">^[a-z0-9][a-z0-9.-]{0,62}$</field>
+    <field name="krt.workload" type="pcre2">^[a-z0-9][a-z0-9.-]{0,252}$</field>
+    <field name="krt.event_time" type="pcre2">^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[.]\d{9}Z$</field>
+    <description>Tetragon policy observation</description>
+  </rule>
+  <rule id="100411" level="3">
+    <if_sid>100410</if_sid>
+    <field name="krt.policy" type="pcre2">^krt-sentinel$</field>
+    <field name="krt.namespace" type="pcre2">^siem$</field>
+    <field name="krt.workload" type="pcre2">^sentinel-index$</field>
+    <options>no_full_log</options>
+    <description>TEST ONLY Tetragon scratch file observation</description>
+  </rule>
+  <rule id="100413" level="10">
+    <if_sid>100410</if_sid>
+    <field name="krt.policy" type="pcre2">^detect-cryptominers$</field>
+    <field name="krt.namespace" type="pcre2">^media$</field>
+    <options>no_full_log</options>
+    <description>Tetragon observed an execution attempt matching a miner filename</description>
+  </rule>
+  <rule id="100414" level="5">
+    <if_sid>100410</if_sid>
+    <field name="krt.policy" type="pcre2">^fileflows-privilege-monitor$</field>
+    <field name="krt.namespace" type="pcre2">^media$</field>
+    <options>no_full_log</options>
+    <description>Tetragon observed a privilege utility policy match in media</description>
+  </rule>
+</group>

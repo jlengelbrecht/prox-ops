@@ -31,6 +31,7 @@ class Backup(unittest.TestCase):
             for d in (*stage["DIRECTORIES"], "stage", "api/ssl"):
                 (root / d).mkdir()
             (root / "api/ssl/server.key").write_text("ignored")
+            (root / "krt-feed/events.json").write_text("synthetic")
             (root / "etc/key").write_text("synthetic")
             (root / "etc/key").chmod(0o600)
             os.link(root / "etc/key", root / "etc/alias")
@@ -48,6 +49,7 @@ class Backup(unittest.TestCase):
                 db.close()
             path = root / "stage/manager.tar"
             with tarfile.open(path) as bundle:
+                self.assertEqual(bundle.extractfile("krt-feed/events.json").read(), b"synthetic")
                 self.assertEqual(bundle.getmember("etc/key").mode, 0o600)
                 for name in ("etc/alias", "etc/key"):
                     self.assertTrue(bundle.getmember(name).isfile())
@@ -68,6 +70,31 @@ class Backup(unittest.TestCase):
             self.assertTrue((path.parent / ".manager.tar.tmp").stat().st_mode & 0o040)
             stage["archive"](root, root / "stage")
             self.assertFalse((path.parent / ".manager.tar.tmp").exists())
+
+    def test_krt_change_preserves_previous_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for d in (*stage["DIRECTORIES"], "stage"):
+                (root / d).mkdir()
+            journal = root / "krt-feed/events.json"
+            journal.write_bytes(b"first\n")
+            stage["archive"](root, root / "stage")
+            archive = root / "stage/manager.tar"
+            prior = archive.read_bytes()
+            original = stage["add"]
+
+            def concurrent(out, path, name, work):
+                original(out, path, name, work)
+                if name == "krt-feed":
+                    with journal.open("ab") as stream:
+                        stream.write(b"second\n")
+
+            with patch.dict(stage["archive"].__globals__, add=concurrent), self.assertRaises(ValueError):
+                stage["archive"](root, root / "stage")
+            self.assertEqual(archive.read_bytes(), prior)
+            stage["archive"](root, root / "stage")
+            with tarfile.open(archive) as bundle:
+                self.assertEqual(bundle.extractfile("krt-feed/events.json").read(), journal.read_bytes())
 
     def test_native_completeness(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,6 +151,7 @@ class Backup(unittest.TestCase):
             root = Path(tmp)
             for d in (*stage["DIRECTORIES"], "stage"):
                 (root / d).mkdir()
+            (root / "krt-feed/events.json").touch()
             path = root / "api/closed.db"
             db = sqlite3.connect(path)
             db.execute("pragma journal_mode=wal")

@@ -10,18 +10,19 @@ They share Kubernetes and storage failure modes with Wazuh.
 
 ## Operating limits
 
-- Reserve 1.795 CPU and 3704 MiB on one worker, with memory limits totaling
-  8128 MiB. The separate audit reader requests 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
+- Reserve 1.805 CPU and 3736 MiB on one worker, with memory limits totaling
+  8224 MiB. The separate audit and Tetragon readers each request 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
   index and manager request 50 GiB and 10 GiB of RWO block storage.
   These are pilot allocations. Daily index growth and snapshot size must
   be measured before agreeing a retention window.
 - Baseline admission allows the manager to start as root, change identity
   and chroot. The other containers run as UID 1000. No host namespaces,
   host mounts, privileged sysctls, Kubernetes API token or cluster RBAC.
-  The single-node indexer disables mmap. The eight core containers share one
+  The single-node indexer disables mmap. The nine core containers share one
   network trust boundary. The default deny policy blocks pod ingress and
   egress. Only the internal Envoy proxy may reach the dashboard on TCP
   5601. Only the audit reader may reach the receiver on TCP 8443.
+  Only the Tetragon reader may reach its receiver on TCP 8446.
   Only listed UniFi senders may reach native syslog on UDP 5514.
   Only the monitoring Prometheus pods may scrape TCP 9108 over mTLS.
   Manager API and indexer listeners stay on loopback.
@@ -317,16 +318,86 @@ and cannot match the new fingerprints. The first reread of pre-cutover
 lines can add one fingerprinted copy. Exclude that transition from incident
 totals and compare fixed post-rollout windows after the daily rotation.
 Use the aggregate check above and compare the two rules against manager
-counts. Check shipper failures and both source feeds after each rollout.
+counts. Check shipper failures and all source feeds after each rollout.
 Document counts alone cannot prove complete delivery.
 
 Changing the startup script rolls the single core pod and can lose UDP
-during the interruption. Confirm eight ready containers, active Filebeat
+during the interruption. Confirm nine ready containers, active Filebeat
 output and healthy audit delivery. For a regression revert the change
 through Flux. This returns to generated IDs and can cause replay again.
 The networkless test in `tests/wazuh/test_pilot.py` checks the pinned
 Filebeat bulk requests, duplicate responses and restart bookmarks without
 connecting to a live cluster.
+
+## Tetragon policy observations
+
+Search Wazuh Threat Hunting for `rule.groups: "tetragon"`. For production use
+`rule.id: "100413" OR rule.id: "100414"`. The manager records observations only.
+
+| Rule | Scope | Interpretation |
+| --- | --- | --- |
+| 100413 | media, detect-cryptominers | An attempted execution matched a filename suffix. Confirm the binary independently. |
+| 100414 | media, fileflows-privilege-monitor | The caller matched the sudo or su selector. The policy covers media workloads regardless of the policy name. |
+| 100411 | siem, krt-sentinel, sentinel-index | Temporary scratch-file probe enabled on the reader only during a reviewed drill. |
+
+The two production policies use Post. Existing Prometheus runtime alerts
+own notification. The privilege utility alert observes execution separately
+and can differ from a caller match. Wazuh never pages or enforces these
+rules. Keep broad file, token, process and network streams in Loki.
+
+The dedicated reader polls Loki tenant 1 every 30 seconds using the
+[range API](https://grafana.com/docs/loki/latest/reference/loki-http-api/).
+Loki access uses the existing internal HTTP trust boundary. NetworkPolicy
+restricts destinations, but a compromised reader could query other tenant
+data at that endpoint. Trust Alloy and Loki writers for origin. The
+reader checks exporter labels, node agreement, policy, namespace and
+explicit Post. Only policy, action, namespace, workload, node and UTC event
+time cross mutual TLS to the dedicated receiver. Never forward command
+lines, probe arguments, binary paths, full logs or pod names. Cert-manager
+renews both identities and Reloader picks up replacements.
+
+The replay cursor is a moving five-minute window ending five seconds
+behind the reader clock. Each query takes at most 32 records plus an
+overflow check. Each policy has its own journal budget of 64 distinct
+events within six minutes including a minute of delivery grace. Each
+canonical record is at most 512 bytes. The receiver syncs complete JSON
+lines and directory changes before acknowledgement. It recovers the
+deduplication set from a single append-only journal under `krt-feed` on
+the manager volume, including after a lost acknowledgement. A partial
+trailing write is truncated on recovery. The manager archive checks
+journal identity and metadata on both sides of the copy. Identical six-tuples at the same nanosecond collapse. A
+manager reread can produce a second alert ID. Filebeat protects retries of
+the same manager line. Check indexed counts separately.
+
+- **WazuhTetragonJournalCapacity** warns at 1.5 MiB. New rows that would
+  exceed 3 MiB receive backpressure. Never rotate or truncate the live input.
+  Investigate unexpected volume, compare the complete journal with indexed
+  alerts, verify a fresh manager backup, then plan reviewed maintenance
+  with the reader paused and manager stopped. Confirm consumption before
+  retiring any journal. Preserve its contents for recovery.
+- **WazuhTetragonDeliveryFailed** covers stale or absent reader readiness,
+  including incomplete windows, validation failures, overflow and mTLS
+  errors. Check aggregate counts from `deploy/wazuh-krt-reader`, certificate
+  status, volume headroom and `wazuh-core` health. A quiet healthy window
+  still requires a successful Loki query and authenticated acknowledgement.
+- **WazuhTetragonJournalGap** compares independent policy activity over ten
+  minutes with recent journal evidence per policy. A nearby match can mask
+  a missing record. Check exporter drops, Alloy and Loki, then compare
+  journal timestamps with rule counts in Threat Hunting. The warning covers
+  delivery to disk only. Neither check guarantees indexing.
+- After recovery allow a full poll. Investigate longer gaps or overflow
+  in Loki before expiry. Record the affected interval and obtain a reviewed
+  bounded replay plan for older records. Never manually append to the feed.
+- For an indexing drill, review a temporary namespaced Post policy and
+  network-isolated Job as in PR #2432. Name the Job `sentinel-index` and
+  add `--canary` to the reader command. Confirm one 100411 record, all six
+  fields and no raw fields after multiple polls. Prune the Job, policy
+  and temporary Flux entry and remove the flag.
+- To stop forwarding, remove the reader Deployment via Flux and account
+  for the resulting delivery alarm. For full rollback revert the feed,
+  backup and probe changes together. Keep the PVC and indexed history.
+  Expect a single-core restart and a UDP gap. Verify existing audit,
+  UniFi and backup health afterward.
 
 ## Kubernetes audit pilot
 
@@ -805,13 +876,14 @@ rule engine and synthetic input. Check the alert expressions using
 
 ```sh
 work=$(mktemp -d)
-cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml tests/wazuh/freshness.test.yaml tests/wazuh/daily.test.yaml "$work/"
+cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml tests/wazuh/freshness.test.yaml tests/wazuh/daily.test.yaml tests/wazuh/krt.test.yaml "$work/"
+yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/krt-feed.yaml > "$work/krt.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/notifications.yaml > "$work/notify-rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/correlation.yaml > "$work/correlation-rules.yaml"
 yq '.spec' kubernetes/apps/siem/wazuh/app/freshness.yaml > "$work/freshness-rules.yaml"
 yq '.spec' kubernetes/apps/siem/wazuh/app/daily.yaml > "$work/daily-rules.yaml"
-(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml freshness.test.yaml daily.test.yaml)
+(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml freshness.test.yaml daily.test.yaml krt.test.yaml)
 ```
 
 ```sh
@@ -822,8 +894,8 @@ kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
-Expect a completed security-sync init container, eight ready core containers,
-a Ready reader and MCP deployment, eleven issued certificates, six synced ExternalSecrets, two active bound
+Expect a completed security-sync init container, nine ready core containers,
+Ready audit, Tetragon and MCP deployments, thirteen issued certificates, six synced ExternalSecrets, two active bound
 claims and a verified TLS handshake. Validate synthetic events in an
 isolated instance. Do not append records manually to the live journal.
 Check the reader's counters and confirm matching IDs in Threat Hunting.
