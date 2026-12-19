@@ -1,5 +1,7 @@
 # Tetragon event delivery and alert checks
 
+[Sonarr runtime guard and verification](sonarr/README.md)
+
 Run `python3 tests/tetragon/check.py` from the repository with PyYAML, Helm, Kustomize and promtool 3.8 on PATH. To use downloaded archives set `TETRAGON_CHART` and `KPS_CHART`. The check verifies their names and versions against Flux, renders both charts, builds the actual rule resource, runs the rule fixtures and parses the dashboard queries.
 
 The agent writes a rotating file. The stdout sidecar reads it and Alloy counts process records after CRI decoding. Alloy forwards to Loki tenant `1`. The agent's [export counter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/exporter/exporter.go) advances `tetragon_events_exported_total` and the last event timestamp only on success. Encoding failures increment `tetragon_events_export_failed_total`. The independent Alloy counter measures reads before the write to Loki. Confirm storage separately.
@@ -15,7 +17,7 @@ init container and a capability-limited main agent. The agent still
 requires sensitive host access. Runtime hooks remain disabled.
 
 Before adding a new policy, verify that the operator has reconciled the
-CRDs, all Ready nodes have updated agents and six original policies are
+CRDs, all Ready nodes have updated agents and the six original policies are
 enabled on each. Check both media policies, the two other namespaced
 policies and both cluster policies with the target version's tracing
 policy parser. Watch agent restarts, scrape coverage, export drops,
@@ -56,7 +58,7 @@ The original definitions remain in Git history. The stack selects PrometheusRule
 | TetragonDMZShellExecution | Dashboard only. Routine media startup scripts can run shells. A shell alone is insufficient evidence for a critical alert. |
 | TetragonIoTShellExecution | Dashboard only for the same reason. Establish a workload baseline first. |
 | TetragonPrivilegeEscalation | Warn on observed sudo or su executions in media, downloads and IoT. The signal does not establish successful escalation. |
-| TetragonEnforcementAction | Retired. All policies use Post and the policy counter has no action label. TetragonMinerPolicyMatch reports a specific existing observation. |
+| TetragonEnforcementAction | Retired. The policy event counter has no action label. TetragonMinerPolicyMatch reports a specific existing observation. |
 | TetragonSensitiveFileAccess | Dashboard shows the two path policies. The event counter has no path label and normal credential reads can be frequent. |
 | TetragonAnomalousConnections | Dashboard shows the media network policy. There is no generic connect event type or validated IoT baseline. |
 | TetragonConfigModification | Retired. No write-specific policy or path label supports this claim. Probe arguments are intentionally omitted. |
