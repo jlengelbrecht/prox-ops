@@ -11,6 +11,7 @@ spec:
   template:
     metadata:
       labels:
+        siem.homelab0.org/dns-probe: "true"
         app.kubernetes.io/name: wazuh-restore-drill
     spec:
       restartPolicy: Never
@@ -68,6 +69,7 @@ spec:
   template:
     metadata:
       labels:
+        siem.homelab0.org/dns-probe: "true"
         app.kubernetes.io/name: wazuh-restore-control
     spec:
       restartPolicy: Never
@@ -106,14 +108,15 @@ spec:
             limits:
               memory: 32Mi
 ---
-# The control has no volumes or credentials and can query only cluster DNS.
+# Both empty probes receive DNS permission. Cilium deny must override it
+# only for the isolated probe. The later restore Job has no dns-probe label.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: wazuh-restore-control
 spec:
   podSelector:
-    matchLabels: {app.kubernetes.io/name: wazuh-restore-control}
+    matchLabels: {siem.homelab0.org/dns-probe: "true"}
   policyTypes: [Egress]
   egress:
     - to:

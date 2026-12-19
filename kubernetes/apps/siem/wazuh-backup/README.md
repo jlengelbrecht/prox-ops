@@ -84,3 +84,15 @@ old data is insufficient. Stop expansion while any check is failing.
    production, staging, retired volumes and off-cluster copies untouched.
    To stop new backups, suspend the relevant schedules through Git and
    stop the native policy separately. Do not prune repositories.
+
+## Commissioning failure
+
+The one-time `wazuh-stage-first-v1` Job gates creation of the manager
+ReplicationSource so its first copy contains a completed archive. If that
+Job fails, examine termination status and fix the source, mount or capacity
+issue before continuing. A script change replaces the Job via its scoped
+Flux force annotation. For a retry without a template change, increment
+the Job name suffix in a reviewed change. Verify the new Job completes
+and the ReplicationSource succeeds. Remove the commissioning Job from
+Git after verification. Later CronJob failures use the normal retry and
+freshness alarms.

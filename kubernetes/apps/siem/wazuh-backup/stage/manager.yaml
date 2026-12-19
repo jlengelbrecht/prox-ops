@@ -79,7 +79,9 @@ items:
   - apiVersion: batch/v1
     kind: Job
     metadata:
-      name: wazuh-stage-first
+      name: wazuh-stage-first-v1
+      annotations:
+        kustomize.toolkit.fluxcd.io/force: enabled
     spec: *job
 ---
 apiVersion: monitoring.coreos.com/v1

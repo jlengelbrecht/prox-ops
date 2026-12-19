@@ -3,6 +3,7 @@ from contextlib import closing
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import tarfile
@@ -11,6 +12,46 @@ import tempfile
 DIRECTORIES = ("api", "etc", "queue", "audit-feed", "filebeat", "logs")
 # Certificates and notification heartbeats must be regenerated.
 SKIP = {"api/ssl/server.key", "api/ssl/server.crt", "api/admin.json"}
+
+
+def fingerprint(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size
+
+
+def database_copy(path, work, wal_mode):
+    target = work / "sqlite"
+    wal = Path(str(path) + "-wal")
+    shm = Path(str(path) + "-shm")
+    journal = Path(str(path) + "-journal")
+    with tempfile.TemporaryDirectory(dir=work) as scratch:
+        url = path.as_uri() + "?mode=ro"
+        # A closed WAL database may need to recreate sidecars. Never use
+        # immutable mode against live state or ignore a committed WAL.
+        if wal_mode and (not fingerprint(wal) or not fingerprint(shm)):
+            private = Path(scratch) / "db"
+            files = (path, wal, journal)
+            before = [fingerprint(p) for p in files]
+            for src, version, suffix in zip(files, before, ("", "-wal", "-journal")):
+                if version is not None:
+                    with os.fdopen(os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream, \
+                            Path(str(private) + suffix).open("xb") as dest:
+                        shutil.copyfileobj(stream, dest)
+            if not before[0] or before != [fingerprint(p) for p in files]:
+                raise ValueError
+            url = private.as_uri() + "?mode=rw"
+        with closing(sqlite3.connect(url, uri=True)) as live, closing(sqlite3.connect(target)) as copy:
+            live.execute("PRAGMA trusted_schema=OFF")
+            live.backup(copy, pages=256)
+            copy.execute("PRAGMA trusted_schema=OFF")
+            if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise ValueError
+    return target
 
 
 def add(out, path, name, work):
@@ -29,14 +70,7 @@ def add(out, path, name, work):
                 raise ValueError
             if source.read(16) == b"SQLite format 3\x00":
                 # Take a logical online copy including committed WAL changes.
-                target = work / "sqlite"
-                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as live, \
-                        closing(sqlite3.connect(target)) as copy:
-                    live.execute("PRAGMA trusted_schema=OFF")
-                    live.backup(copy, pages=256)
-                    copy.execute("PRAGMA trusted_schema=OFF")
-                    if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                        raise ValueError
+                target = database_copy(path, work, source.read(4)[2:] == b"\x02\x02")
                 info.size = target.stat().st_size
                 with target.open("rb") as stream:
                     out.addfile(info, stream)
@@ -59,10 +93,7 @@ def archive(source, stage):
         # Recover only this writer's scratch files after a killed attempt.
         for path in stage.glob(".building-*"):
             if path.is_dir() and not path.is_symlink():
-                for item in path.iterdir():
-                    if item.is_file() and not item.is_symlink():
-                        item.unlink()
-                path.rmdir()
+                shutil.rmtree(path)
         with tempfile.TemporaryDirectory(dir=stage, prefix=".building-") as directory:
             work = Path(directory)
             temp = work / "manager.tar"

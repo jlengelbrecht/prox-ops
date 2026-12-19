@@ -101,3 +101,76 @@ class Backup(unittest.TestCase):
         self.assertEqual(vols["stage"]["persistentVolumeClaim"]["claimName"], "wazuh-manager-backup")
         for workload in (core, pod):
             self.assertFalse(any("nfs" in v or "hostPath" in v for v in workload["volumes"]))
+
+    def test_closed_wal_with_readonly_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for d in (*stage["DIRECTORIES"], "stage"):
+                (root / d).mkdir()
+            path = root / "api/closed.db"
+            db = sqlite3.connect(path)
+            db.execute("pragma journal_mode=wal")
+            db.execute("create table sample(val)")
+            db.execute("insert into sample values(23)")
+            db.commit()
+            db.close()
+            self.assertFalse(Path(str(path) + "-wal").exists())
+            path.chmod(0o400)
+            path.parent.chmod(0o500)
+            try:
+                stage["archive"](root, root / "stage")
+                self.assertEqual(list(path.parent.iterdir()), [path])
+                with tarfile.open(root / "stage/manager.tar") as bundle:
+                    (root / "result").write_bytes(bundle.extractfile("api/closed.db").read())
+                copied = sqlite3.connect(root / "result")
+                try:
+                    self.assertEqual(copied.execute("select * from sample").fetchall(), [(23,)])
+                finally:
+                    copied.close()
+            finally:
+                path.parent.chmod(0o700)
+
+    def test_preflight_denial_is_distinguishable(self):
+        resources = objects(BASE / "wazuh-restore/app")
+        match = resources["NetworkPolicy", "wazuh-restore-control"]["spec"]["podSelector"]["matchLabels"]
+        deny = resources["CiliumNetworkPolicy", "wazuh-restore-drill"]["spec"]
+        selector = deny["endpointSelector"]["matchLabels"]
+        for name in ("preflight", "control"):
+            pod = resources["Job", "wazuh-restore-" + name]["spec"]["template"]
+            labels = pod["metadata"]["labels"].items()
+            self.assertTrue(match.items() <= labels)
+            self.assertEqual(selector.items() <= labels, name == "preflight")
+            self.assertFalse(pod["spec"]["automountServiceAccountToken"])
+            self.assertNotIn("volumes", pod["spec"])
+        self.assertEqual(deny["egressDeny"], [{"toEntities": ["all"]}])
+
+    def test_snapshot_commission_and_conflict(self):
+        configure = native["configure"]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            state = {}
+            seed = []
+
+            def fake(method, path, body=None):
+                if method == "GET":
+                    return state[path]
+                if path.endswith("wait_for_completion=true"):
+                    seed.append(body)
+                    (repo / "index.latest").touch()
+                    return {"snapshot": {"state": "SUCCESS"}}
+                if method == "PUT":
+                    state[path] = {"ops08": body}
+                else:
+                    state[path] = {"sm_policy": {"enabled": True, **body}}
+
+            with patch.dict(configure.__globals__, REPO=repo, request=fake, existing=state.get):
+                configure()
+                configure()
+                self.assertEqual(seed, [native["OPTIONS"]])
+                state["_plugins/_sm/policies/ops08"]["sm_policy"]["enabled"] = False
+                with self.assertRaises(ValueError):
+                    configure()
+                state["_snapshot/ops08"]["ops08"]["settings"]["location"] = "/other"
+                with self.assertRaises(ValueError):
+                    configure()
+                self.assertEqual(len(seed), 1)
