@@ -34,8 +34,15 @@ install -m755 "$BUSYBOX" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
 install -m755 guest.sh "$root/init"
 touch "$root/krt05-vm"
-cp policy.yaml "$root/observe.yaml"
-cc -Wall -Wextra -Werror -static -O2 reader.c -o "$root/probe"
+case ${1:-} in
+    --sonarr)
+        "${PYTHON:-python3}" -IB ../sonarr/render.py "$root"
+        reader=../sonarr/reader.c
+        ;;
+    "") cp policy.yaml "$root/observe.yaml"; reader=reader.c ;;
+    *) exit 2 ;;
+esac
+cc -Wall -Wextra -Werror -static -O2 "$reader" -o "$root/probe"
 cp "$root/probe" "$root/control"
 (cd "$root" && find . -print0 | cpio --null -o -H newc --quiet) >"$work/initrd"
 timeout 90 qemu-system-x86_64 -machine pc,accel=kvm -cpu host -m 2048 -smp 2 \
@@ -43,6 +50,12 @@ timeout 90 qemu-system-x86_64 -machine pc,accel=kvm -cpu host -m 2048 -smp 2 \
     -kernel "$KERNEL" -initrd "$work/initrd" \
     -append 'console=ttyS0 quiet panic=1 rdinit=/init' >"$work/serial"
 tr -d '\r' <"$work/serial" | grep '^LAB ' >"$work/result"
+if [[ ${1:-} == --sonarr ]]; then
+    diff -u ../sonarr/expected.txt "$work/result"
+    cat "$work/result"
+    tr -d '\r' <"$work/serial" | grep -E '^SAMPLE literal (allowed|denied)$'
+    exit 0
+fi
 diff -u - "$work/result" <<'EXPECTED'
 LAB allowed
 LAB allowed

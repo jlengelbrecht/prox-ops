@@ -21,10 +21,17 @@ tetragon --enable-k8s-api=false --server-address=127.0.0.1:54321 \
     --metrics-server=127.0.0.1:2112 >/tmp/agent 2>&1 &
 pid=$!
 tp() { tetra --server-address 127.0.0.1:54321 tracingpolicy "$@"; }
+guard=krt05-openat
+if [ -f /observer.yaml ]; then
+    guard=sonarr-xmrig
+    for file in xmrig xmrig-helper notxmrig; do
+        ln /bin/busybox "/tmp/$file"
+    done
+fi
 count() {
     wget -qO- http://127.0.0.1:2112/metrics > /tmp/metrics
-    awk -v action="$1" '/^tetragon_tracingpolicy_selector_actions_total\{/ &&
-        /policy="krt05-openat"/ && index($0,"action=\"" action "\"") {n+=$NF}
+    awk -v policy="${2:-$guard}" -v action="$1" '/^tetragon_tracingpolicy_selector_actions_total\{/ &&
+        index($0,"policy=\"" policy "\"") && index($0,"action=\"" action "\"") {n+=$NF}
         END {print n+0}' /tmp/metrics
 }
 for i in $(seq 1 30); do
@@ -32,18 +39,30 @@ for i in $(seq 1 30); do
     if tp list >/dev/null 2>&1; then break; fi
     sleep 1
 done
+if [ -f /observer.yaml ]; then tp add /observer.yaml; fi
 tp add /observe.yaml
 /probe allow
 /control allow
 [ "$(count monitor_notify_enforcer)" = 3 ]
 [ "$(count notify_enforcer)" = 0 ]
 echo LAB monitor
-tp set-mode krt05-openat enforce
+if [ -f /observer.yaml ]; then echo "LAB observed $(count post detect-cryptominers)"; fi
+tp set-mode "$guard" enforce
 /probe deny
 /control allow
 [ "$(count notify_enforcer)" = 3 ]
 echo LAB enforced
-tp delete krt05-openat
+if [ -f /observer.yaml ]; then
+    echo "LAB observed $(count post detect-cryptominers)"
+    status=0
+    /probe literal || status=$?
+    case $status in
+        0) echo "SAMPLE literal allowed" ;;
+        42) echo "SAMPLE literal denied" ;;
+        *) exit 1 ;;
+    esac
+fi
+tp delete "$guard"
 /probe allow
 /control allow
 [ "$(count notify_enforcer)" = 0 ]

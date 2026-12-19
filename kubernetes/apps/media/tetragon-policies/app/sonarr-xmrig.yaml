@@ -1,0 +1,41 @@
+---
+# KRT-06. Keep detect-cryptominers as the independent Post observation.
+# The guard uses a pathname argument, not image or executable identity.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: sonarr-xmrig
+  namespace: media
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sonarr
+      app.kubernetes.io/instance: sonarr
+      app.kubernetes.io/controller: sonarr
+  options:
+    - name: policy-mode
+      value: monitor
+    - name: override-method
+      value: fmod-ret
+  enforcers:
+    - calls: [sys_execve]
+  tracepoints:
+    - subsystem: syscalls
+      event: sys_enter_execve
+      args:
+        - index: 5
+          type: string
+      selectors:
+        - matchArgs:
+            - index: 5
+              operator: Postfix
+              values: [/xmrig]
+          matchActions:
+            - action: NotifyEnforcer
+              argError: -13
+    - subsystem: syscalls
+      event: sys_exit_execve
+      selectors:
+        - matchActions:
+            - action: CleanupEnforcerNotification
+            - action: NoPost
