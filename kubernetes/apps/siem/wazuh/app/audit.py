@@ -57,7 +57,8 @@ def classify(e):
     psa = e.get("podSecurity", "none")
     ok = code.startswith("2")
     complete = e["stage"] == "ResponseComplete"
-    if psa != "none" and not (not group and resource == "pods" and verb in WRITES and ns):
+    pod_write = not group and resource == "pods" and verb in WRITES and ns and sub in ("", "ephemeralcontainers")
+    if psa != "none" and not pod_write:
         return None
     if complete and code in ("401", "403"):
         return "denial"
@@ -68,16 +69,16 @@ def classify(e):
             return "rbac"
     # Upgrades appear at both stages. Use the start of a 101 stream, even
     # when completion comes after the replay window. Ordinary 2xx uses completion.
-    if (not group and resource == "pods" and ns and sub in ("exec", "attach", "portforward")
-            and verb in ("create", "get") and ((not complete and code == "101") or (complete and ok))):
+    accepted = (e["stage"] == "ResponseStarted" and code == "101") or (complete and ok)
+    if (accepted and not group and resource == "pods" and ns and sub in ("exec", "attach", "portforward")
+            and verb in ("create", "get")):
         return "access"
+    if accepted and not group and resource == "nodes" and sub == "proxy" and not ns:
+        return "proxy"
     if not (complete and ok):
         return None
-    if not group and resource == "pods" and ns and verb in WRITES and (
-            sub == "ephemeralcontainers" or (not sub and psa != "none")):
+    if pod_write and (sub == "ephemeralcontainers" or psa != "none"):
         return "pod"
-    if not group and resource == "nodes" and sub == "proxy" and not ns:
-        return "proxy"
     if not group and (
         (resource == "secrets" and not sub and verb in ("get", "list", "watch"))
         or (resource == "serviceaccounts" and sub == "token" and verb == "create" and ns)
@@ -139,9 +140,15 @@ def runtime_times(path=Path("/runtime/krt.prom")):
 
 def reviews(records, runtime):
     """Yield at most one predecessor per sequence and anchor, independent of arrival order."""
-    previous = {}
+    previous, pending = {}, {}
+    current = None
     for e in sorted(records, key=lambda row: (row["auditTimeNs"], row["auditID"])):
         ns, stamp, signal = e["namespace"], int(e["auditTimeNs"]), e.get("signal")
+        # Do not let a same-timestamp write mask an earlier, eligible predecessor.
+        if stamp != current:
+            previous.update(pending)
+            pending.clear()
+            current = stamp
         if not ns or not signal or signal == "binding":
             continue
         base = dict(auditID=e["auditID"], code=e["code"], auditTimeNs=e["auditTimeNs"], namespace=ns)
@@ -154,7 +161,7 @@ def reviews(records, runtime):
         key = (ns, e["actor"], e["actorClass"])
         if signal == "denial":
             if e["code"] == "403" and not e["apiGroup"] and e["resource"] == "pods":
-                previous[key, "denial", e["subresource"]] = e
+                pending[key, "denial", e["subresource"]] = e
             continue
         for prior, target, name in (("rbac", "access", "rbac_access"), ("access", "sensitive", "access_sensitive"),
                                     ("denial", "access", "denied_access"), ("gitops", "rbac", "gitops_rbac")):
@@ -162,7 +169,7 @@ def reviews(records, runtime):
             if signal == target and before and 0 < stamp - int(before["auditTimeNs"]) <= PAIR_WINDOW:
                 yield dict(base, reviewKind=name, actor=e["actor"], priorID=before["auditID"],
                            priorTimeNs=before["auditTimeNs"])
-        previous[key, signal] = e
+        pending[key, signal] = e
 
 
 def identity(event):

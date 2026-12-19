@@ -477,7 +477,8 @@ assert all(d['data']['krt'] in events for d in hits)
         from test_audit import audit, record, NOW
         rows = [record(i, name) for i, name in enumerate(("gitops", "rbac", "denial", "access", "sensitive",
                                                           "pod", "proxy"))]
-        rows[3].update(stage="ResponseStarted", code="101")
+        for i in (3, 6):
+            rows[i].update(stage="ResponseStarted", code="101")
         combined = list(audit.reviews(rows, {"detect-cryptominers": NOW}))
         expected = ["100114", "100112", "100101", "100110", "100113", "100111", "100115"]
         expected.extend({"gitops_rbac": "100124", "denied_access": "100123", "rbac_access": "100121",

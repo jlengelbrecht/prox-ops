@@ -216,12 +216,15 @@ class Activity(unittest.TestCase):
     def test_validate(self):
         good = [record(1, signal) for signal in ("access", "pod", "rbac", "sensitive", "gitops", "proxy", "denial")]
         good.extend([record(1, stage="ResponseStarted", code="101"),
+                     record(1, "proxy", stage="ResponseStarted", code="101"),
                      record(1, "rbac", actorClass="flux"), record(1, "rbac", resource="roles"),
                      record(1, "rbac", resource="clusterroles", namespace=""),
                      record(1, "pod", subresource="", podSecurity="privileged"),
                      record(1, "sensitive", actorClass="service", verb="list", namespace=""),
                      record(1, "sensitive", resource="serviceaccounts", subresource="token", verb="create")])
         bad = [record(1, stage="ResponseComplete", code="101"), record(1, stage="ResponseStarted", code="200"),
+               record(1, "proxy", code="101"), record(1, "proxy", stage="ResponseStarted"),
+               record(1, verb="create", podSecurity="privileged"),
                record(1, "rbac", verb="get"), record(1, "rbac", apiGroup="other"),
                record(1, "gitops", subresource="status"), record(1, "gitops", actorClass="flux"),
                record(1, "sensitive", actorClass="node"), record(1, "sensitive", actorClass="service"),
@@ -245,6 +248,10 @@ class Activity(unittest.TestCase):
         pair, = audit.reviews([last, first], {})
         self.assertEqual(pair["reviewKind"], "rbac_access")
         self.assertEqual(int(pair["auditTimeNs"]) - int(pair["priorTimeNs"]), 120_000_000_000)
+        for tie in (0, 3):
+            tied = record(tie, "rbac", auditTimeNs=str(NOW))
+            self.assertEqual(list(audit.reviews([last, tied], {})), [])
+            self.assertEqual(list(audit.reviews([last, tied, first], {})), [pair])
         for patch_ in (dict(actor="c" * 64), dict(namespace="other"), dict(actorClass="flux"),
                        dict(auditTimeNs=str(NOW + 1)), dict(auditTimeNs=first["auditTimeNs"])):
             self.assertEqual(list(audit.reviews([first, last | patch_], {})), [])
