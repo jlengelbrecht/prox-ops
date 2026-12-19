@@ -6,5 +6,7 @@ metadata:
   labels:
     toolkit.fluxcd.io/tenant: sre-team
     pod-security.kubernetes.io/enforce: baseline
-    pod-security.kubernetes.io/audit: baseline
+    # Observe the current Home Assistant security context.
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
     pod-security.kubernetes.io/warn: baseline
