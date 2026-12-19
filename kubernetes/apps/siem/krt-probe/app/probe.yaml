@@ -1,11 +1,11 @@
 ---
-# Temporary KRT-02 source check. The existing wazuh-isolation policy
+# Temporary KRT-02 indexing check. The existing wazuh-isolation policy
 # denies ingress and egress. Keep the completed Job until GitOps prune
 # so a TTL controller cannot trigger repeated runs.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: sentinel-probe
+  name: sentinel-index
 spec:
   activeDeadlineSeconds: 180
   backoffLimit: 0

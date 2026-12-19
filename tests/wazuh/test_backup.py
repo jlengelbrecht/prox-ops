@@ -31,6 +31,7 @@ class Backup(unittest.TestCase):
             for d in (*stage["DIRECTORIES"], "stage", "api/ssl"):
                 (root / d).mkdir()
             (root / "api/ssl/server.key").write_text("ignored")
+            (root / "krt-feed/events.json").write_text("synthetic")
             (root / "etc/key").write_text("synthetic")
             (root / "etc/key").chmod(0o600)
             os.link(root / "etc/key", root / "etc/alias")
@@ -48,6 +49,7 @@ class Backup(unittest.TestCase):
                 db.close()
             path = root / "stage/manager.tar"
             with tarfile.open(path) as bundle:
+                self.assertEqual(bundle.extractfile("krt-feed/events.json").read(), b"synthetic")
                 self.assertEqual(bundle.getmember("etc/key").mode, 0o600)
                 for name in ("etc/alias", "etc/key"):
                     self.assertTrue(bundle.getmember(name).isfile())

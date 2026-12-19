@@ -10,6 +10,18 @@ fi
 test -f /feed/kubernetes-audit.json
 test ! -L /feed/kubernetes-audit.json
 chown -h 1000:1000 /feed/kubernetes-audit.json
+# The KRT journal is included in the existing manager backup.
+if [[ ! -d /krt ]]; then
+    mkdir -p /krt
+fi
+test ! -L /krt
+chown -h 1000:1000 /krt
+if [[ ! -e /krt/events.json ]]; then
+    (set -o noclobber; umask 027; : > /krt/events.json) || test -f /krt/events.json
+fi
+test -f /krt/events.json
+test ! -L /krt/events.json
+chown -h 1000:1000 /krt/events.json
 # Refresh the API certificate on every restart, including with an existing PVC.
 ssl=/var/ossec/api/configuration/ssl
 install -o wazuh -g wazuh -m 0400 /run/manager-tls/tls.crt "$ssl/server.crt"

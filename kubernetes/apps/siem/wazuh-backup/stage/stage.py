@@ -9,7 +9,7 @@ import stat
 import tarfile
 import tempfile
 
-DIRECTORIES = ("api", "etc", "queue", "audit-feed", "filebeat", "logs")
+DIRECTORIES = ("api", "etc", "queue", "audit-feed", "krt-feed", "filebeat", "logs")
 # Certificates and notification heartbeats must be regenerated.
 SKIP = {"api/ssl/server.key", "api/ssl/server.crt", "api/admin.json"}
 
