@@ -399,13 +399,66 @@ the same manager line. Check indexed counts separately.
   Expect a single-core restart and a UDP gap. Verify existing audit,
   UniFi and backup health afterward.
 
-## Kubernetes audit pilot
+## Kubernetes audit detections
+
+Deploy the compatible Wazuh receiver before changing the control-plane
+Alloy projection. Both legacy detections continue to accept the original
+schema. Extended records have three fixed fields, `signal`, `actorClass`
+and `podSecurity`. The receiver validates the signal against the remaining
+metadata. Only the receiver creates correlation rows. A client cannot submit
+a review as a source event.
+
+| Rule | Evidence to review |
+| --- | --- |
+| 100101 / 100102 | Existing API denial and accepted ClusterRoleBinding mutation. |
+| 100110 | Pod exec, attach or port forwarding. A 101 upgrade uses ResponseStarted only. Ordinary 2xx requests use ResponseComplete. |
+| 100111 | Accepted ephemeral container change or Pod operation with a Pod Security audit violation. `privileged` requires the explicit privileged=true marker. `violation` covers other policy failures. |
+| 100112 | Accepted Role, RoleBinding or ClusterRole mutation. Check actual state and Flux history for reconciliation and dry runs. |
+| 100113 | Selected Secret get, list and completed watch requests or service account token creation. Exclude routine service, node and Flux callers except cluster-wide Secret lists. |
+| 100114 | Kustomization or HelmRelease mutation outside ordinary Flux controller patch and update traffic. Excludes status writes. |
+| 100115 | Accepted node proxy request. |
+
+In Threat Hunting use `rule.groups: "kubernetes_review"` for the following
+review-only associations. No automatic response or new pager route is enabled.
+The daily digest, MCP reader and index freshness pairs retain their existing scope.
+
+- 100121 joins a namespaced RBAC write to subsequent interactive pod access.
+- 100122 joins interactive access to subsequent sensitive access.
+- 100123 joins a forbidden operation to accepted access of the same pod
+  subresource type. Different pods in one namespace can match.
+- 100124 joins a Flux resource mutation to a namespaced RBAC write.
+- 100125 compares media pod or interactive activity with the latest available
+  media policy timestamps from the read-only KRT metrics mount. The independent
+  reader exposes seconds. Allow two minutes either way. No user or workload
+  identity link is implied. Multiple hits can collapse into one hint.
+
+Actor joins require ordered, distinct source times no more than 120 seconds
+apart, equal nonempty namespaces and the same pseudonymous actor and class.
+Anonymous, unknown, node and impersonated identities never participate. Shared
+service accounts may represent many callers. Flux controller identity is a
+triage hint only. Verify actual grants, reconciliation revision and independent
+state before acting. A policy annotation may be absent on exempt namespaces.
+Responses include dry runs. No request bodies, object names or commands are
+available for attribution.
+
+The journal rebuilds a six-minute window and retries joins on every poll.
+One review per anchor and sequence type is retained within that window,
+including when separate queries arrive out of order. An earlier arrival may
+already have supplied the predecessor. Count requests by distinct audit ID
+on primary rules. A review reuses the later audit ID and carries the earlier
+ID separately for actor joins. The runtime hint uses the policy as an
+additional deduplication key. Late arrivals outside the window can be missed.
+
+For rollback restore the previous Alloy projection first. Confirm all three
+collectors healthy and allow six minutes for the old window to drain before
+reverting the Wazuh changes. Preserve the journal and archive. Recheck delivery
+and indexing separately. The isolated manager tests use synthetic events only.
+
+## Kubernetes audit transport
 
 The separate `wazuh-audit-reader` queries Loki tenant 1 every 30 seconds
-for the last five minutes of sanitized completed events, ending five seconds
-behind wall time. It selects cluster-wide 401/403 responses and accepted
-ClusterRoleBinding mutations. It does not change API server audit policy
-or Alloy delivery. Search **Threat Hunting** for
+for the last five minutes of selected sanitized events, ending five seconds
+behind wall time. The API server audit policy stays unchanged. Search **Threat Hunting** for
 `rule.groups: "kubernetes_audit"` or `rule.id: "100101" OR rule.id: "100102"`.
 These are manager-local alerts. No endpoint agent registration is required.
 Use `data.auditID` and `data.auditTimeNs` (UTC Unix nanoseconds) to correlate
@@ -421,18 +474,20 @@ access to other manager files or credentials. Neither component logs event
 payloads. The app logs aggregate delivery counters only.
 
 - An empty query still checks the receiver. Readiness requires a successful
-  round trip for both queries in the last 105 seconds. A failed poll leaves
+  round trip for all four queries in the last 105 seconds. A failed poll leaves
   the last success time unchanged. Before the first success the reader
   remains unready. The delivery alert fires after two
   minutes unavailable. Existing Alloy alerts monitor upstream freshness
   independently. Storage warnings start at 30% free. Escalate to the
   operator before the generic PVC alerts at 85% and 95% usage.
-- Separate queries fetch up to 200 accepted binding mutations first and
-  then 800 denials per poll. Independent six-minute limits reserve 500 IDs
-  for mutations and 2,000 for denials. Invalid input, overflow or a failed
-  write fails that poll. Both queries still run. The receiver keeps the
+- Separate queries fetch up to 200 accepted cluster binding mutations,
+  800 denials, 400 activity records and 160 sensitive requests per poll.
+  Six-minute limits reserve 500, 2,000, 600 and 240 IDs respectively
+  plus 160 correlation rows. Invalid input, overflow or a failed
+  write fails that poll. Each query still runs. The receiver keeps the
   records that fit and deduplicates retries. It retains one prior 4 MiB file
-  generation, plus a final batch of at most 1 MiB per file. Recent IDs
+  generation, plus a final batch and any derived reviews. Rotation can strand
+  unread rows during a collector interruption. Recent IDs
   survive receiver restarts. An acknowledged append is not an index receipt.
   A crash, clock skew or prolonged collector outage can cause gaps or
   duplicates. Wazuh retries available input from its local bookmark.

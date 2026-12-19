@@ -117,15 +117,16 @@ class Delivery(unittest.TestCase):
                                             NOW + 361 * audit.SECOND), 1)
 
     def test_independent_queries_and_degraded_readiness(self):
-        self.assertEqual(sum(n for _, n in audit.QUERIES.values()), audit.LIMIT)
-        self.assertEqual(sum(audit.BUDGET.values()), 2500)
+        self.assertEqual(sum(audit.QUERIES[k][1] for k in ("binding", "denial")), audit.LIMIT)
+        self.assertTrue(all(0 < v[1] <= audit.LIMIT for v in audit.QUERIES.values()))
+        self.assertEqual(sum(audit.BUDGET[k] for k in ("binding", "denial")), 2500)
         self.assertIn("clusterrolebindings", audit.QUERIES["binding"][0])
         self.assertNotIn("40[13]", audit.QUERIES["binding"][0])
         for failures in ([None, ValueError("denial overflow")], [OSError(), None]):
-            with patch.object(audit, "deliver", side_effect=failures) as send:
+            with patch.object(audit, "deliver", side_effect=[*failures, None, None]) as send:
                 with self.assertRaises((OSError, ValueError)):
                     audit.poll()
-                self.assertEqual([c.args[0] for c in send.call_args_list], ["binding", "denial"])
+                self.assertEqual([c.args[0] for c in send.call_args_list], list(audit.QUERIES))
 
     def test_failed_poll_preserves_last_success(self):
         with patch.object(audit, "poll", side_effect=[None, ValueError("overflow")]), \
@@ -191,3 +192,101 @@ class JournalMetrics(unittest.TestCase):
             with patch.object(Path, "replace", side_effect=OSError):
                 journal.publish(target)
             self.assertEqual(target.read_bytes(), before)
+
+
+def record(i, signal="access", **overrides):
+    values = {
+        "access": ("", "pods", "exec", "get"),
+        "pod": ("", "pods", "ephemeralcontainers", "patch"),
+        "proxy": ("", "nodes", "proxy", "get"),
+        "rbac": (audit.RBAC, "rolebindings", "", "patch"),
+        "denial": ("", "pods", "exec", "get"),
+        "sensitive": ("", "secrets", "", "get"),
+        "gitops": ("kustomize.toolkit.fluxcd.io", "kustomizations", "", "patch"),
+    }
+    group, resource, sub, verb = values[signal]
+    return EVENT | dict(auditID=f"00000000-0000-4000-8000-{i:012d}", actorClass="other",
+                        namespace="" if signal == "proxy" else "media", apiGroup=group,
+                        resource=resource, subresource=sub, verb=verb, signal=signal, podSecurity="none",
+                        code="403" if signal == "denial" else "200",
+                        auditTimeNs=str(NOW - (10 - i) * audit.SECOND)) | overrides
+
+
+class Activity(unittest.TestCase):
+    def test_validate(self):
+        good = [record(1, signal) for signal in ("access", "pod", "rbac", "sensitive", "gitops", "proxy", "denial")]
+        good.extend([record(1, stage="ResponseStarted", code="101"),
+                     record(1, "proxy", stage="ResponseStarted", code="101"),
+                     record(1, "rbac", actorClass="flux"), record(1, "rbac", resource="roles"),
+                     record(1, "rbac", resource="clusterroles", namespace=""),
+                     record(1, "pod", subresource="", podSecurity="privileged"),
+                     record(1, "sensitive", actorClass="service", verb="list", namespace=""),
+                     record(1, "sensitive", resource="serviceaccounts", subresource="token", verb="create")])
+        bad = [record(1, stage="ResponseComplete", code="101"), record(1, stage="ResponseStarted", code="200"),
+               record(1, "proxy", code="101"), record(1, "proxy", stage="ResponseStarted"),
+               record(1, verb="create", podSecurity="privileged"),
+               record(1, "rbac", verb="get"), record(1, "rbac", apiGroup="other"),
+               record(1, "gitops", subresource="status"), record(1, "gitops", actorClass="flux"),
+               record(1, "sensitive", actorClass="node"), record(1, "sensitive", actorClass="service"),
+               record(1, "pod", subresource=""), record(1, actorClass="system:admin"),
+               record(1, podSecurity="text"), record(1, requestObject={}), record(1, priorID="forged")]
+        for item in good:
+            values = item.copy()
+            self.assertEqual(audit.select(values.pop("auditTimeNs"), values, NOW), item)
+        for item in bad:
+            values = item.copy()
+            with self.assertRaises(ValueError, msg=str(values)):
+                audit.select(values.pop("auditTimeNs"), values, NOW)
+        with self.assertRaises(ValueError):
+            json.loads('{"signal":"pod","signal":"access"}', object_pairs_hook=audit.unique)
+
+    def test_controls_and_source_time(self):
+        for role in ("flux", "service"):
+            self.assertEqual(list(audit.reviews([record(1, "rbac", actorClass=role)], {})), [])
+        first = record(1, "rbac", auditTimeNs=str(NOW - audit.PAIR_WINDOW))
+        last = record(2, auditTimeNs=str(NOW))
+        pair, = audit.reviews([last, first], {})
+        self.assertEqual(pair["reviewKind"], "rbac_access")
+        self.assertEqual(int(pair["auditTimeNs"]) - int(pair["priorTimeNs"]), 120_000_000_000)
+        for tie in (0, 3):
+            tied = record(tie, "rbac", auditTimeNs=str(NOW))
+            self.assertEqual(list(audit.reviews([last, tied], {})), [])
+            self.assertEqual(list(audit.reviews([last, tied, first], {})), [pair])
+        for patch_ in (dict(actor="c" * 64), dict(namespace="other"), dict(actorClass="flux"),
+                       dict(auditTimeNs=str(NOW + 1)), dict(auditTimeNs=first["auditTimeNs"])):
+            self.assertEqual(list(audit.reviews([first, last | patch_], {})), [])
+        for actor in ("anonymous", "delegated", "unknown", "node"):
+            self.assertEqual(list(audit.reviews([first | dict(actorClass=actor), last | dict(actorClass=actor)], {})), [])
+        self.assertEqual(list(audit.reviews([record(1, "denial", subresource="attach"), last], {})), [])
+
+    def test_reverse_arrival_recovery_and_ambiguous_runtime(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "audit.json"
+            rows = [record(i, name) for i, name in enumerate(("gitops", "rbac", "denial", "access", "sensitive"))]
+            with patch.object(audit, "runtime_times", return_value={}):
+                journal = audit.Journal(path)
+                self.assertEqual(journal.commit(rows[3:], NOW), 2)
+                self.assertEqual(audit.Journal(path).commit(rows[:3], NOW), 3)
+            with patch.object(audit, "runtime_times", return_value={"detect-cryptominers": NOW}):
+                for _ in range(2):
+                    self.assertEqual(audit.Journal(path).commit(rows[::-1], NOW), 0)
+            lines = [json.loads(v) for v in path.read_text().splitlines()]
+            matches = [v for v in lines if "reviewKind" in v]
+            self.assertEqual(len(lines), 10)
+            self.assertCountEqual([v["reviewKind"] for v in matches],
+                                  ["gitops_rbac", "rbac_access", "access_sensitive", "runtime", "denied_access"])
+            runtime, = [v for v in matches if v["reviewKind"] == "runtime"]
+            self.assertNotIn("actor", runtime)
+            self.assertEqual(runtime["runtimeTimeNs"], str(NOW))
+            self.assertEqual(list(audit.reviews([record(1, namespace="other")], {"detect-cryptominers": NOW})), [])
+            with self.assertRaises(ValueError):
+                audit.Journal(path).commit([runtime], NOW)
+
+    def test_runtime_allowlist_and_injected_values(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "krt.prom"
+            self.assertEqual(audit.runtime_times(source), {})
+            source.write_text('wazuh_krt_journal_timestamp_seconds{signal="detect-cryptominers"} 1797206400\n'
+                              'wazuh_krt_journal_timestamp_seconds{signal="krt-sentinel"} 1797206400\n'
+                              'wazuh_krt_journal_timestamp_seconds{signal="fileflows-privilege-monitor"} 0\n')
+            self.assertEqual(audit.runtime_times(source), {"detect-cryptominers": NOW})
