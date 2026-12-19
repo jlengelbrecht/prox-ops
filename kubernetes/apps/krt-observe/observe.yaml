@@ -1,5 +1,5 @@
 ---
-# Temporary KRT-05 monitor. No notification reaches the enforcer in monitor mode.
+# Temporary KRT-05 test. Deny only the selected scratch read after observation.
 # Restrict attachment to the test worker and select only the disposable Pod.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
@@ -14,7 +14,7 @@ spec:
     matchLabels:
       security.homelab0.org/test: sentinel
   options:
-    - {name: policy-mode, value: monitor}
+    - {name: policy-mode, value: enforce}
     - {name: override-method, value: fmod-ret}
   enforcers:
     - calls: [sys_openat]
