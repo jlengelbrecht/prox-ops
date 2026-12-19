@@ -68,7 +68,10 @@ items:
                     - {name: code, mountPath: /app, readOnly: true}
                     - {name: source, mountPath: /source, readOnly: true}
                     - {name: stage, mountPath: /stage}
+                    - {name: scratch, mountPath: /tmp}
               volumes:
+                - name: scratch
+                  emptyDir: {sizeLimit: 2Gi}
                 - name: code
                   configMap: {name: wazuh-stage}
                 - name: source

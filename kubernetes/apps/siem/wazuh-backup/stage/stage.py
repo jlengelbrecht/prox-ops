@@ -57,6 +57,8 @@ def database_copy(path, work, wal_mode):
 def add(out, path, name, work):
     if name in SKIP:
         return
+    # Store hardlinked files independently, without dereferencing symlinks.
+    out.inodes.clear()
     info = out.gettarinfo(str(path), arcname=name)
     if info is None or info.isfifo() or info.isdev():
         return
@@ -92,14 +94,14 @@ def archive(source, stage):
         # Wait for an overlapping commissioning or scheduled run. The Job's
         # active deadline bounds lock acquisition and SQLite backup time.
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # Recover only this writer's scratch files after a killed attempt.
-        for path in stage.glob(".building-*"):
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)
-        with tempfile.TemporaryDirectory(dir=stage, prefix=".building-") as directory:
+        # Use pod-local scratch for SQLite. Only a group-readable tar file
+        # can remain beside the published copy if this process is killed.
+        temp = stage / ".manager.tar.tmp"
+        temp.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            temp = work / "manager.tar"
             with temp.open("xb") as stream:
+                os.fchmod(stream.fileno(), 0o640)
                 with tarfile.open(fileobj=stream, mode="w") as out:
                     for name in DIRECTORIES:
                         path = source / name

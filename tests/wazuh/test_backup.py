@@ -33,6 +33,7 @@ class Backup(unittest.TestCase):
             (root / "api/ssl/server.key").write_text("ignored")
             (root / "etc/key").write_text("synthetic")
             (root / "etc/key").chmod(0o600)
+            os.link(root / "etc/key", root / "etc/alias")
             (root / "etc/link").symlink_to(root / "etc/key")
             os.mkfifo(root / "queue/fifo")
             db = sqlite3.connect(root / "api/rbac.db")
@@ -48,6 +49,9 @@ class Backup(unittest.TestCase):
             path = root / "stage/manager.tar"
             with tarfile.open(path) as bundle:
                 self.assertEqual(bundle.getmember("etc/key").mode, 0o600)
+                for name in ("etc/alias", "etc/key"):
+                    self.assertTrue(bundle.getmember(name).isfile())
+                    self.assertEqual(bundle.extractfile(name).read(), b"synthetic")
                 self.assertFalse({"api/ssl/server.key", "etc/link", "queue/fifo", "api/rbac.db-wal"}
                                  .intersection(bundle.getnames()))
                 (root / "copy.db").write_bytes(bundle.extractfile("api/rbac.db").read())
@@ -60,6 +64,10 @@ class Backup(unittest.TestCase):
             with patch.object(os, "fsync", side_effect=OSError), self.assertRaises(OSError):
                 stage["archive"](root, root / "stage")
             self.assertEqual(path.read_bytes(), previous)
+            self.assertFalse(any(item.is_dir() for item in path.parent.iterdir()))
+            self.assertTrue((path.parent / ".manager.tar.tmp").stat().st_mode & 0o040)
+            stage["archive"](root, root / "stage")
+            self.assertFalse((path.parent / ".manager.tar.tmp").exists())
 
     def test_native_completeness(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,7 +101,7 @@ class Backup(unittest.TestCase):
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertNotIn("fsGroup", pod["securityContext"])
         vols = {v["name"]: v for v in pod["volumes"]}
-        self.assertEqual(set(vols), {"source", "stage", "code"})
+        self.assertEqual(set(vols), {"source", "stage", "code", "scratch"})
         self.assertEqual(vols["source"]["persistentVolumeClaim"],
                          {"claimName": "state-wazuh-core-0", "readOnly": True})
         self.assertTrue(next(m for m in pod["containers"][0]["volumeMounts"]
