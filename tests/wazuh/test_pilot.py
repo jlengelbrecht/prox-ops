@@ -98,7 +98,7 @@ class Pilot(unittest.TestCase):
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
                                  "wazuh-core-dashboard", "wazuh-core-bootstrap", "wazuh-idp",
                                  "wazuh-admin", "wazuh-core-sync", "wazuh-audit-server",
-                                 "wazuh-counts", "wazuh-counts-server", "wazuh-notify-server", "wazuh-repeat"})
+                                 "wazuh-counts", "wazuh-counts-server", "wazuh-notify-server", "wazuh-repeat", "wazuh-daily"})
         self.assertEqual(self.secrets["wazuh-core-bootstrap"]["target"]["name"],
                          "wazuh-core-bootstrap")
         for c in self.pod["containers"]:
@@ -234,7 +234,7 @@ exec framework/python/bin/python3 -
         exporter, = [c for c in self.pod["containers"] if c["name"] == "notify"]
         self.assertTrue(exporter["securityContext"]["runAsNonRoot"])
         self.assertEqual({m["mountPath"] for m in exporter["volumeMounts"]},
-                         {"/run/notify-web.yaml", "/signals", "/repeat", "/tls", "/journal", "/indexed", "/snapshot-signals"})
+                         {"/run/notify-web.yaml", "/signals", "/repeat", "/daily", "/tls", "/journal", "/indexed", "/snapshot-signals"})
         self.assertTrue(all(m["readOnly"] for m in exporter["volumeMounts"]))
         tls = yaml.safe_load(config["notify-web.yaml"])["tls_server_config"]
         self.assertEqual(tls["client_auth_type"], "RequireAndVerifyClientCert")

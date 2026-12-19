@@ -1,0 +1,128 @@
+---
+rule_files: [daily-rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: fresh query after schedule sends only one stable informational alert until cutoff
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '1x40'
+      - series: 'node_textfile_scrape_error{namespace="siem",job="wazuh-notify"}'
+        values: '0x40'
+      - series: 'wazuh_daily_end_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0x40'
+      - series: 'wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '120x40'
+      - series: 'wazuh_daily_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '0x2 180x37'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="total"}'
+        values: '9013x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100101"}'
+        values: '107x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100102"}'
+        values: '983x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100202"}'
+        values: '44x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100211"}'
+        values: '1x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100212"}'
+        values: '2x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100240"}'
+        values: '662x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100301"}'
+        values: '3x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100317"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WazuhDailySummary
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: WazuhDailySummary
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WazuhDailySummary
+        exp_alerts:
+          - exp_labels:
+              namespace: siem
+              severity: info
+              component: wazuh-daily
+              report_day: "1969-12-31"
+            exp_annotations:
+              summary: Wazuh daily summary · 1969-12-31 UTC
+              description: |-
+                **9013 indexed alerts** across all rules
+                **Kubernetes**
+                API denials 107 · Accepted ClusterRoleBinding requests 983
+                **UniFi**
+                Admin access 44 · Firewall blocks 662
+                Threats without reported block 1 · Reported blocked 2
+                IPS checksum failures 3 · Slow RADIUS 0
+                Selected rules only. Counts include routine reconciliation.
+                [Security overview](https://wazuh.homelab0.org/app/dashboards#/view/homelab-security-overview-v1)
+      - eval_time: 32m
+        alertname: WazuhDailySummary
+        exp_alerts: []
+  - name: missing reader warns without sending counts
+    interval: 1m
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhDailySummaryUnavailable",severity="warning",alertstate="firing",pager=""})
+        eval_time: 6m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="WazuhDailySummary"}
+        eval_time: 6m
+        exp_samples: []
+  # Jan 2 at 13:00 UTC is 133200 seconds from the epoch. Start ten minutes early.
+  - name: stale success then previous-day end suppress delivery until the UTC day matches
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="siem",job="wazuh-notify"}'
+        values: '_x2210 1x40'
+      - series: 'node_textfile_scrape_error{namespace="siem",job="wazuh-notify"}'
+        values: '_x2210 0x40'
+      - series: 'wazuh_daily_end_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '_x2210 86400x9 0x6 86400x23'
+      - series: 'wazuh_daily_send_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '_x2210 133200x40'
+      - series: 'wazuh_daily_success_timestamp_seconds{namespace="siem",job="wazuh-notify"}'
+        values: '_x2210 126000x9 133200x30'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="total"}'
+        values: '_x2210 9013x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100101"}'
+        values: '_x2210 107x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100102"}'
+        values: '_x2210 983x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100202"}'
+        values: '_x2210 44x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100211"}'
+        values: '_x2210 1x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100212"}'
+        values: '_x2210 2x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100240"}'
+        values: '_x2210 662x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100301"}'
+        values: '_x2210 3x40'
+      - series: 'wazuh_daily_documents{namespace="siem",job="wazuh-notify",signal="100317"}'
+        values: '_x2210 0x40'
+    promql_expr_test:
+      # Correct day, but the last successful search is more than 3900 seconds old.
+      - expr: count(ALERTS{alertname="WazuhDailySummaryUnavailable",alertstate="firing"})
+        eval_time: 36h58m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="WazuhDailySummary"}
+        eval_time: 36h58m
+        exp_samples: []
+      # A fresh search with a stale end must still fail closed during delivery.
+      - expr: count(ALERTS{alertname="WazuhDailySummaryUnavailable",alertstate="firing"})
+        eval_time: 37h6m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="WazuhDailySummary"}
+        eval_time: 37h6m
+        exp_samples: []
+      # The next good sample covers Jan 1 and is inside the catch-up window.
+      - expr: count(ALERTS{alertname="WazuhDailySummary",report_day="1970-01-01",alertstate="firing"})
+        eval_time: 37h8m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="WazuhDailySummaryUnavailable"}
+        eval_time: 37h8m
+        exp_samples: []
