@@ -102,6 +102,10 @@ class Backup(unittest.TestCase):
         self.assertNotIn("fsGroup", pod["securityContext"])
         vols = {v["name"]: v for v in pod["volumes"]}
         self.assertEqual(set(vols), {"source", "stage", "code", "scratch"})
+        state = next(v for v in objects(APP)["StatefulSet", "wazuh-core"]["spec"]["volumeClaimTemplates"]
+                     if v["metadata"]["name"] == "state")
+        bound = int(state["spec"]["resources"]["requests"]["storage"].removesuffix("Gi"))
+        self.assertGreaterEqual(int(vols["scratch"]["emptyDir"]["sizeLimit"].removesuffix("Gi")), 2 * bound)
         self.assertEqual(vols["source"]["persistentVolumeClaim"],
                          {"claimName": "state-wazuh-core-0", "readOnly": True})
         self.assertTrue(next(m for m in pod["containers"][0]["volumeMounts"]

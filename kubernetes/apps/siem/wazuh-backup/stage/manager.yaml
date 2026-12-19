@@ -71,7 +71,9 @@ items:
                     - {name: scratch, mountPath: /tmp}
               volumes:
                 - name: scratch
-                  emptyDir: {sizeLimit: 2Gi}
+                  # A closed WAL database needs its private and logical copies
+                  # together. Bound both by the 10Gi state PVC plus headroom.
+                  emptyDir: {sizeLimit: 22Gi}
                 - name: code
                   configMap: {name: wazuh-stage}
                 - name: source
