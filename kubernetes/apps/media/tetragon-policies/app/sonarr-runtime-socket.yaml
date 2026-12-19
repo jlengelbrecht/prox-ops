@@ -27,7 +27,7 @@ spec:
         values: [app, exportarr]
   options:
     - name: policy-mode
-      value: monitor
+      value: enforce
     - name: disable-kprobe-multi
       value: "true"
   kprobes:
