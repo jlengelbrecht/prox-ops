@@ -39,10 +39,6 @@ for i in $(seq 1 30); do
     if tp list >/dev/null 2>&1; then break; fi
     sleep 1
 done
-if [ -f /socket-test.sh ]; then
-    . /socket-test.sh
-    exit 1
-fi
 if [ -f /observer.yaml ]; then tp add /observer.yaml; fi
 tp add /observe.yaml
 /probe allow
