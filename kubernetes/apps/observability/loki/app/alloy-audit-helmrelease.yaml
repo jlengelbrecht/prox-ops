@@ -118,6 +118,10 @@ spec:
                 phase     = "stage",
                 verb      = "verb",
                 actor     = "user.username || ''",
+                delegate  = "impersonatedUser.username || ''",
+                object    = "objectRef.name || ''",
+                uri       = "requestURI || ''",
+                client    = "userAgent || ''",
                 delegated = "type(impersonatedUser)",
                 violation = "annotations.\"pod-security.kubernetes.io/audit-violations\" || ''",
                 code      = "to_string(responseStatus.code)",
@@ -196,6 +200,77 @@ spec:
                   {{- $signal = "gitops" -}}
                 {{- end -}}
                 {{- if $signal -}}
+                  {{- /* Never project the URI, selector, agent, delegate or object name.
+                         Accept a single literal dryRun=All query parameter only. */ -}}
+                  {{- $dry := "unknown" -}}
+                  {{- if regexMatch "^/[^?&#[:space:]]+([?][a-zA-Z0-9._~-]+(=[^&?#;[:space:]]*)?(&[a-zA-Z0-9._~-]+(=[^&?#;[:space:]]*)?)*)?$" .uri -}}
+                    {{- if not (regexMatch "[?&]dryRun([=&]|$)" .uri) -}}
+                      {{- $dry = "no" -}}
+                    {{- else if and (regexMatch "[?&]dryRun=All(&|$)" .uri)
+                                    (not (regexMatch "[?&]dryRun([=&].*)?&dryRun([=&]|$)" .uri)) -}}
+                      {{- $dry = "yes" -}}
+                    {{- end -}}
+                  {{- end -}}
+                  {{- $target := "none" -}}
+                  {{- if and (eq $signal "rbac") (eq $who "system:serviceaccount:flux-system:flux-operator") -}}
+                    {{- if and (eq .resource "rolebindings") (eq .object "gate-reader") -}}
+                      {{- $target = "gate_binding" -}}
+                    {{- else if and (eq .resource "roles") (eq .object "gate-reader-kustomizations") -}}
+                      {{- $target = "gate_role" -}}
+                    {{- else if and (eq .resource "clusterroles")
+                                    (eq .object "crd-controller-flux-system" "flux-edit-flux-system" "flux-view-flux-system") -}}
+                      {{- $target = "flux_role" -}}
+                    {{- end -}}
+                  {{- else if eq $signal "sensitive" -}}
+                    {{- if and (eq .verb "watch") (not .ns) (not .object) -}}
+                      {{- $target = "cluster_watch" -}}
+                    {{- else if and (eq $who "talos:admin") (eq .verb "get") -}}
+                      {{- if and (eq .ns "etcd-backup") (eq .object "etcd-backup") -}}
+                        {{- $target = "backup" -}}
+                      {{- else if and (eq .ns "system-upgrade") (eq .object "tuppr-talosconfig") -}}
+                        {{- $target = "upgrade" -}}
+                      {{- end -}}
+                    {{- /* Kubernetes v1.37.2 bootstrappolicy/controller_policy.go, exact SA suffixes. */ -}}
+                    {{- else if and (eq .sub "token") (eq $who "system:kube-controller-manager") (eq .ns "kube-system")
+                                    (eq .object
+                                      "attachdetach-controller" "clusterrole-aggregation-controller"
+                                      "cronjob-controller" "daemon-set-controller"
+                                      "deployment-controller" "disruption-controller"
+                                      "endpoint-controller" "endpointslice-controller"
+                                      "endpointslicemirroring-controller" "expand-controller"
+                                      "ephemeral-volume-controller" "resource-claim-controller"
+                                      "device-taint-eviction-controller" "resourcepoolstatusrequest-controller"
+                                      "generic-garbage-collector" "horizontal-pod-autoscaler"
+                                      "job-controller" "namespace-controller"
+                                      "node-controller" "persistent-volume-binder"
+                                      "pod-garbage-collector" "replicaset-controller"
+                                      "replication-controller" "resourcequota-controller"
+                                      "route-controller" "service-account-controller"
+                                      "service-controller" "service-cidrs-controller"
+                                      "statefulset-controller" "ttl-controller"
+                                      "certificate-controller" "podcertificaterequestcleaner"
+                                      "pvc-protection-controller" "pv-protection-controller"
+                                      "volumeattributesclass-protection-controller" "podgroup-protection-controller"
+                                      "ttl-after-finished-controller" "root-ca-cert-publisher"
+                                      "kube-apiserver-serving-clustertrustbundle-publisher" "validatingadmissionpolicy-status-controller"
+                                      "storage-version-garbage-collector" "legacy-service-account-token-cleaner"
+                                      "storage-version-migrator-controller" "selinux-warning-controller"
+                                    ) -}}
+                      {{- $target = "controller_token" -}}
+                    {{- else if and (eq .verb "list") (eq .ns "flagger-pilot") (not .object)
+                                    (eq $who "system:serviceaccount:flux-system:helm-controller")
+                                    (eq .delegate "system:serviceaccount:flagger-pilot:flux-flagger-pilot")
+                                    (regexMatch "[?&]labelSelector=([^&]*%2[Cc])*owner(%3[Dd]|=)helm(%2[Cc]|&|$)" .uri)
+                                    (not (regexMatch "[?&]labelSelector([=&].*)?&labelSelector([=&]|$)" .uri)) -}}
+                      {{- $target = "helm_storage" -}}
+                    {{- end -}}
+                  {{- else if and (eq $signal "denial" "access") (eq .resource "pods") (eq .sub "exec")
+                                  (eq $who "system:serviceaccount:media:tautulli-newsletter-sync") (eq .ns "media")
+                                  (hasPrefix "kubectl/" .client) (regexMatch "^tautulli-[a-z0-9]{8,10}-[a-z0-9]{5}$" .object) -}}
+                    {{- $target = "newsletter_exec" -}}
+                  {{- end -}}
+                  {{- $_ := set $record "dryRun" $dry -}}
+                  {{- $_ := set $record "targetClass" $target -}}
                   {{- $_ := set $record "signal" $signal -}}
                   {{- $_ := set $record "actorClass" $class -}}
                   {{- $_ := set $record "podSecurity" $psa -}}

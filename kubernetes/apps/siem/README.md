@@ -403,8 +403,8 @@ the same manager line. Check indexed counts separately.
 
 Deploy the compatible Wazuh receiver before changing the control-plane
 Alloy projection. Both legacy detections continue to accept the original
-schema. Extended records have three fixed fields, `signal`, `actorClass`
-and `podSecurity`. The receiver validates the signal against the remaining
+schema. Extended records have `signal`, `actorClass`
+and `podSecurity`. The tuned collector adds `dryRun` and `targetClass`. The receiver validates the signal against the remaining
 metadata. Only the receiver creates correlation rows. A client cannot submit
 a review as a source event.
 
