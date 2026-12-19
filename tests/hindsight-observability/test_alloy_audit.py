@@ -159,6 +159,8 @@ class AuditTests(unittest.TestCase):
             if i == 1:
                 self.assertEqual(data.pop("actorClass"), "other")
                 self.assertEqual(data.pop("signal"), "denial")
+                self.assertEqual(data.pop("dryRun"), "no")
+                self.assertEqual(data.pop("targetClass"), "none")
                 self.assertEqual(data.pop("podSecurity"), "none")
             self.assertEqual(data, {"auditID": uid(i), "code": "403" if i == 1 else "200",
                                     "stage": "ResponseComplete" if i == 1 else "ResponseStarted",
@@ -252,3 +254,84 @@ class AuditTests(unittest.TestCase):
                          ["gitops_rbac", "rbac_access", "denied_access", "access_sensitive"])
         self.assertTrue(all(0 < int(p["auditTimeNs"]) - int(p["priorTimeNs"]) <= 2 * 10**9 for p in pairs))
         self.assertEqual(list(receiver["reviews"]([v for v in selected if v["actorClass"] == "flux"], {})), [])
+
+    def test_minimized_controller_hints(self):
+        receiver = runpy.run_path(str(AUDIT.parents[3] / "siem/wazuh/app/audit.py"))
+        rows, expected = [], []
+        operator = "system:serviceaccount:flux-system:flux-operator"
+        controller = "system:kube-controller-manager"
+        pilot = "system:serviceaccount:flagger-pilot:flux-flagger-pilot"
+        helm = "system:serviceaccount:flux-system:helm-controller"
+        newsletter = "system:serviceaccount:media:tautulli-newsletter-sync"
+
+        def add(actor, ns, resource, name, verb, baseline=None, *, code=200, sub="", dry="no",
+                uri="/api/test", delegate=None, client=MARKER, phase="ResponseComplete"):
+            ref = {"resource": resource, "namespace": ns, "subresource": sub}
+            if resource in ("roles", "rolebindings", "clusterroles"):
+                ref["apiGroup"] = receiver["RBAC"]
+            if name:
+                ref["name"] = name
+            row = event(len(rows)+1, objectRef=ref, user={"username": actor}, responseStatus={"code": code},
+                        stage=phase, verb=verb, requestURI=uri, userAgent=client)
+            if delegate:
+                row["impersonatedUser"] = {"username": delegate}
+            rows.append(row)
+            expected.append((dry, baseline))
+
+        for tail, dry in (("?dryRun=All", "yes"), ("?fieldManager=flux&dryRun=All&force=true", "yes"),
+                          ("?dryRun=All&dryRun=All", "unknown"), ("?dryRun&dryRun=All", "unknown"),
+                          ("?dryRun=All&dryRun=", "unknown"), ("?dry%52un=All", "unknown"),
+                          ("?dryRun=all", "unknown"), ("&dryRun=All", "unknown"),
+                          ("?dryRun=All%26force=true", "unknown"), ("?dryRun=All#frag", "unknown"),
+                          ("?value=dryRun=All", "no"), ("?value=?dryRun=All", "unknown"), ("", "no")):
+            add(operator, "media", "rolebindings", "gate-reader", "patch", "reconcile" if dry == "yes" else None,
+                uri="/apis/test/gate-reader" + tail, dry=dry)
+        for ns, res, obj, ok in (("flux-system", "roles", "gate-reader-kustomizations", True),
+                                 ("", "clusterroles", "flux-edit-flux-system", True),
+                                 ("", "clusterroles", "flux-edit-flux-system-extra", False),
+                                 ("media", "rolebindings", "gate-reader-extra", False),
+                                 ("access", "rolebindings", "gate-reader", False)):
+            add(operator, ns, res, obj, "patch", "reconcile" if ok else None, uri="/apis/test?dryRun=All", dry="yes")
+        add("talos:admin", "etcd-backup", "secrets", "etcd-backup", "get", "config")
+        add("talos:admin", "system-upgrade", "secrets", "tuppr-talosconfig", "get", "config")
+        add("talos:admin", "etcd-backup", "secrets", MARKER, "get")
+        add("talos:admin", "system-upgrade", "secrets", "tuppr-talosconfig", "get", delegate=MARKER)
+        add("talos:admin", "etcd-backup", "secrets", "etcd-backup", "get", uri="", dry="unknown")
+        for who in ("talos:admin", "system:apiserver", controller):
+            add(who, "", "secrets", None, "watch", "watch")
+        add(controller, "kube-system", "secrets", None, "watch")
+        add(controller, "kube-system", "serviceaccounts", "job-controller", "create", "token", code=201, sub="token")
+        add(controller, "kube-system", "serviceaccounts", "fake-controller", "create", code=201, sub="token")
+        add(controller, "other", "serviceaccounts", "job-controller", "create", code=201, sub="token")
+        selector = "/api/test?labelSelector=name%3D" + MARKER + "%2Cowner%3Dhelm"
+        add(helm, "flagger-pilot", "secrets", None, "list", "storage", delegate=pilot, uri=selector)
+        add(helm, "flagger-pilot", "secrets", None, "list", delegate=MARKER, uri=selector)
+        add(helm, "flagger-pilot", "secrets", None, "list", delegate=pilot, uri=selector + "-other")
+        add(helm, "flagger-pilot", "secrets", None, "list", delegate=pilot, uri=selector + "&labelSelector=all")
+        for verb, code in (("get", 403), ("create", 101)):
+            add(newsletter, "media", "pods", "tautulli-bcdd6d859d-2kmcs", verb, code=code, sub="exec",
+                client="kubectl/v1.37.4 " + MARKER, phase="ResponseStarted" if code == 101 else "ResponseComplete")
+        add(newsletter, "media", "pods", "other-bcdd6d859d-2kmcs", "get", code=403, sub="exec", client="kubectl/v1.37")
+        add(newsletter, "media", "pods", "tautulli-bcdd6d859d-2kmcs", "get", code=403, sub="exec")
+        self.source.touch()
+        with self.collector():
+            self.append(*rows)
+            self.received(len(rows))
+        projected = []
+        self.assertEqual(len(self.receiver.entries), len(rows))
+        for i, (labels, stamp, line) in enumerate(self.receiver.entries):
+            self.assertEqual(set(labels), {"job", "node_name"})
+            for value in (MARKER, "gate-reader", "tuppr-talosconfig", "kubectl/",
+                          "system:", "talos:", "job-controller", "tautulli-", "labelSelector", "/api"):
+                self.assertNotIn(value, line)
+            data = json.loads(line)
+            item = receiver["annotate"](receiver["select"](str(stamp), data, stamp))
+            self.assertEqual((data["dryRun"], item.get("baseline")), expected[i], i)
+            projected.append(item)
+        self.assertEqual([e["targetClass"] for e in projected[-2:]], ["none", "none"])
+        projected = projected[:-2]
+        # Replay the last two projected records in the scheduled UTC window.
+        for item in projected[-2:]:
+            item["auditTimeNs"] = str(int(item["auditTimeNs"]) + 21600 * 10**9)
+        review, = receiver["reviews"](projected[-2:], {})
+        self.assertEqual(review.get("baseline"), "possible_retry")
