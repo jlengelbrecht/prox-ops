@@ -1,4 +1,5 @@
 """One bounded window from Loki. Validate selected audit records on both sides of mTLS."""
+import hashlib
 import http.client
 import json
 import os
@@ -47,6 +48,93 @@ WRITES = {"create", "patch", "update", "delete", "deletecollection"}
 RBAC = "rbac.authorization.k8s.io"
 EXTENDED = {"actorClass", "signal", "podSecurity"}
 PAIR_WINDOW = 120 * SECOND
+
+
+# These fields are assertions from the trusted collector, never arbitrary metadata.
+CONTEXT = {"dryRun", "targetClass"}
+TARGETS = {"none", "gate_binding", "gate_role", "flux_role", "backup", "upgrade",
+           "cluster_watch", "controller_token", "helm_storage", "newsletter_exec"}
+GATE_NAMESPACES = frozenset("""
+ai cache crossplane-system database default downloads flagger-pilot flagger-system flux-system
+groschen health iot mcp media notes observability system-upgrade tools volsync-system
+""".split())
+
+# Match only the documented principals against the existing Alloy actor projection.
+# An authenticated reader cannot submit a controller or a disposition in its payload.
+CONTROLLERS = {
+    hashlib.sha256((name + "kubernetes-audit-v1").encode()).hexdigest(): role
+    for role, name in {
+        "flux_operator": "system:serviceaccount:flux-system:flux-operator",
+        "helm": "system:serviceaccount:flux-system:helm-controller",
+        "kustomize": "system:serviceaccount:flux-system:kustomize-controller",
+        "talos": "talos:admin",
+        "apiserver": "system:apiserver",
+        "controller_manager": "system:kube-controller-manager",
+        "newsletter": "system:serviceaccount:media:tautulli-newsletter-sync",
+    }.items()
+}
+
+
+def routine(e):
+    """Only called after select has validated the API group, scope, stage and signal."""
+    actor, role = e["actorClass"], e.get("controller")
+    shape = (e["resource"], e["verb"], e["targetClass"])
+    ns = e["namespace"]
+    if e["signal"] == "rbac" and role == "flux_operator" and actor == "service":
+        if e["dryRun"] == "yes" and e["code"] == "200" and (
+            (shape == ("rolebindings", "patch", "gate_binding") and ns in GATE_NAMESPACES)
+            or (shape == ("roles", "patch", "gate_role") and ns == "flux-system")
+            or (shape == ("clusterroles", "patch", "flux_role") and not ns)
+        ):
+            return "reconcile"
+    if e["signal"] != "sensitive" or e["dryRun"] != "no":
+        return None
+    if (role == "controller_manager" and actor == "other" and ns == "kube-system"
+            and e["code"] == "201" and shape == ("serviceaccounts", "create", "controller_token")):
+        return "token"
+    if e["code"] != "200":
+        return None
+    if (role in ("talos", "controller_manager", "apiserver") and actor == "other"
+            and not ns and shape == ("secrets", "watch", "cluster_watch")):
+        return "watch"
+    if role == "talos" and actor == "other" and (
+        (ns == "etcd-backup" and shape == ("secrets", "get", "backup"))
+        or (ns == "system-upgrade" and shape == ("secrets", "get", "upgrade"))
+    ):
+        return "config"
+    if (role == "helm" and actor == "delegated" and ns == "flagger-pilot"
+            and shape == ("secrets", "list", "helm_storage")):
+        return "storage"
+    return None
+
+
+def annotate(e):
+    if "targetClass" not in e:
+        return e
+    result = e.copy()
+    role = CONTROLLERS.get(e["actor"])
+    if role:
+        result["controller"] = role
+    match = routine(result)
+    if match:
+        result["baseline"] = match
+    return result
+
+
+def possible_retry(before, after):
+    # Preserve both primary records. The schedule, client and target class are hints,
+    # not proof that two requests used the same pod or command.
+    start, end = int(before["auditTimeNs"]), int(after["auditTimeNs"])
+    return (
+        0 < end - start <= SECOND
+        and before["verb"] == "get" and after["verb"] == "create"
+        and after["stage"] == "ResponseStarted" and after["code"] == "101"
+        and all(e.get("controller") == "newsletter" and e["actorClass"] == "service"
+                and e["namespace"] == "media" and e["subresource"] == "exec"
+                and e["targetClass"] == "newsletter_exec" and e["dryRun"] == "no"
+                and 21600 <= int(e["auditTimeNs"]) // SECOND % 86400 < 21900
+                for e in (before, after))
+    )
 
 
 def classify(e):
@@ -99,7 +187,8 @@ def select(stamp, event, now):
         raise ValueError("outside replay window")
     if not isinstance(event, dict):
         raise ValueError("invalid record")
-    rich = event.keys() == PATTERNS.keys() | EXTENDED
+    contextual = event.keys() == PATTERNS.keys() | EXTENDED | CONTEXT
+    rich = contextual or event.keys() == PATTERNS.keys() | EXTENDED
     if not rich and event.keys() != PATTERNS.keys():
         raise ValueError("unexpected schema")
     if not rich and event["stage"] != "ResponseComplete":
@@ -111,6 +200,10 @@ def select(stamp, event, now):
                  or event["actorClass"] not in ACTORS
                  or event["podSecurity"] not in ("none", "violation", "privileged")):
         raise ValueError("invalid metadata")
+    if contextual and (not all(isinstance(event[k], str) for k in CONTEXT)
+                       or event["dryRun"] not in ("yes", "no", "unknown")
+                       or event["targetClass"] not in TARGETS):
+        raise ValueError("invalid audit context")
     signal = classify(event)
     if rich and (not signal or event["signal"] != signal):
         raise ValueError("incorrect class")
@@ -167,8 +260,11 @@ def reviews(records, runtime):
                                     ("denial", "access", "denied_access"), ("gitops", "rbac", "gitops_rbac")):
             before = previous.get((key, prior, e["subresource"]) if prior == "denial" else (key, prior))
             if signal == target and before and 0 < stamp - int(before["auditTimeNs"]) <= PAIR_WINDOW:
-                yield dict(base, reviewKind=name, actor=e["actor"], priorID=before["auditID"],
-                           priorTimeNs=before["auditTimeNs"])
+                review = dict(base, reviewKind=name, actor=e["actor"], priorID=before["auditID"],
+                              priorTimeNs=before["auditTimeNs"])
+                if name == "denied_access" and possible_retry(before, e):
+                    review["baseline"] = "possible_retry"
+                yield review
         pending[key, signal] = e
 
 
@@ -357,7 +453,7 @@ class Journal:
         for key, event in fresh.items():
             kind = category(event)
             if remaining[kind] > 0:
-                accepted[key] = event
+                accepted[key] = annotate(event)
                 remaining[kind] -= 1
         primary = len(accepted)
         window = self.recent | {k: v for k, v in accepted.items() if "signal" in v}
