@@ -154,6 +154,7 @@ jobs:
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_counts.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_pilot.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_backup.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_restore.py -v
 
       - name: Test the diff comment builder
         run: python3 -m unittest discover -s tests/flate -p 'test*.py'
