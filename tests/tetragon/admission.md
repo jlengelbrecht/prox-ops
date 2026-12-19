@@ -111,3 +111,43 @@ seconds after container start. All three were Post events without
 arguments or parent details. No events occurred at the control times.
 This is one startup sample on one worker. The chart disables runtime
 hooks, so a later startup can still be missed. There was no denial.
+
+## KRT-05 isolated enforcement drill · 19 December 2026 UTC
+
+[Upgrade](https://github.com/jlengelbrecht/prox-ops/pull/2443) and
+[startup recovery](https://github.com/jlengelbrecht/prox-ops/pull/2445)
+brought all 13 active agents and the operator to v1.8.0. The operator
+reported both CRDs current. Helm rolled back the first attempt after
+startup failures and an OOM kill. The successful retry used a 512 MiB
+request, 1 GiB limit and 120-second startup budget. Peak observed
+working set was about 664 MiB. Agent replacement can leave gaps.
+
+1. [Monitor](https://github.com/jlengelbrecht/prox-ops/pull/2444) first.
+   Both Restricted namespaces were empty with ingress and egress denied.
+   Only the chosen worker loaded the additional policy. Twelve agents
+   reported it skipped. Check actual agent counts before starting Jobs.
+2. [Three readers](https://github.com/jlengelbrecht/prox-ops/pull/2446)
+   ran on that worker without tokens or network access. Each had its own
+   memory-backed scratch volume. Only the labelled reader in krt-canary
+   matched. Its masked events arrived around 1.7, 46.7, 61.7 and 91.7
+   seconds after container start. No matches at control offsets.
+3. [Denial](https://github.com/jlengelbrecht/prox-ops/pull/2447) changed
+   only the mode. The sys_enter_openat selector matched the exact
+   sentinel argument and used NotifyEnforcer with fmod_ret. The exit
+   tracepoint cleared unconsumed notifications. The selected process
+   confirmed three consecutive EACCES responses with successful control
+   reads. A Prometheus scrape showed four notify_enforcer actions with
+   no reported misses. Neither the unlabelled reader nor the labelled
+   reader in the other namespace failed.
+4. [Reversal](https://github.com/jlengelbrecht/prox-ops/pull/2448)
+   removed just the policy. The same selected process successfully
+   reopened the sentinel three times and exited zero at 18:12:19 UTC
+   with no restarts. Both controls stayed healthy. Loki recorded 27
+   masked matches across the two phases, all on the intended reader.
+   All 13 agents returned to six policies each before cleanup.
+
+The probe checks an exact syscall argument on one worker. It cannot
+establish general file protection or reliable enforcement before Pod
+identity is available. Runtime hooks stayed off. No SIEM outage,
+notification grouping or production enforcement was tested. Keep the
+review and verification steps separate if repeating this exercise.

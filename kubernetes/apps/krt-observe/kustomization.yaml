@@ -1,8 +1,0 @@
----
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - isolation.yaml
-  - jobs/selected
-  - jobs/unlabelled
-  - jobs/other
