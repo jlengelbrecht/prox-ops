@@ -7,6 +7,7 @@ import ssl
 import subprocess
 import tempfile
 from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -33,6 +34,28 @@ def source(policy=MINER, number=0):
 
 def row(policy=MINER, number=0):
     return json.loads(krt.project(LABELS, json.dumps(source(policy, number)), policy, NOW))
+
+
+def lab_identity(root):
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=root, check=True, capture_output=True)
+
+    openssl("req", "-new", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+            "-keyout", "ca.key", "-out", "ca.crt", "-subj", "/CN=lab-ca", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+
+    def identity(name, server=False):
+        (root / "ext").write_text("authorityKeyIdentifier=keyid:always\nsubjectAltName=DNS:" + name + "\n")
+        openssl("req", "-new", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                "-keyout", "tls.key", "-out", "csr", "-subj", "/CN=" + name)
+        openssl("x509", "-req", "-in", "csr", "-CA", "ca.crt", "-CAkey", "ca.key",
+                "-CAcreateserial", "-extfile", "ext", "-out", "tls.crt")
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH if server else ssl.Purpose.SERVER_AUTH,
+                                         cafile=str(root / "ca.crt"))
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.load_cert_chain(root / "tls.crt", root / "tls.key")
+        return ctx
+
+    return identity
 
 
 class Feed(unittest.TestCase):
@@ -139,24 +162,7 @@ class Feed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            def openssl(*args):
-                subprocess.run(["openssl", *args], cwd=tmp, check=True, capture_output=True)
-
-            openssl("req", "-new", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                    "-keyout", "ca.key", "-out", "ca.crt", "-subj", "/CN=lab-ca", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-
-            def identity(name, server=False):
-                (root / "ext").write_text("authorityKeyIdentifier=keyid:always\nsubjectAltName=DNS:" + name + "\n")
-                openssl("req", "-new", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                        "-keyout", "tls.key", "-out", "csr", "-subj", "/CN=" + name)
-                openssl("x509", "-req", "-in", "csr", "-CA", "ca.crt", "-CAkey", "ca.key",
-                        "-CAcreateserial", "-extfile", "ext", "-out", "tls.crt")
-                ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH if server else ssl.Purpose.SERVER_AUTH,
-                                                 cafile=str(root / "ca.crt"))
-                ctx.verify_mode = ssl.CERT_REQUIRED
-                ctx.load_cert_chain(root / "tls.crt", root / "tls.key")
-                return ctx
-
+            identity = lab_identity(root)
             with krt.Receiver(("127.0.0.1", 0), krt.Handler) as server:
                 server.tls = identity("localhost", True)
                 server.journal = krt.Journal(root / "events.json")
@@ -183,3 +189,63 @@ class Feed(unittest.TestCase):
                 finally:
                     server.shutdown()
                     worker.join()
+
+    def test_receiver_outage_and_overlap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            identity = lab_identity(root)
+            journal = krt.Journal(root / "events.json")
+            # Hold the port without listening so no other process can receive
+            # the drill, even during the outage. Use a fresh ephemeral CA.
+            with krt.Receiver(("127.0.0.1", 0), krt.Handler, bind_and_activate=False) as server:
+                server.server_bind()
+                server.tls = identity("localhost", True)
+                server.journal = journal
+                client = identity(krt.CLIENT)
+                connect = http.client.HTTPSConnection
+
+                def loopback(host, port, **kwargs):
+                    self.assertEqual((host, port), (krt.SERVER, 8446))
+                    return connect("localhost", server.server_port, **kwargs)
+
+                def streams(policy, end):
+                    events = [source(policy, i) for i in range(3)]
+                    for event, workload in zip(events, ["one", "one", "two"]):
+                        event["process_kprobe"]["process"]["pod"]["workload"] = workload
+                    if policy != MINER or end - krt.WINDOW > NOW:
+                        return []
+                    return [{"stream": LABELS, "values": [[str(NOW), json.dumps(e)] for e in events]}]
+
+                with patch.object(krt, "query", side_effect=streams), patch.object(
+                        krt, "context", return_value=client), patch.object(
+                        krt, "http", SimpleNamespace(client=SimpleNamespace(HTTPSConnection=loopback))), patch.object(
+                        journal, "publish", side_effect=lambda: krt.Journal.publish(journal, root / "lab.prom")):
+                    with self.assertRaises(ConnectionRefusedError):
+                        krt.send([])
+                    for offset in range(0, 240, 30):
+                        self.assertFalse(krt.poll(NOW + offset * krt.SECOND))
+                    self.assertFalse(journal.path.exists())
+                    server.server_activate()
+                    worker = Thread(target=server.serve_forever, daemon=True)
+                    worker.start()
+                    try:
+                        with patch.object(krt.time, "time_ns", return_value=NOW + 275 * krt.SECOND):
+                            self.assertTrue(krt.poll(NOW + 240 * krt.SECOND))
+                            first = journal.path.read_bytes()
+                            self.assertTrue(krt.poll(NOW + 270 * krt.SECOND))
+                            self.assertEqual(first, journal.path.read_bytes())
+                        rows = [json.loads(line)["krt"] for line in first.splitlines()]
+                        self.assertEqual([r["workload"] for r in rows], ["one", "one", "two"])
+                        self.assertEqual(len({r["event_time"] for r in rows}), 3)
+                        self.assertNotIn(b"private-marker", first)
+                        # An empty successful poll beyond the replay window
+                        # cannot recover missed records on a fresh receiver.
+                        late = krt.Journal(root / "late.json")
+                        server.journal = late
+                        with patch.object(krt.time, "time_ns", return_value=NOW + 335 * krt.SECOND):
+                            with patch.object(late, "publish", side_effect=lambda: krt.Journal.publish(late, root / "late.prom")):
+                                self.assertTrue(krt.poll(NOW + 330 * krt.SECOND))
+                        self.assertEqual(late.path.read_bytes(), b"")
+                    finally:
+                        server.shutdown()
+                        worker.join()

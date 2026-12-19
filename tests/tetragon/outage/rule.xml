@@ -1,0 +1,13 @@
+<!-- Networkless test manager only. Require the probe verdict, not a selector hit. -->
+<group name="krt05_lab,">
+  <rule id="100419" level="3">
+    <decoded_as>json</decoded_as>
+    <location type="pcre2">^/lab/krt05[.]json$</location>
+    <field name="drill.policy" type="pcre2">^krt05-openat$</field>
+    <field name="drill.result" type="pcre2">^EACCES$</field>
+    <field name="drill.phase" type="pcre2">^enforce$</field>
+    <field name="drill.trial" type="pcre2">^[123]$</field>
+    <options>no_full_log</options>
+    <description>TEST ONLY KRT-05 scratch denial</description>
+  </rule>
+</group>

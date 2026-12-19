@@ -151,3 +151,7 @@ establish general file protection or reliable enforcement before Pod
 identity is available. Runtime hooks stayed off. No SIEM outage,
 notification grouping or production enforcement was tested. Keep the
 review and verification steps separate if repeating this exercise.
+
+The follow-up [isolated outage rehearsal](outage/README.md) verified
+denial without a reachable receiver, replay and notification grouping.
+Production enforcement remains outside the scope of both drills.

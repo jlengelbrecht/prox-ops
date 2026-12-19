@@ -1,0 +1,34 @@
+---
+rule_files: [runtime.yml, delivery.yml]
+evaluation_interval: 1m
+tests:
+  - name: Runtime detection stays active through reader failure and journal recovery
+    interval: 1m
+    input_series:
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",workload="one",policy="detect-cryptominers"}'
+        values: '0 2x7'
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",workload="two",policy="detect-cryptominers"}'
+        values: '0 1x7'
+      - series: 'kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-krt-reader"}'
+        values: '0x4 1x3'
+      - series: 'wazuh_krt_journal_timestamp_seconds{job="wazuh-notify",namespace="siem",signal="detect-cryptominers"}'
+        values: '0x4 60x3'
+    promql_expr_test:
+      - expr: &runtime 'count(ALERTS{alertname="TetragonMinerPolicyMatch",component="tetragon",namespace="media",severity="high",alertstate="firing",pager=""})'
+        eval_time: 4m
+        exp_samples: &two
+          - {labels: '{}', value: 2}
+      - expr: *runtime
+        eval_time: 6m
+        exp_samples: *two
+      - expr: 'count(ALERTS{alertname="WazuhTetragonDeliveryFailed",component="tetragon",namespace="siem",severity="warning",alertstate="firing",pager=""})'
+        eval_time: 4m
+        exp_samples:
+          - {labels: '{}', value: 1}
+      - expr: 'count(ALERTS{alertname="WazuhTetragonJournalGap",signal="detect-cryptominers",alertstate="firing"})'
+        eval_time: 4m
+        exp_samples:
+          - {labels: '{}', value: 1}
+      - expr: 'ALERTS{alertname=~"WazuhTetragon.*"}'
+        eval_time: 6m
+        exp_samples: []
