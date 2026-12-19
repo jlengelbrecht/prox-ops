@@ -51,6 +51,14 @@ spec:
     # Use the chart’s matching agent and operator images for every upgrade.
     # Keep the existing bounded log rotation on the runtime filesystem.
     exportDirectory: /var/run/cilium/tetragon
+    # This chart also uses DaemonSet labels as the metrics Service selector.
+    # Keep old and new agents visible throughout mixed-version rolls.
+    daemonSetLabelsOverride:
+      app.kubernetes.io/name: tetragon
+      app.kubernetes.io/instance: tetragon
+      app.kubernetes.io/component: agent
+      app.kubernetes.io/part-of: tetragon
+      app.kubernetes.io/managed-by: Helm
     # One unavailable worker can otherwise consume the entire rollout budget.
     updateStrategy:
       type: RollingUpdate
@@ -107,14 +115,23 @@ spec:
           enabled: true
           scrapeInterval: 60s
 
-      # Resource limits to prevent DoS from excessive event processing
+      # Wait for the agent to finish loading policies before starting liveness.
+      startupProbe:
+        grpc:
+          port: 6789
+          service: startup
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 12
+
+      # One busy worker exceeded the previous 512Mi limit during startup.
       resources:
         limits:
           cpu: 500m
-          memory: 512Mi
+          memory: 1Gi
         requests:
           cpu: 100m
-          memory: 256Mi
+          memory: 512Mi
 
       # -------------------------------------------------------------------------
       # EVENT EXPORT CONFIGURATION

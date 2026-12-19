@@ -41,7 +41,7 @@ rates and cannot guarantee delivery for shorter bursts.
 
 After rollout compare Ready nodes, active agent scrapes, enabled policies,
 ring buffer loss, per-node export drops and Alloy reads. Verify the next CI
-burst with the same checks. Watch the 512 MiB agent limit, restarts, log
+burst with the same checks. Watch the 1 GiB agent limit, restarts, log
 rotation, Loki write failures and the existing sustained 100 KiB/s cluster
 alarm. A short spike can exceed that threshold. If pressure or sustained
 ingestion failures develop, revert the budget and its test together through

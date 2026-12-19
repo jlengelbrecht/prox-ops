@@ -83,6 +83,11 @@ def check_agent():
     assert {d["metadata"]["name"] for d in docs if d["kind"] == "DaemonSet"} == {"tetragon"}
     assert agent["securityContext"]["privileged"] is False
     assert agent["securityContext"]["allowPrivilegeEscalation"] is False
+    assert agent["resources"]["requests"]["memory"] == "512Mi"
+    assert agent["resources"]["limits"]["memory"] == "1Gi"
+    startup = agent["startupProbe"]
+    assert startup["grpc"] == {"service": "startup", "port": 6789}
+    assert startup["failureThreshold"] * startup["periodSeconds"] == 120
     assert config["enable-policy-filter"] == config["enable-k8s-api"] == "true"
     assert config["server-address"] == "localhost:54321"
     writer = Path(config["export-filename"])
@@ -102,6 +107,15 @@ def check_agent():
         "process.pod.container.name", "policy_name", "action",
     }
     monitor = next(d for d in docs if d["kind"] == "ServiceMonitor" and d["metadata"]["name"] == "tetragon")
+    service = next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "tetragon")
+    assert monitor["spec"]["selector"]["matchLabels"].items() <= service["metadata"]["labels"].items()
+    selector = service["spec"]["selector"]
+    assert selector["app.kubernetes.io/component"] == "agent"
+    assert selector["app.kubernetes.io/name"] == selector["app.kubernetes.io/instance"] == "tetragon"
+    assert not ({"helm.sh/chart", "app.kubernetes.io/version"} & selector.keys())
+    for kind, matches in (("DaemonSet", True), ("Deployment", False)):
+        labels = next(d for d in docs if d["kind"] == kind)["spec"]["template"]["metadata"]["labels"]
+        assert (selector.items() <= labels.items()) == matches
     endpoint = monitor["spec"]["endpoints"][0]
     assert endpoint["honorLabels"] and any(r["targetLabel"] == "node" for r in endpoint["relabelings"])
     print("Shared path, rotation, field allowlist and scrape labels OK", writer, flush=True)
