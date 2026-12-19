@@ -52,9 +52,20 @@ def overview():
     ids = {refs[p["panelRefName"]] for p in panels}
     require(len(panels) == len(ids) >= 13 and all(k.startswith("visualization:") for k in ids), "panels")
     cards = fetch(ids)
-    patterns = {r["type"] + ":" + r["id"] for c in cards.values() for r in c["references"]}
-    require(patterns == {"index-pattern:" + DASHBOARD + "-alerts"}, "pattern references")
-    pattern, = fetch(patterns).values()
+    pattern_id = DASHBOARD + "-alerts"
+    markdown = 0
+    for card in cards.values():
+        vis = card["visualization"]
+        query = json.loads(vis["kibanaSavedObjectMeta"]["searchSourceJSON"])
+        if json.loads(vis["visState"])["type"] == "markdown":
+            require(not card.get("references") and not query.get("indexRefName"), "markdown references")
+            markdown += 1
+            continue
+        ref = query.get("indexRefName")
+        require(isinstance(ref, str) and ref and card.get("references") == [
+            {"type": "index-pattern", "id": pattern_id, "name": ref}], "panel references")
+    require(markdown == 1, "markdown count")
+    pattern, = fetch({"index-pattern:" + pattern_id}).values()
     require(pattern["index-pattern"]["title"] == ALERTS, "index pattern")
     print("overview_panels", len(cards), flush=True)
 

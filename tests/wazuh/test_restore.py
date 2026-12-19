@@ -65,3 +65,33 @@ class Restore(unittest.TestCase):
             with patch.dict(restore.__globals__, api=fake), self.assertRaises(SystemExit):
                 restore()
             self.assertEqual(calls, ["PUT", "GET"])
+
+    def test_journal_recovery_fields(self):
+        import io
+        import json
+        journal = runpy.run_path(str(FOLDER / "inspect_state.py"))["journal"]
+        row = {"auditTimeNs": "1797639480000000000", "code": "403",
+               "auditID": "00000000-0000-4000-8000-000000000001"}
+        complete = json.dumps(row).encode() + b"\n"
+        self.assertEqual(list(journal(io.BytesIO(complete + b'{"audit'))), [1797639480])
+        for key in row:
+            for bad in ({k: v for k, v in row.items() if k != key}, row | {key: 17}, row | {key: ""}):
+                with self.assertRaises(SystemExit):
+                    list(journal(io.BytesIO(json.dumps(bad).encode() + b"\n")))
+
+    def test_overview_checks_each_reference(self):
+        overview = runpy.run_path(str(FOLDER / "verify_index.py"))["overview"]
+        docs = runpy.run_path(str(BASE / "overview/overview.py"))["build"]()
+        data = {d["type"] + ":" + d["id"]: {d["type"]: d["attributes"], "references": d["references"]}
+                for d in docs}
+
+        def fake(index, body):
+            hits = [{"_id": key, "_source": data[key]} for key in body["query"]["ids"]["values"]]
+            return {"hits": {"hits": hits}}
+
+        with patch.dict(overview.__globals__, search=fake):
+            overview()
+            card = next(d for d in data.values() if "visualization" in d and d["references"])
+            card["references"] = []
+            with self.assertRaises(SystemExit):
+                overview()

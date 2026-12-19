@@ -4,6 +4,7 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import tarfile
@@ -40,6 +41,17 @@ def database(source, table, tmp):
     dest.unlink()
 
 
+def journal(source):
+    for row in source:
+        if not row.endswith(b"\n"):
+            break  # Journal.recover discards an interrupted final write.
+        event = json.loads(row)
+        for key, syntax in (("auditTimeNs", r"[0-9]{19}"), ("code", r"40[13]|2[0-9]{2}"),
+                            ("auditID", r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")):
+            require(isinstance(event.get(key), str) and re.fullmatch(syntax, event[key]), "journal schema")
+        yield int(event["auditTimeNs"]) // 10**9
+
+
 def inspect(archive, scratch, handoff):
     required = {RULE, *DATABASES, "audit-feed/kubernetes-audit.json", "etc/ossec.conf"}
     found = set()
@@ -61,11 +73,8 @@ def inspect(archive, scratch, handoff):
                 require(hashlib.sha256(data).hexdigest() == RULE_HASH, "rules version")
                 (handoff / "kubernetes_rules.xml").write_bytes(data)
             elif name in ("audit-feed/kubernetes-audit.json", "audit-feed/kubernetes-audit.previous"):
-                for row in bundle.extractfile(member):
-                    if not row.endswith(b"\n"):
-                        break
-                    event = json.loads(row)
-                    latest = max(latest, int(event["auditTimeNs"]) // 10**9)
+                for stamp in journal(bundle.extractfile(member)):
+                    latest = max(latest, stamp)
                     events += 1
             elif name.startswith("filebeat/registry/"):
                 found.add("registry")
