@@ -2,7 +2,7 @@
 
 Run `python3 tests/tetragon/check.py` from the repository with PyYAML, Helm, Kustomize and promtool 3.8 on PATH. To use downloaded archives set `TETRAGON_CHART` and `KPS_CHART`. The check verifies their names and versions against Flux, renders both charts, builds the actual rule resource, runs the rule fixtures and parses the dashboard queries.
 
-The agent writes a rotating file. The stdout sidecar reads it and Alloy counts process records after CRI decoding. Alloy forwards to Loki tenant `1`. The agent's [export counter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/exporter/exporter.go) advances even on encoding errors. The independent Alloy counter measures reads before the write to Loki. Confirm storage separately.
+The agent writes a rotating file. The stdout sidecar reads it and Alloy counts process records after CRI decoding. Alloy forwards to Loki tenant `1`. The agent's [export counter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/exporter/exporter.go) advances `tetragon_events_exported_total` and the last event timestamp only on success. Encoding failures increment `tetragon_events_export_failed_total`. The independent Alloy counter measures reads before the write to Loki. Confirm storage separately.
 
 ## Upgrading the agents
 
@@ -31,8 +31,8 @@ before rolling back the agents.
 ## Export burst sizing
 
 On 16–18 December 2026 the busiest CI node peaked at roughly 175 events/s
-during the 03:45–03:50 UTC window. Sum per-node irates of export attempts
-and rate-limit drops. The [exporter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/exporter/exporter.go)
+during the 03:45–03:50 UTC window. Sum per-node irates of successful exports,
+failed exports and rate-limit drops. The [exporter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/exporter/exporter.go)
 counts rejected events separately. The [limiter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/ratelimit/ratelimit.go)
 refills at 200/s with a burst capacity of 12,000 at the new setting.
 Each agent has its own bucket with the same limit. Neither CI events nor
@@ -65,7 +65,7 @@ The original definitions remain in Git history. The stack selects PrometheusRule
 | TetragonAgentDown | Compare Ready nodes with successful scrapes. Failed and missing targets both count. Offline nodes rejoin automatically on readiness. |
 | TetragonPolicyErrors | Use the [policy state gauge](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/metrics/policymetrics/policymetrics.go) for error and load_error. |
 
-TetragonExportFeedMissing compares active export attempts or policy events against Alloy reads by node over 15 minutes with a five-minute hold. A quiet node with a flat export counter and no eligible policy activity is exempt. This cannot detect a simultaneous loss of all upstream activity. A single event can fall between scrapes. Use log searches for investigation.
+TetragonExportFeedMissing compares active export attempts or policy events against Alloy reads by node over 15 minutes with a five-minute hold. A quiet node with no increase in successful exports, failed exports or eligible policy events is exempt. The alert detects a missing feed and can miss partial losses when Alloy continues to read events. This cannot detect a simultaneous loss of all upstream activity. A single event can fall between scrapes. Use log searches for investigation.
 
 ## Rollout and acceptance
 

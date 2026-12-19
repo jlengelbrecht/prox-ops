@@ -33,7 +33,7 @@ def render(path, archive, repo):
 
 def check_export_budget(config):
     # Tetragon refills the bucket over one minute. Replay rounded
-    # one-minute rates (export attempts plus drops) at even spacing within
+    # one-minute rates (successful and failed exports plus drops) at even spacing within
     # each sample. This cannot model sub-scrape bursts or downstream loss.
     samples = (
         (4, 4, 11, 16, 137, 162, 173, 161, 8, 4),
