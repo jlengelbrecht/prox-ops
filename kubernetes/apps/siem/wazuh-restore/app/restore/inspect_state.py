@@ -10,7 +10,7 @@ import sqlite3
 import tarfile
 import time
 
-RULE_HASH = "e69b447bf61865c2cc5e2746c0ae90794a39eadc4e53973cbc2605e4e42b24f9"
+RULE_HASH = "7ce7f3d7ea1ab7c07b38c344dc7a7b353218a8a38fc66042865902b4df22e5f1"
 RULE = "etc/rules/kubernetes_rules.xml"
 DATABASES = {"api/security/rbac.db": "users", "queue/db/global.db": "agent"}
 
@@ -46,7 +46,7 @@ def journal(source):
         if not row.endswith(b"\n"):
             break  # Journal.recover discards an interrupted final write.
         event = json.loads(row)
-        for key, syntax in (("auditTimeNs", r"[0-9]{19}"), ("code", r"40[13]|2[0-9]{2}"),
+        for key, syntax in (("auditTimeNs", r"[0-9]{19}"), ("code", r"40[13]|101|2[0-9]{2}"),
                             ("auditID", r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")):
             require(isinstance(event.get(key), str) and re.fullmatch(syntax, event[key]), "journal schema")
         yield int(event["auditTimeNs"]) // 10**9

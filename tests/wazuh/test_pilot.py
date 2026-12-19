@@ -473,6 +473,24 @@ assert all(d['data']['krt'] in events for d in hits)
 """
         subprocess.run(cmd, input=f"events={valid!r}\n" + test, text=True, timeout=120, check=True)
 
+    def test_audit_activity(self):
+        from test_audit import audit, record, NOW
+        rows = [record(i, name) for i, name in enumerate(("gitops", "rbac", "denial", "access", "sensitive",
+                                                          "pod", "proxy"))]
+        rows[3].update(stage="ResponseStarted", code="101")
+        combined = list(audit.reviews(rows, {"detect-cryptominers": NOW}))
+        expected = ["100114", "100112", "100101", "100110", "100113", "100111", "100115"]
+        expected.extend({"gitops_rbac": "100124", "denied_access": "100123", "rbac_access": "100121",
+                         "access_sensitive": "100122", "runtime": "100125"}[v["reviewKind"]] for v in combined)
+        data = "".join(json.dumps(row) + "\n" for row in rows + combined)
+        for path in ("/feed/kubernetes-audit.json", "/krt/events.json"):
+            cmd = self.manager_command(f"exec bin/wazuh-logtest -l {path} 2>&1")
+            phases = subprocess.check_output(cmd, input=data, text=True, timeout=120).split("**Phase 1:")[1:]
+            self.assertEqual(len(phases), len(expected))
+            for result, rule in zip(phases, expected):
+                found = re.findall(r"(?m)^\s*id: '(1001[0-9]{2})'", result)
+                self.assertEqual(found, [rule] if path.startswith("/feed/") else [], result)
+
     def test_rules(self):
         event = dict(actor="synthetic", auditID="00000000-0000-4000-8000-000000000001",
                      apiGroup="rbac.authorization.k8s.io", resource="clusterrolebindings",

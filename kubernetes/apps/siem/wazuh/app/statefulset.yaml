@@ -247,6 +247,7 @@ spec:
           volumeMounts:
             - {name: state, subPath: audit-feed, mountPath: /feed}
             - {name: journal-signals, mountPath: /journal}
+            - {name: krt-signals, mountPath: /runtime, readOnly: true}
             - {name: audit-code, mountPath: /app, readOnly: true}
             - {name: audit-server, mountPath: /tls, readOnly: true}
         - name: krt-receiver
