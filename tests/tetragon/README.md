@@ -2,14 +2,38 @@
 
 Run `python3 tests/tetragon/check.py` from the repository with PyYAML, Helm, Kustomize and promtool 3.8 on PATH. To use downloaded archives set `TETRAGON_CHART` and `KPS_CHART`. The check verifies their names and versions against Flux, renders both charts, builds the actual rule resource, runs the rule fixtures and parses the dashboard queries.
 
-The agent writes a rotating file. The stdout sidecar reads it and Alloy counts process records after CRI decoding. Alloy forwards to Loki tenant `1`. The agent's [export counter](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/exporter/exporter.go) advances even on encoding errors. The independent Alloy counter measures reads before the write to Loki. Confirm storage separately.
+The agent writes a rotating file. The stdout sidecar reads it and Alloy counts process records after CRI decoding. Alloy forwards to Loki tenant `1`. The agent's [export counter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/exporter/exporter.go) advances even on encoding errors. The independent Alloy counter measures reads before the write to Loki. Confirm storage separately.
+
+## Upgrading the agents
+
+Use the chart version as the single Renovate target. The 1.8.0 chart
+ships matching agent and operator tags and hubble-export-stdout v1.1.1.
+Retain the existing runtime export directory so the writer and reader
+move together without a second log location. Check the rendered values
+with the command above. The chart now uses a privileged mount-bpf-fs
+init container and a capability-limited main agent. The agent still
+requires sensitive host access. Runtime hooks remain disabled.
+
+Before adding a new policy, verify that the operator has reconciled the
+CRDs, all Ready nodes have updated agents and six original policies are
+enabled on each. Check both media policies, the two other namespaced
+policies and both cluster policies with the target version's tracing
+policy parser. Watch agent restarts, scrape coverage, export drops,
+ring loss, Alloy delivery and the Wazuh KRT reader after the roll.
+An offline node must be verified separately when it returns.
+
+If rollout fails, revert the chart and image changes together through
+Flux. The operator normally preserves newer CRDs on downgrade. Check
+schema compatibility before reverting and do not delete the CRDs.
+Keep canary policies out of the upgrade and remove any later canary
+before rolling back the agents.
 
 ## Export burst sizing
 
 On 16–18 December 2026 the busiest CI node peaked at roughly 175 events/s
 during the 03:45–03:50 UTC window. Sum per-node irates of export attempts
-and rate-limit drops. The [exporter](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/exporter/exporter.go)
-counts rejected events separately. The [limiter](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/ratelimit/ratelimit.go)
+and rate-limit drops. The [exporter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/exporter/exporter.go)
+counts rejected events separately. The [limiter](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/ratelimit/ratelimit.go)
 refills at 200/s with a burst capacity of 12,000 at the new setting.
 Each agent has its own bucket with the same limit. Neither CI events nor
 policy hits are excluded to meet it. The replay uses rounded one-minute
@@ -25,7 +49,7 @@ Flux. The old budget can drop events during CI. Keep the alerts active.
 
 ## Original ConfigMap inventory
 
-The original definitions remain in Git history. The stack selects PrometheusRule resources. The [event counters](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/metrics/eventmetrics/eventmetrics.go) use uppercase event types and policy and hook labels. The chart preserves event namespaces and supplies the agent node.
+The original definitions remain in Git history. The stack selects PrometheusRule resources. The [event counters](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/metrics/eventmetrics/eventmetrics.go) use uppercase event types and policy and hook labels. The chart preserves event namespaces and supplies the agent node.
 
 | Original alert | Disposition |
 | --- | --- |
@@ -39,7 +63,7 @@ The original definitions remain in Git history. The stack selects PrometheusRule
 | TetragonEventRateHigh | Replaced with TetragonExportDrops for measured rate-limit losses. TetragonExportVolumeHigh warns above 100 KiB/s for 15 minutes. Raw throughput remains on the dashboard. |
 | TetragonMetricsAvailable | Retired the continuous success notification. Use node:tetragon_agent_up:max and TetragonCoverageUnknown. |
 | TetragonAgentDown | Compare Ready nodes with successful scrapes. Failed and missing targets both count. Offline nodes rejoin automatically on readiness. |
-| TetragonPolicyErrors | Use the [policy state gauge](https://github.com/cilium/tetragon/blob/v1.6.1/pkg/metrics/policymetrics/policymetrics.go) for error and load_error. |
+| TetragonPolicyErrors | Use the [policy state gauge](https://github.com/cilium/tetragon/blob/v1.8.0/pkg/metrics/policymetrics/policymetrics.go) for error and load_error. |
 
 TetragonExportFeedMissing compares active export attempts or policy events against Alloy reads by node over 15 minutes with a five-minute hold. A quiet node with a flat export counter and no eligible policy activity is exempt. This cannot detect a simultaneous loss of all upstream activity. A single event can fall between scrapes. Use log searches for investigation.
 

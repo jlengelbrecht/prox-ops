@@ -32,7 +32,7 @@ def render(path, archive, repo):
 
 
 def check_export_budget(config):
-    # Tetragon 1.6.1 refills the bucket over one minute. Replay rounded
+    # Tetragon refills the bucket over one minute. Replay rounded
     # one-minute rates (export attempts plus drops) at even spacing within
     # each sample. This cannot model sub-scrape bursts or downstream loss.
     samples = (
@@ -67,12 +67,28 @@ def check_export_budget(config):
 
 
 def check_agent():
-    docs = render(APPS / "kube-system/tetragon/app/helmrelease.yaml",
-                  "TETRAGON_CHART", "https://helm.cilium.io")
+    release = APPS / "kube-system/tetragon/app/helmrelease.yaml"
+    docs = render(release, "TETRAGON_CHART", "https://helm.cilium.io")
     config = next(d["data"] for d in docs if "export-filename" in d.get("data", {}))
     pod = next(d for d in docs if d["kind"] == "DaemonSet")["spec"]["template"]["spec"]
     containers = {c["name"]: c for c in pod["containers"]}
+    version = yaml.safe_load(release.read_text())["spec"]["chart"]["spec"]["version"]
+    operator = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "tetragon-operator")
+    operator_pod = operator["spec"]["template"]["spec"]
+    agent = containers["tetragon"]
+    assert agent["image"] == f"quay.io/cilium/tetragon:v{version}"
+    assert next(c for c in operator_pod["containers"] if c["name"] == "tetragon-operator")["image"] == (
+        f"quay.io/cilium/tetragon-operator:v{version}"
+    )
+    assert {d["metadata"]["name"] for d in docs if d["kind"] == "DaemonSet"} == {"tetragon"}
+    assert agent["securityContext"]["privileged"] is False
+    assert agent["securityContext"]["allowPrivilegeEscalation"] is False
+    assert config["enable-policy-filter"] == config["enable-k8s-api"] == "true"
+    assert config["server-address"] == "localhost:54321"
     writer = Path(config["export-filename"])
+    assert str(writer.parent) == "/var/run/cilium/tetragon"
+    assert any(v["name"] == "export-logs" and v["hostPath"]["path"] == str(writer.parent)
+               for v in pod["volumes"])
     assert writer.name == "tetragon.log" and containers["export-stdout"]["args"] == [str(writer)]
     for name in ("tetragon", "export-stdout"):
         mounts = containers[name]["volumeMounts"]
