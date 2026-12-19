@@ -27,7 +27,7 @@ items:
       successfulJobsHistoryLimit: 1
       failedJobsHistoryLimit: 2
       jobTemplate:
-        spec: &job
+        spec:
           backoffLimit: 1
           activeDeadlineSeconds: 1200
           template:
@@ -80,14 +80,6 @@ items:
                   persistentVolumeClaim: {claimName: state-wazuh-core-0, readOnly: true}
                 - name: stage
                   persistentVolumeClaim: {claimName: wazuh-manager-backup}
-  # Commission before the first VolSync copy. Remove after verification.
-  - apiVersion: batch/v1
-    kind: Job
-    metadata:
-      name: wazuh-stage-first-v1
-      annotations:
-        kustomize.toolkit.fluxcd.io/force: enabled
-    spec: *job
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
