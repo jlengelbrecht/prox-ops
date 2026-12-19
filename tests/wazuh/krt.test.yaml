@@ -27,3 +27,14 @@ tests:
       - expr: ALERTS{alertname=~"WazuhTetragon.+"}
         eval_time: 6m
         exp_samples: []
+  - name: journal warns at half the hard limit
+    interval: 1m
+    input_series:
+      - series: 'wazuh_krt_journal_bytes{namespace="siem",job="wazuh-notify"}'
+        values: '1572863 1572864 1572864'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhTetragonJournalCapacity",alertstate="firing"})
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 1

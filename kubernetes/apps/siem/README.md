@@ -362,13 +362,19 @@ overflow check. Each policy has its own journal budget of 64 distinct
 events within six minutes including a minute of delivery grace. Each
 canonical record is at most 512 bytes. The receiver syncs complete JSON
 lines and directory changes before acknowledgement. It recovers the
-deduplication set from the active and previous 2 MiB generations under
-`krt-feed` on the manager volume, including after a lost acknowledgement.
-A partial trailing write is truncated. The manager backup includes both
-generations. Identical six-tuples at the same nanosecond collapse. A
+deduplication set from a single append-only journal under `krt-feed` on
+the manager volume, including after a lost acknowledgement. A partial
+trailing write is truncated on recovery. The manager archive checks
+journal identity and metadata on both sides of the copy. Identical six-tuples at the same nanosecond collapse. A
 manager reread can produce a second alert ID. Filebeat protects retries of
 the same manager line. Check indexed counts separately.
 
+- **WazuhTetragonJournalCapacity** warns at 1.5 MiB. New rows that would
+  exceed 3 MiB receive backpressure. Never rotate or truncate the live input.
+  Investigate unexpected volume, compare the complete journal with indexed
+  alerts, verify a fresh manager backup, then plan reviewed maintenance
+  with the reader paused and manager stopped. Confirm consumption before
+  retiring any journal. Preserve its contents for recovery.
 - **WazuhTetragonDeliveryFailed** covers stale or absent reader readiness,
   including incomplete windows, validation failures, overflow and mTLS
   errors. Check aggregate counts from `deploy/wazuh-krt-reader`, certificate

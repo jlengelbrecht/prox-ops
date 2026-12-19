@@ -74,7 +74,7 @@ spec:
           regex: 'node_textfile_mtime_seconds;(.*/)?(daily|repeat|journal|indexed|native|krt)[.]prom'
         - action: keep
           sourceLabels: [__name__]
-          regex: 'wazuh_daily_(documents|(end|send|success)_timestamp_seconds)|wazuh_unifi_threat_last_timestamp_seconds|wazuh_unifi_repeat_(distinct|missing_ids|last_success_timestamp_seconds)|wazuh_krt_journal_timestamp_seconds|wazuh_audit_(journal|index)(_success)?_timestamp_seconds|wazuh_(native|seed)_snapshot_timestamp_seconds|node_textfile_scrape_error|node_textfile_mtime_seconds'
+          regex: 'wazuh_daily_(documents|(end|send|success)_timestamp_seconds)|wazuh_unifi_threat_last_timestamp_seconds|wazuh_unifi_repeat_(distinct|missing_ids|last_success_timestamp_seconds)|wazuh_krt_journal_(timestamp_seconds|bytes)|wazuh_audit_(journal|index)(_success)?_timestamp_seconds|wazuh_(native|seed)_snapshot_timestamp_seconds|node_textfile_scrape_error|node_textfile_mtime_seconds'
         - action: labelkeep
           regex: '__name__|job|namespace|pod|instance|signal'
 ---

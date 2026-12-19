@@ -177,3 +177,13 @@ spec:
           annotations:
             summary: Tetragon observed activity without recent Wazuh journal evidence
             description: "Compare the named policy in Loki with reader counts and journal metrics. Check export loss before replay."
+        - alert: WazuhTetragonJournalCapacity
+          expr: |
+            wazuh_krt_journal_bytes{namespace="siem",job="wazuh-notify"} >= 1572864
+          for: 1m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: Tetragon journal is at least half full
+            description: "Review volume and confirm indexing and backup before maintenance. New rows stop at 3 MiB."

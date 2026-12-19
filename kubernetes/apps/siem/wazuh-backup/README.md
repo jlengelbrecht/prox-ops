@@ -32,7 +32,9 @@ The manager Job reads only the live state claim on its current worker.
 It uses an online backup of each SQLite database and stages a tar archive
 with ownership and mode metadata for api, etc, queue, logs, audit-feed, krt-feed and
 filebeat. It omits symlinks, sockets, devices, notification state and selected
-API key material. Treat the archive as sensitive. Other files can change
+API key material. The KRT journal has a fixed path and no automatic
+rotation. A missing or changing journal aborts the attempt and preserves
+the previous archive for the Job retry. Treat the archive as sensitive. Other files can change
 during packaging. The two applications and individual databases have
 independent recovery points. A crash can leave scratch files. Use only
 the atomically published manager.tar from a verified Restic restore.

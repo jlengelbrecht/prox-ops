@@ -62,7 +62,7 @@ class Feed(unittest.TestCase):
         with self.assertRaises(ValueError):
             json.loads('{"krt":1,"krt":2}', object_pairs_hook=krt.unique)
 
-    def test_lost_ack_restart_partial_write_rotation_and_capacity(self):
+    def test_lost_ack_restart_partial_write_and_capacity(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "events.json"
             journal = krt.Journal(path)
@@ -75,8 +75,14 @@ class Feed(unittest.TestCase):
             journal = krt.Journal(path)
             self.assertEqual(journal.commit([row()], NOW), 0)
             self.assertEqual(path.read_bytes().count(b"\n"), 1)
-            with patch.object(krt, "ROTATE", 1):
-                self.assertEqual(journal.commit([row(PRIV)], NOW), 1)
+            before = path.read_bytes()
+            inode = path.stat().st_ino
+            with patch.object(krt, "JOURNAL_LIMIT", len(before)), self.assertRaises(krt.Busy):
+                journal.commit([row(PRIV)], NOW)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(journal.commit([row(PRIV)], NOW), 1)
+            self.assertEqual(inode, path.stat().st_ino)
+            self.assertEqual([json.loads(line) for line in path.read_bytes().splitlines()], [row(), row(PRIV)])
             journal = krt.Journal(path)
             self.assertEqual(journal.commit([row(), row(PRIV)], NOW), 0)
             with patch.object(krt.os, "fsync", side_effect=OSError), self.assertRaises(OSError):
@@ -90,6 +96,7 @@ class Feed(unittest.TestCase):
             metric = Path(tmp) / "krt.prom"
             journal.publish(metric)
             self.assertIn(f'signal="{PRIV}"', metric.read_text())
+            self.assertIn(f"wazuh_krt_journal_bytes {path.stat().st_size}", metric.read_text())
             self.assertNotIn("worker", metric.read_text())
 
     def test_poll_overflow_malformed_and_independent_retry(self):

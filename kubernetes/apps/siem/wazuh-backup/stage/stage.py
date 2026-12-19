@@ -107,7 +107,16 @@ def archive(source, stage):
                         path = source / name
                         if path.is_symlink() or not path.is_dir():
                             raise ValueError
+                        if name == "krt-feed":
+                            # Publish only a stable snapshot of the append-only input.
+                            # A concurrent change fails this attempt, preserving the last archive.
+                            journal = path / "events.json"
+                            before = fingerprint(journal)
+                            if before is None:
+                                raise ValueError
                         add(out, path, name, work)
+                        if name == "krt-feed" and fingerprint(journal) != before:
+                            raise ValueError
                 stream.flush()
                 os.fchmod(stream.fileno(), 0o440)
                 os.fsync(stream.fileno())

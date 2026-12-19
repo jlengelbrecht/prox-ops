@@ -17,7 +17,7 @@ WINDOW = 300 * SECOND
 GRACE = 60 * SECOND
 LIMIT = 32
 ROW = 512
-ROTATE = 2 * 1024 * 1024
+JOURNAL_LIMIT = 3 * 1024 * 1024
 CLIENT = "wazuh-krt-reader.siem.svc"
 SERVER = "wazuh-krt.siem.svc"
 POLICIES = {
@@ -162,12 +162,11 @@ class Journal:
     """Single writer. The canonical line is the identity across overlapping reads."""
     def __init__(self, path):
         self.path = path
-        self.previous = path.with_suffix(".previous")
         self.seen = None
 
     def publish(self, target=Path("/krt-signals/krt.prom")):
         # Retain only recent source times for the independent loss check.
-        metrics = []
+        metrics = [f"wazuh_krt_journal_bytes {self.path.stat().st_size}\n"]
         for policy in POLICIES:
             last = max((ns for ns, name in self.seen.values() if name == policy), default=0)
             metrics.append(f'wazuh_krt_journal_timestamp_seconds{{signal="{policy}"}} {last // SECOND}\n')
@@ -186,16 +185,14 @@ class Journal:
     def recover(self):
         seen = {}
         self.path.touch(exist_ok=True)
-        for path in (self.previous, self.path):
-            if path.exists():
-                with path.open("r+b") as f:
-                    for line in f:
-                        if not line.endswith(b"\n"):
-                            f.truncate(f.tell() - len(line))
-                            break
-                        event = json.loads(line, object_pairs_hook=unique)["krt"]
-                        seen[line[:-1]] = (timestamp(event["event_time"])[1], event["policy"])
-                    os.fsync(f.fileno())
+        with self.path.open("r+b") as f:
+            for line in f:
+                if not line.endswith(b"\n"):
+                    f.truncate(f.tell() - len(line))
+                    break
+                event = json.loads(line, object_pairs_hook=unique)["krt"]
+                seen[line[:-1]] = (timestamp(event["event_time"])[1], event["policy"])
+            os.fsync(f.fileno())
         self.sync_directory()
         self.seen = seen
 
@@ -215,11 +212,13 @@ class Journal:
         seen = self.seen | new
         if any(sum(p == policy and t >= now - WINDOW - GRACE for t, p in seen.values()) > 2 * LIMIT for policy in POLICIES):
             raise Busy
+        # Never rename an input that the manager may still be tailing.
+        # Leave every acknowledged record in place and signal backpressure.
+        payload = b"".join(line + b"\n" for line in new)
+        if self.path.stat().st_size + len(payload) > JOURNAL_LIMIT:
+            raise Busy
         # On any I/O failure reconstruct the durable prefix before accepting more.
         self.seen = None
-        if self.path.stat().st_size >= ROTATE:
-            self.path.replace(self.previous)
-        payload = b"".join(line + b"\n" for line in sorted(new))
         with self.path.open("ab", buffering=0) as out:
             if os.write(out.fileno(), payload) != len(payload):
                 raise OSError
