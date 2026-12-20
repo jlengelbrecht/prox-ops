@@ -44,7 +44,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: loki-ingress-check-before
+  name: loki-ingress-check-after
   namespace: observability
 spec:
   backoffLimit: 0
@@ -110,4 +110,4 @@ spec:
                       sys.exit(0)
                   time.sleep(5)
               sys.exit(1)
-          args: ["connected"]
+          args: ["timeout"]

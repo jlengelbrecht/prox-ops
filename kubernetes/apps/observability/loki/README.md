@@ -61,10 +61,38 @@ A tenant header alone selects data. Review network reachability and
 independently. A dashboard restriction alone does not limit what a Grafana
 viewer can query.
 
-Before introducing a default-deny ingress policy, account for both Alloy
-writers, the Grafana proxy, Loki canaries, Prometheus, the Wazuh audit,
-identity and runtime readers, and any rehearsal clients. Check internal
-service, cache, probe and maintenance paths as well. Test read and write
-permissions separately and verify that unrelated clients cannot access
-either path. Keep rollback available. Network policy alone cannot
-distinguish queries from pushes on one HTTP port.
+### Ingress boundary
+
+[The Cilium policies](app/ingress.yaml) select only the Loki backend,
+caches and canaries in observability. Cilium must supply the namespace,
+[service account](https://docs.cilium.io/en/stable/security/policy/kubernetes/)
+and workload labels. Check the actual CiliumEndpoint identities and the
+rendered Services before upgrading the chart or changing these clients.
+
+| Destination | Allowed pod clients |
+| --- | --- |
+| Backend TCP 3100 | Alloy, Alloy audit, Grafana, Grafana upgrade rehearsal, Prometheus, Loki canary, Loki backend and the three SIEM Wazuh readers (audit, identity, KRT) |
+| Backend TCP 9095/9096 and TCP/UDP 7946 | Loki backend peers |
+| Chunks and results caches TCP 11211 | Loki backend |
+| Cache exporters TCP 9150, canary TCP 3500 | Prometheus |
+
+These rules apply to service and direct pod access. Query, push and metrics
+share TCP 3100. All permitted HTTP clients can reach each of those routes.
+Keep Grafana authorization under separate review. Pods that can assume an
+allowed identity and labels, node-local host access, and privileged API
+access such as port forwarding remain trust boundaries. Review additive
+policies too. Egress and tenant handling are unchanged.
+
+For rollout, compare two successful TCP rounds from an unrelated pod with
+two denied rounds after enforcement. Include the Service, headless endpoint,
+each cache and the canary. Confirm policy drops in Hubble, since DNS errors
+or a backend outage can also prevent connections. Check fresh readiness
+from Grafana and each SIEM reader, both Alloy write rates, retries, drops,
+all scrape targets, canary continuity, cache traffic and workload readiness.
+Keep the probe separate from the allowed client labels and prune it after
+verification. Never send log content or credentials as part of a probe.
+
+If a required path fails, revert the ingress resource entry and manifest
+through reviewed GitOps. Remove any temporary check Job and its policy
+at the same time. Verify Flux pruning, restored connectivity and collector
+health. Removing restrictions reopens previous pod access.
