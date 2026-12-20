@@ -17,6 +17,10 @@ tests:
         values: '1x7'
       - series: 'wazuh_identity_heartbeat_seconds{job="wazuh-notify",namespace="siem"}'
         values: '0x5 360 420'
+      - series: 'wazuh_identity_latest_seconds{job="wazuh-notify",namespace="siem",signal="openbao"}'
+        values: '0x7'
+      - series: 'wazuh_identity_warpgate_missed_seconds{job="wazuh-notify",namespace="siem"}'
+        values: '0x7'
     promql_expr_test:
       - expr: ALERTS{component="identity"}
         eval_time: 2m
@@ -52,3 +56,40 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 1
+  - name: one deadline breach survives scrape loss without a repeat page on replay
+    interval: 1m
+    input_series:
+      - series: 'wazuh_identity_warpgate_missed_seconds{job="wazuh-notify",namespace="siem"}'
+        values: '0 60 60 stale _x8 60'
+      - series: 'wazuh_identity_latest_seconds{job="wazuh-notify",namespace="siem",signal="openbao"}'
+        values: '0 60 120 180 240 300 360 420 480 540 600 660 720'
+    promql_expr_test:
+      - expr: ALERTS{alertname="WazuhWarpgateOpenBaoRecoveryMissed"}
+        eval_time: 0m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="WazuhWarpgateOpenBaoRecoveryMissed",namespace="siem",pager="true",severity="high",alertstate="firing"})
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertname="WazuhWarpgateOpenBaoRecoveryMissed",alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertname="WazuhWarpgateOpenBaoCorrelationUnavailable",pager="",severity="warning",alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="WazuhWarpgateOpenBaoRecoveryMissed"}
+        eval_time: 12m
+        exp_samples: []
+  - name: quiet source warns without paging and clears on fresh data
+    interval: 1m
+    input_series:
+      - series: 'wazuh_identity_latest_seconds{job="wazuh-notify",namespace="siem",signal="openbao"}'
+        values: '0x21 1320'
+      - series: 'wazuh_identity_warpgate_missed_seconds{job="wazuh-notify",namespace="siem"}'
+        values: '0x22'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhWarpgateOpenBaoCorrelationUnavailable",pager="",severity="warning",alertstate="firing"})
+        eval_time: 21m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname=~"WazuhWarpgateOpenBao.+"}
+        eval_time: 22m
+        exp_samples: []

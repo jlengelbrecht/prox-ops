@@ -85,6 +85,92 @@ def bao_cases():
     return [batch(bao_pair(i, **args))[0][0] for i, args in enumerate(inputs)]
 
 
+def wg_audit(i, offset, login=False, entity=USER, address="private-address", policy="openbao-warpgate",
+             accessor=None, namespace="private-marker"):
+    path = "auth/kubernetes/login" if login else "auth/token/renew-self"
+    issued = dict(auth=dict(client_token="private-marker", entity_id=entity, accessor=accessor or "fresh"))
+    first, last = bao_pair(i, path=path, error=None if login else "expired", result=issued if login else None)
+    req, resp = json.loads(first[1]), json.loads(last[1])
+    for record in (req, resp):
+        record["request"]["namespace"]["id"] = namespace
+        record["request"]["remote_address"] = address
+    resp["auth"].update(entity_id=entity, policies=[policy], accessor=accessor or "old")
+    when = NOW + offset * feed.SECOND
+    return [[str(when - 1), json.dumps(req)], [str(when), json.dumps(resp)]]
+
+
+def missed_case():
+    values = wg_audit(1, 0) + wg_audit(2, 121, login=True)
+    rows, _, bad = batch(values, NOW + 121 * feed.SECOND)
+    if bad:
+        raise ValueError
+    return next(r for r in rows if r["action"] == feed.MISSED)
+
+
+class Recovery(unittest.TestCase):
+    def test_matching_deadline(self):
+        failure = wg_audit(1, 0)
+        for delay in (1, 119, 120):
+            login = wg_audit(2, delay, login=True)
+            rows, _, bad = batch(login + failure + login, NOW+240*feed.SECOND)
+            self.assertEqual(bad, 0)
+            self.assertEqual([r["action"] for r in rows], ["renew_error", "login_issued"])
+        rows, _, bad = batch(failure, NOW+119*feed.SECOND)
+        self.assertEqual((len(rows), bad), (1, 0))
+        self.assertEqual(missed_case()["observed_ns"], str(NOW+120*feed.SECOND))
+
+    def test_mismatches_and_scope(self):
+        failure = wg_audit(1, 0)
+        later = wg_audit(3, 130, login=True, entity=ROLE)
+        for args in (dict(entity=ROLE), dict(address="other"), dict(accessor="old"),
+                     dict(policy="other"), dict(namespace="other")):
+            wrong = wg_audit(2, 1, login=True, **args)
+            rows, _, bad = batch(failure+wrong+later, NOW+150*feed.SECOND)
+            self.assertEqual(bad, 0)
+            self.assertIn(missed_case(), rows)
+        for delay in (-10, 0, 121):
+            wrong = wg_audit(2, delay, login=True)
+            self.assertIn(missed_case(), batch(failure+wrong+later, NOW+150*feed.SECOND)[0])
+        other = wg_audit(1, 0, policy="other")
+        self.assertNotIn(feed.MISSED, [r["action"] for r in batch(other+later, NOW+150*feed.SECOND)[0]])
+
+    def test_no_page_on_ambiguous_windows(self):
+        failure = wg_audit(1, 0)
+        late = wg_audit(2, 121, login=True)
+        for values in (failure, wg_audit(1, 0, address="")+late, failure+wg_audit(2, 1, login=True, entity=None)+late,
+                       failure+late+[[str(NOW), "malformed"]], failure+late+bao_pair(3)[:1],
+                       failure+late+sum([bao_pair(i) for i in range(4, 66)], [])):
+            rows, _, bad = batch(values, NOW+200*feed.SECOND)
+            self.assertGreater(bad, 0)
+            self.assertIn("renew_error", [r["action"] for r in rows])
+            self.assertNotIn(feed.MISSED, [r["action"] for r in rows])
+
+    def test_replay_and_journal_restart(self):
+        end = NOW+200*feed.SECOND
+        rows, _, bad = batch(wg_audit(1, 0)+wg_audit(2, 121, login=True), end)
+        self.assertEqual(bad, 0)
+        finding = missed_case()
+        self.assertEqual(rows[1], finding)
+        self.assertEqual(finding["reference"], rows[0]["event"])
+        self.assertNotEqual(finding["event"], finding["reference"])
+        self.assertEqual(set(finding), {"action", "source", "event", "reference", "observed_ns"})
+        for marker in ("private-marker", USER, "private-address", "old", "fresh", "openbao-warpgate"):
+            self.assertNotIn(marker, json.dumps(rows))
+        for bad in [finding | dict(reference=""), finding | dict(subject="a"*64),
+                    {k: v for k, v in finding.items() if k != "reference"}]:
+            with self.assertRaises(ValueError):
+                feed.validate(bad, end)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"events.json"
+            self.assertEqual(feed.Journal(path).commit(rows, end), 3)
+            journal = feed.Journal(path)
+            self.assertEqual(journal.commit(rows, end+feed.SECOND), 0)
+            self.assertEqual(journal.latest["openbao"], NOW//feed.SECOND+121)
+            metrics = Path(folder)/"identity.prom"
+            journal.publish(metrics)
+            self.assertIn(f"wazuh_identity_warpgate_missed_seconds {NOW//feed.SECOND+120}\n", metrics.read_text())
+
+
 class OpenBao(unittest.TestCase):
     def test_projection(self):
         rows = bao_cases()

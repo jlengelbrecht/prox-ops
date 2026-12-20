@@ -397,13 +397,14 @@ recovery because a manager reread can duplicate alerts.
   warnings with cleared messages after recovery. Neither pages.
 - After the single-pod Wazuh replacement, verify readiness and fresh
   UniFi and Kubernetes receipt. UDP during replacement can be lost.
-  No changes to login, authorization, active response or threat routes.
+  Login, authorization and active response stay unchanged.
 
 ### OpenBao audit feed
 
 Use `rule.groups: "openbao"` or `data.identity.source: "openbao"` in Threat Hunting.
-Filter by `rule.id: "100533"` for renewal errors. These are review signals
-without an active response or a threat notification route.
+Filter by `rule.id: "100533"` for renewal errors. The original eleven
+outcomes remain review-only. The derived deadline alert below uses the
+existing Discord and Pushover routes without active response.
 
 | ID | Action | Meaning |
 | --- | --- | --- |
@@ -418,6 +419,7 @@ without an active response or a threat notification route.
 | 100538 | write_response | Other create, update, patch or delete response |
 | 100539 | read_response | Read or list response |
 | 100540 | other_response | Other authorized operation response |
+| 100541 | warpgate_recovery_missed | No matching fresh login within two minutes of a Warpgate self-renewal error |
 
 The existing [stdout audit device](https://openbao.org/docs/audit/) supplies
 request and response records through Alloy and Loki. No direct OpenBao
@@ -444,7 +446,7 @@ Above 256 input records the reader rejects the whole OpenBao batch to
 avoid joining partial data. The Loki reply limit is 1 MiB. More than 64
 projected events in one window flags overflow and sends the oldest 64.
 Compare paired Loki counts with distinct journal and indexed event tags
-by response timestamp, using a closed window. Check the OpenBao gap and
+by response timestamp, excluding derived rule 100541. Check the OpenBao gap and
 latest metrics alongside reader health. The shared journal can fill faster
 with read activity. Check growth at least weekly and act on its capacity
 warning before all three feeds stall.
@@ -454,6 +456,42 @@ reader Deployment through Flux and confirm the other polls continue.
 Keep the new receiver, rules and journal. A receiver predating this feed
 cannot recover a journal containing OpenBao rows. Confirm no additional
 OpenBao writes after rollout. Re-enabling replays only the overlap.
+
+#### Warpgate recovery after an OpenBao renewal error
+
+Search for `rule.id: "100541"`. Match the finding's `data.identity.reference`
+to the original `100533` event's `data.identity.event`. Every renewal error
+remains searchable. The recovery check covers only Warpgate self-renewal
+errors with the expected policy. It leaves both token lifetimes unchanged.
+
+The reader compares validated pairs in its existing five-minute Loki window.
+A recovery requires a Kubernetes login issuing a different token after the
+error and within 120 seconds inclusive. Both records must have the Warpgate
+policy and match on OpenBao namespace, entity and source address. Accessors
+and addresses are compared only in memory. A restarted pod at a new address
+can miss this match. Check deployments and later logins when investigating.
+Successful login alone cannot establish successful secret access.
+
+- A complete window must include another valid OpenBao response at or
+  beyond the deadline. Without that evidence, allow another minute before
+  signalling a coverage gap. A rejected or overflowing batch suppresses new
+  findings for that poll. Later complete polls can still detect the miss.
+  After five minutes the original error leaves the lookback. Lost or late
+  records can hide a miss or create a false alarm. A quiet feed beyond
+  15 minutes or an absent recovery metric triggers a Discord warning
+  after five minutes of sustained loss.
+- The journal emits the latest missed deadline for Prometheus when it
+  commits the derived finding. Notification does not depend on indexing.
+  The reader polls about every 30 seconds. Allow for scrape, evaluation
+  and Alertmanager's one-minute group wait after detection. Discord and
+  priority-1 Pushover share a ten-minute notification window. A cleared
+  notification marks the end of the alert window. Verify recovery separately.
+- Check subsequent login issuance and read outcomes, Warpgate readiness,
+  service account token projection, OpenBao health and audit coverage.
+  Preserve ordinary access checks. Never copy tokens or raw records into
+  alerts. For rollback revert only this correlation change through Flux,
+  retaining the OpenBao-capable receiver, key and journal. Verify existing
+  feeds after the single-pod restart.
 
 ## Tetragon policy observations
 

@@ -423,10 +423,10 @@ exec framework/python/bin/python3 -
         self.assertIn("id: '100223'", results[4])
 
     def test_identity_outcomes(self):
-        from test_identity import bao_cases, cases
-        rows = cases() + bao_cases()
+        from test_identity import bao_cases, cases, missed_case
+        rows = cases() + bao_cases() + [missed_case()]
         expected = ["100501", "100502", "100503"] + [str(i) for i in range(100510, 100522)]
-        expected.extend(str(i) for i in range(100530, 100541))
+        expected.extend(str(i) for i in range(100530, 100542))
         invalid = [rows[-1] | dict(source="authentik"), rows[0] | dict(source="warpgate"), rows[6] | dict(action="login"),
                    rows[1] | dict(event="invalid")]
         data = "".join(json.dumps({"identity": row}) + "\n" for row in rows + invalid)

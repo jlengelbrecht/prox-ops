@@ -180,7 +180,57 @@ def bao_action(path, operation, record):
     return "other_response", subject
 
 
+# Match only verified OpenBao audit envelopes. The correlation inputs stay
+# in this process and never become Wazuh fields or metric labels.
+RECOVERY = 120 * SECOND
+MISSED = "warpgate_recovery_missed"
+
+
+def recovery_candidate(action, record):
+    path = record["request"]["path"]
+    failure = action == "renew_error" and path == "auth/token/renew-self"
+    login = action == "login_issued" and path == "auth/kubernetes/login"
+    if not (failure or login):
+        return None
+    auth = record.get("auth") or {}
+    policies = auth.get("policies")
+    if not isinstance(policies, list) or not policies:
+        raise ValueError
+    if "openbao-warpgate" not in policies:
+        return None
+    entity = auth.get("entity_id")
+    address = record["request"].get("remote_address")
+    accessor = (auth if failure else record["response"]["auth"]).get("accessor")
+    if (not all(isinstance(v, str) and v.strip() for v in (entity, address, accessor))
+            or not re.fullmatch(UUID, entity)):
+        raise ValueError
+    return (record["request"]["namespace"]["id"], entity, address), accessor
+
+
+def recovery_rows(candidates, latest, end, key):
+    """One replay-stable finding per missed deadline. Silence is inconclusive."""
+    findings = []
+    missing = 0
+    for stamp, action, event, principal, old in candidates:
+        if action != "renew_error" or end < stamp + RECOVERY:
+            continue
+        deadline = stamp + RECOVERY
+        if any(kind == "login_issued" and who == principal and new != old and stamp < when <= deadline
+               for when, kind, _, who, new in candidates):
+            continue
+        # Require evidence that the audit stream progressed through the deadline.
+        # Allow one further minute for a quiet stream before reporting a gap.
+        if latest < deadline:
+            if end >= deadline + GRACE:
+                missing += 1
+            continue
+        findings.append(dict(source="openbao", action=MISSED, observed_ns=str(deadline),
+                             event=tag(key, "openbao", "missed", event), reference=event))
+    return findings, missing
+
+
 def bao_batch(streams, end, key):
+    candidates = []
     pairs = {}
     scanned = rejected = 0
     rows = []
@@ -238,8 +288,19 @@ def bao_batch(streams, end, key):
                 row["subject"] = tag(key, "openbao", "subject", subject)
             validate(row, end)
             rows.append(row)
+            # Preserve the base outcome even when correlation data is missing.
+            candidate = recovery_candidate(action, record)
+            if candidate:
+                candidates.append((int(stamp), action, row["event"], *candidate))
         except (KeyError, ValueError, TypeError, RecursionError):
             rejected += 1
+    if candidates and not rejected and len(rows) <= LIMIT:
+        latest = max(int(r["observed_ns"]) for r in rows)
+        findings, missing = recovery_rows(candidates, latest, end, key)
+        if missing or len(rows) + len(findings) > LIMIT:
+            rejected += missing or 1
+        else:
+            rows.extend(findings)
     rows.sort(key=lambda row: row["observed_ns"])
     return rows, scanned, rejected
 
@@ -283,6 +344,8 @@ def validate(row, now):
     if source == "authentik" and action in AUTHENTIK_ACTIONS:
         if action != "login_failed" and "subject" in row:
             fields.add("subject")
+    elif source == "openbao" and action == MISSED:
+        fields.add("reference")
     elif source == "openbao" and action in BAO_ACTIONS:
         if action not in ("login_error", "renew_error", "denied", "operation_error") and "subject" in row:
             fields.add("subject")
@@ -385,6 +448,7 @@ class Journal:
         self.gaps = dict.fromkeys(QUERIES, 0)
         self.seen = None
         self.latest = dict.fromkeys(QUERIES, 0)
+        self.missed = 0
 
     def sync_directory(self):
         fd = os.open(self.path.parent, os.O_DIRECTORY)
@@ -403,7 +467,7 @@ class Journal:
                     break
                 row = json.loads(line, object_pairs_hook=unique)["identity"]
                 stamp, source = int(row["observed_ns"]), row["source"]
-                self.latest[source] = max(self.latest[source], stamp // SECOND)
+                self.observe(row)
                 if stamp >= now - WINDOW - GRACE:
                     seen[row["event"]] = (stamp, source)
             os.fsync(f.fileno())
@@ -440,14 +504,23 @@ class Journal:
         for row in fresh:
             stamp, source = int(row["observed_ns"]), row["source"]
             seen[row["event"]] = (stamp, source)
-            self.latest[source] = max(self.latest[source], stamp // SECOND)
+            self.observe(row)
         self.seen = seen
         return len(fresh)
+
+    def observe(self, row):
+        stamp = int(row["observed_ns"]) // SECOND
+        if row["action"] == MISSED:
+            self.missed = max(self.missed, stamp)
+        else:
+            source = row["source"]
+            self.latest[source] = max(self.latest[source], stamp)
 
     def publish(self, path=Path("/signals/identity.prom")):
         tmp = path.with_suffix(".tmp")
         metrics = [f"wazuh_identity_heartbeat_seconds {int(time.time())}\n",
                    f"wazuh_identity_journal_bytes {self.path.stat().st_size}\n"]
+        metrics.append(f"wazuh_identity_warpgate_missed_seconds {self.missed}\n")
         for source in QUERIES:
             metrics.append(f'wazuh_identity_latest_seconds{{signal="{source}"}} {self.latest[source]}\n')
             metrics.append(f'wazuh_identity_gap_seconds{{signal="{source}"}} {self.gaps[source]}\n')

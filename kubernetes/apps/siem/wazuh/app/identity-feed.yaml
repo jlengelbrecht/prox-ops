@@ -209,3 +209,24 @@ spec:
           annotations:
             summary: Wazuh identity journal at least half full
             description: Check indexed coverage and backups. Plan reviewed maintenance before the 128 MiB limit.
+        - alert: WazuhWarpgateOpenBaoRecoveryMissed
+          expr: |
+            max(max_over_time(wazuh_identity_warpgate_missed_seconds{namespace="siem",job="wazuh-notify"}[10m]) > 0)
+            > time() - 600
+          labels: {namespace: siem, severity: high, component: identity, pager: "true"}
+          annotations:
+            summary: Warpgate missed the two-minute OpenBao recovery deadline
+            description: A renewal error had no matching fresh Kubernetes login within two minutes. The ten-minute notification window can expire before recovery.
+            action: "Check Warpgate access and OpenBao health. Search Wazuh for rule.id 100541 and review subsequent logins. https://wazuh.homelab0.org/"
+        - alert: WazuhWarpgateOpenBaoCorrelationUnavailable
+          expr: |
+            max(
+              absent(wazuh_identity_warpgate_missed_seconds{namespace="siem",job="wazuh-notify"})
+              or absent(wazuh_identity_latest_seconds{namespace="siem",job="wazuh-notify",signal="openbao"})
+              or (time() - max(wazuh_identity_latest_seconds{namespace="siem",job="wazuh-notify",signal="openbao"}) > 900)
+            )
+          for: 5m
+          labels: {namespace: siem, severity: warning, component: identity}
+          annotations:
+            summary: Warpgate OpenBao recovery monitoring needs review
+            description: The correlation metric is missing or the OpenBao audit feed is quiet. Check the reader, Loki and Wazuh exporter before interpreting silence.
