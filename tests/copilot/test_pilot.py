@@ -34,6 +34,12 @@ class Pilot(unittest.TestCase):
         for obj in render(PILOT.parent):
             self.assertNotIn("copilot", str(obj).lower())
 
+    def test_withdrawal_preserves_isolation(self):
+        for kind in ("Namespace", "NetworkPolicy"):
+            with self.subTest(kind=kind):
+                annotations = self.docs[kind]["metadata"].get("annotations", {})
+                self.assertEqual(annotations.get("kustomize.toolkit.fluxcd.io/prune"), "disabled")
+
     def test_isolation(self):
         self.assertEqual(self.count, 7)
         self.assertEqual(set(self.docs), {"ConfigMap", "NetworkPolicy", "Namespace", "Service",
