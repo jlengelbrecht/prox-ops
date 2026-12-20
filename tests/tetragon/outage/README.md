@@ -16,7 +16,7 @@ From the repository root, provide paths to the two local artifacts.
 ```sh
 KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/busybox-static bash tests/tetragon/outage/run.sh
 python3 -m unittest discover -s tests/wazuh -p test_krt.py
-python3 -m unittest discover -s tests/wazuh -p test_pilot.py -k test_krt_post_only
+python3 -m unittest discover -s tests/wazuh -p test_pilot.py -k test_krt_policy_actions
 ```
 
 The VM boots a temporary initramfs with two virtual CPUs, 2 GiB RAM,

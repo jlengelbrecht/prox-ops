@@ -220,14 +220,15 @@ def unique(pairs):
 
 
 def runtime_times(path=Path("/runtime/krt.prom")):
-    # KRT-02 publishes only whole seconds. These two policies are media-only.
+    # KRT-02 publishes only whole seconds. These policies are media-only.
     # An association by namespace and approximate time never identifies a user.
     try:
         text = path.read_text()
     except (OSError, UnicodeError):
         return {}
     pattern = (r'wazuh_krt_journal_timestamp_seconds\{signal="'
-               r'(detect-cryptominers|fileflows-privilege-monitor)"\} ([0-9]{10})')
+               r'(detect-cryptominers|fileflows-privilege-monitor|'
+               r'(?:media|sonarr)-(?:runtime-socket|xmrig))"\} ([0-9]{10})')
     return {m[1]: int(m[2]) * SECOND for line in text.splitlines() if (m := re.fullmatch(pattern, line))}
 
 

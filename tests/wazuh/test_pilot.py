@@ -422,13 +422,21 @@ exec framework/python/bin/python3 -
         self.assertIn("id: '100233'", results[3])
         self.assertIn("id: '100223'", results[4])
 
-    def test_krt_post_only(self):
+    def test_krt_policy_actions(self):
         base = dict(action="post", namespace="media", workload="worker", node="node-1",
                     event_time="2026-12-19T04:00:00.123456789Z")
         miner = base | dict(policy="detect-cryptominers")
         probe = base | dict(policy="krt-sentinel", namespace="siem", workload="sentinel-index")
         valid = [miner, base | dict(policy="fileflows-privilege-monitor"), probe]
         cases = list(zip(valid, ["100413", "100414", "100411"]))
+        for prefix in ("sonarr", "media"):
+            workload = "sonarr" if prefix == "sonarr" else "worker"
+            for suffix, action, rule in (("runtime-socket", "override", "100415"),
+                                         ("xmrig", "notify_enforcer", "100416")):
+                match = base | dict(policy=f"{prefix}-{suffix}", action=action, workload=workload)
+                valid.append(match)
+                cases.extend([(match, rule), (match | dict(namespace="other"), None),
+                              (match | dict(action="post"), None), (match | dict(policy="other"), None)])
         for key in miner:
             cases.append(({k: v for k, v in miner.items() if k != key}, None))
         cases.extend([(miner | dict(action="override"), None),
@@ -442,7 +450,7 @@ exec framework/python/bin/python3 -
             for (_, expected), phase in zip(cases, phases):
                 if location != "/krt/events.json":
                     expected = None
-                ids = re.findall(r"(?m)^\s*id: '(10041[134])'", phase)
+                ids = re.findall(r"(?m)^\s*id: '(10041[13456])'", phase)
                 self.assertEqual(ids, [expected] if expected else [], phase)
         # Exercise the actual collector and no_full_log behavior without Filebeat.
         cmd = self.manager_command("""
@@ -465,9 +473,10 @@ for _ in range(200):
     lines = log.read_text().splitlines(keepends=True) if log.exists() else []
     docs = [json.loads(line) for line in lines if line.endswith('\\n')]
     hits = [doc for doc in docs if doc.get('location') == '/krt/events.json']
-    if len(hits) >= 3:
+    if len(hits) >= len(events):
         break
-assert sorted(d['rule']['id'] for d in hits) == ['100411', '100413', '100414']
+assert sorted(d['rule']['id'] for d in hits) == ['100411', '100413', '100414', '100415', '100415', '100416', '100416']
+assert all(('tetragon_enforcement' in d['rule']['groups']) == (d['data']['krt']['action'] != 'post') for d in hits)
 assert all('full_log' not in d and 'previous_output' not in d for d in hits)
 assert all(d['data']['krt'] in events for d in hits)
 """

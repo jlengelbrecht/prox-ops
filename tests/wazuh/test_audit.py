@@ -289,7 +289,11 @@ class Activity(unittest.TestCase):
             source.write_text('wazuh_krt_journal_timestamp_seconds{signal="detect-cryptominers"} 1797206400\n'
                               'wazuh_krt_journal_timestamp_seconds{signal="krt-sentinel"} 1797206400\n'
                               'wazuh_krt_journal_timestamp_seconds{signal="fileflows-privilege-monitor"} 0\n')
-            self.assertEqual(audit.runtime_times(source), {"detect-cryptominers": NOW})
+            guards = ("media-xmrig", "sonarr-xmrig", "media-runtime-socket", "sonarr-runtime-socket")
+            with source.open("a") as out:
+                for policy in (*guards, "other-xmrig", "sonarr-socket"):
+                    print(f'wazuh_krt_journal_timestamp_seconds{{signal="{policy}"}} 1797206400', file=out)
+            self.assertEqual(audit.runtime_times(source), dict.fromkeys(("detect-cryptominers", *guards), NOW))
 
 
 def context(i, signal, role, target, **extra):
