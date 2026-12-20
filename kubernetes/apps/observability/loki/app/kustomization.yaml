@@ -14,4 +14,3 @@ resources:
   - ./audit-networkpolicy.yaml
   - ./upgrade-snapshots.yaml
   - ./ingress.yaml
-  - ./ingress-check.yaml
