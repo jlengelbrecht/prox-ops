@@ -21,6 +21,7 @@ MAX_BODY = LIMIT * 512
 JOURNAL_LIMIT = 128 * 1024 * 1024
 CLIENT = "wazuh-identity-reader.siem.svc"
 SERVER = "wazuh-identity.siem.svc"
+POD_SUFFIX = r"-[bcdfghjklmnpqrstvwxz2456789]{1,10}-[bcdfghjklmnpqrstvwxz2456789]{5}"
 UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 AUTHENTIK_ACTIONS = {"login", "login_failed", "logout"}
 
@@ -117,12 +118,12 @@ def project(source, labels, stamp, line, key):
         raise ValueError
     if source == "authentik":
         if (labels["namespace"] != "security" or labels["container"] not in ("server", "worker")
-                or not re.fullmatch("authentik-" + labels["container"] + r"-[a-z0-9]{8,10}-[a-z0-9]{5}", labels["pod"])):
+                or not re.fullmatch("authentik-" + labels["container"] + POD_SUFFIX, labels["pod"])):
             raise ValueError
         action, subject, change = authentik(line)
     elif source == "warpgate":
         if (labels["namespace"] != "access" or labels["container"] != "warpgate"
-                or not re.fullmatch(r"warpgate-[a-z0-9]{8,10}-[a-z0-9]{5}", labels["pod"])):
+                or not re.fullmatch("warpgate" + POD_SUFFIX, labels["pod"])):
             raise ValueError
         action, subject, change = warpgate(line)
     else:

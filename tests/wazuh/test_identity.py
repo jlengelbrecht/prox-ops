@@ -22,8 +22,8 @@ spec.loader.exec_module(feed)
 KEY = secrets.token_bytes(64)
 NOW = 1797735600000000000
 SESSION, USER, ROLE = [str(UUID(int=i)) for i in (1, 2, 3)]
-AK = dict(app="authentik", namespace="security", container="server", pod="authentik-server-1234567890-abcde")
-WG = dict(app="warpgate", namespace="access", container="warpgate", pod="warpgate-123456789-abcde")
+AK = dict(app="authentik", namespace="security", container="server", pod="authentik-server-6789cdbcdb-bhxj4")
+WG = dict(app="warpgate", namespace="access", container="warpgate", pod="warpgate-6789cdbcd-bhxj4")
 AUTH = dict(event="Created Event", logger="authentik.events.models", action="login",
             user=dict(pk=912, username="private-marker"), context={"token": "private-marker"})
 
@@ -75,9 +75,18 @@ class Identity(unittest.TestCase):
         self.assertNotEqual(rows[0]["subject"], feed.project("authentik", AK, str(NOW), json.dumps(AUTH),
                                                             secrets.token_bytes(64))["subject"])
 
+    def test_short_deployment_hashes(self):
+        for labels, prefix, line in [(AK, "authentik-server", json.dumps(AUTH)), (WG, "warpgate", wg("TargetSessionStarted1"))]:
+            for suffix in ("-5-bhxj4", "-56789bc-bhxj4"):
+                row = feed.project(labels["app"], labels | dict(pod=prefix+suffix), str(NOW), line, KEY)
+                feed.validate(row, NOW)
+            for suffix in ("-123-bhxj4", "-other-56789bc-bhxj4", "-56789bcdefg-bhxj4"):
+                with self.assertRaises(ValueError):
+                    feed.project(labels["app"], labels | dict(pod=prefix+suffix), str(NOW), line, KEY)
+
     def test_wrong_origin_and_injected_data(self):
         line = wg("SessionApprovalResolved1")
-        for bad in (dict(namespace="other"), dict(app="other"), dict(pod="warpgate-mcp-123456789-abcde"),
+        for bad in (dict(namespace="other"), dict(app="other"), dict(pod="warpgate-mcp-6789cdbcd-bhxj4"),
                     dict(container="other")):
             with self.assertRaises(ValueError):
                 feed.project("warpgate", WG | bad, str(NOW), line, KEY)
