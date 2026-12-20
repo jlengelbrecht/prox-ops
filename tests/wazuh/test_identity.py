@@ -54,6 +54,106 @@ def cases():
                             "AccessRoleGranted1", "AccessRoleRevoked1", "AdminRoleGranted1", "AdminRoleRevoked1")]
 
 
+BAO = dict(app="openbao", namespace="openbao", container="openbao", pod="openbao-0")
+ISSUED = dict(auth=dict(client_token="private-marker", entity_id=USER))
+
+
+def bao_pair(i=0, path="private-marker", op="update", error=None, result=None):
+    req = dict(path=path, operation=op, namespace=dict(id="private-marker"), id=str(UUID(int=42+i)),
+               data={"credential": "private-marker"})
+    auth = dict(entity_id=USER, policy_results={"allowed": True})
+    first = dict(type="request", request=req)
+    second = dict(type="response", request=req, auth=auth, response=result if result is not None else
+                  dict(data={"value": "private-marker"}), error=error)
+    return [[str(NOW-1), json.dumps(first)], [str(NOW), json.dumps(second)]]
+
+
+def batch(values, end=NOW):
+    return feed.bao_batch([dict(stream=BAO, values=values)], end, KEY)
+
+
+def bao_cases():
+    inputs = [
+        dict(path="auth/demo/login", result=ISSUED),
+        dict(path="auth/demo/login", error="private-marker"),
+        dict(path="auth/token/renew-self", result=ISSUED),
+        dict(path="auth/token/renew-self", error="private-marker"),
+        dict(error="permission denied"), dict(result={"data": {"error": "private-marker"}}),
+        dict(path="auth/token/revoke-self"), dict(path="sys/policies/acl/private-marker"),
+        dict(op="delete"), dict(op="list"), dict(op="help"),
+    ]
+    return [batch(bao_pair(i, **args))[0][0] for i, args in enumerate(inputs)]
+
+
+class OpenBao(unittest.TestCase):
+    def test_projection(self):
+        rows = bao_cases()
+        self.assertEqual([r["action"] for r in rows], list(feed.BAO_ACTIONS))
+        self.assertEqual(len({r["event"] for r in rows}), len(rows))
+        for row in rows:
+            self.assertEqual(row["source"], "openbao")
+            self.assertEqual("subject" in row, row["action"] not in {"denied", "login_error", "renew_error", "operation_error"})
+            for field in ("reference", "path", "data", "accessor", "request", "response"):
+                with self.assertRaises(ValueError):
+                    feed.validate(row | {field: "f"*64}, NOW)
+        for marker in ("private-marker", USER, str(UUID(int=42)), "client_token", "credential"):
+            self.assertNotIn(marker, json.dumps(rows))
+        for bad in (rows[0] | dict(action="login"), rows[1] | dict(subject="a"*64)):
+            with self.assertRaises(ValueError):
+                feed.validate(bad, NOW)
+        self.assertNotEqual(rows[0]["subject"], sample("TargetSessionStarted1")["subject"])
+
+    def test_pairing_and_margins(self):
+        first, last = bao_pair()
+        normal = batch([first, last])[0]
+        self.assertEqual(batch([last, first, first, last]), (normal, 4, 0))
+        self.assertEqual(batch([first, last], NOW+feed.WINDOW), (normal, 2, 0))
+        self.assertEqual(batch([last], NOW+feed.WINDOW+1), ([], 1, 0))
+        self.assertEqual(batch([first]), ([], 1, 0))
+        self.assertEqual(batch([first], NOW+feed.GRACE), ([], 1, 1))
+        conflict = bao_pair(error="private-marker")[1]
+        for bad in ([last], [first, last, conflict], [first, bao_pair(path="other")[1]],
+                    [first, bao_pair(op="read")[1]], [[str(NOW+1), first[1]], last],
+                    [[str(NOW-feed.GRACE-1), first[1]], last], [first, [str(NOW), last[1][:-1]+',"type":"response"}']],
+                    bao_pair(path="auth/demo/login"), bao_pair(result={"data": {"http_status_code": 200}}),
+                    bao_pair(result={"auth": []}), bao_pair(result={}), bao_pair(error=123)):
+            rows, _, bad_count = batch(bad)
+            self.assertFalse(rows)
+            self.assertGreater(bad_count, 0)
+        self.assertFalse(batch([first,last]*129)[0])
+        for key in BAO:
+            with self.assertRaises(ValueError):
+                feed.bao_batch([dict(stream=BAO | {key: "invalid"}, values=[first,last])], NOW, KEY)
+        split = [dict(stream=BAO, values=[first]), dict(stream=BAO | dict(pod="openbao-1"), values=[last])]
+        self.assertEqual(feed.bao_batch(split, NOW, KEY), ([], 2, 1))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "events.json"
+            self.assertEqual(feed.Journal(path).commit(normal, NOW), 1)
+            self.assertEqual(feed.Journal(path).commit(normal, NOW+feed.SECOND), 0)
+
+    def test_limits_and_rollback(self):
+        def streams(source, end):
+            return [] if source != "openbao" else [dict(stream=BAO, values=values)]
+        out = io.StringIO()
+        with patch.object(feed, "query", side_effect=streams), patch.object(feed, "send", return_value=0) as send, \
+                contextlib.redirect_stdout(out), patch.object(feed.time, "time_ns", return_value=NOW+5*feed.SECOND), \
+                patch.dict(feed.os.environ, OPENBAO_AUDIT="enabled"):
+            values = sum([bao_pair(i) for i in range(64)], [])
+            self.assertTrue(feed.poll(KEY))
+            self.assertEqual(len(send.call_args.args[0]), 64)
+            values.extend(bao_pair(64))
+            self.assertFalse(feed.poll(KEY))
+            self.assertEqual(send.call_args.kwargs["gap"], "openbao")
+            values = [[str(NOW), "private-marker"]]
+            self.assertFalse(feed.poll(KEY))
+            self.assertEqual(send.call_args.kwargs["gap"], "openbao")
+            self.assertNotIn("private-marker", out.getvalue())
+            send.reset_mock()
+            feed.os.environ["OPENBAO_AUDIT"] = "disabled"
+            self.assertTrue(feed.poll(KEY))
+            self.assertEqual(send.call_count, 2)
+
+
 class Identity(unittest.TestCase):
     def test_projection(self):
         rows = cases()
@@ -121,7 +221,7 @@ class Identity(unittest.TestCase):
             self.assertEqual(recovered.commit(valid, NOW), 0)
             self.assertTrue(path.read_bytes().endswith(b"\n"))
             recovered.publish(path.with_suffix(".prom"))
-            self.assertEqual(path.with_suffix(".prom").read_text().count("wazuh_identity_latest_seconds"), 2)
+            self.assertEqual(path.with_suffix(".prom").read_text().count("wazuh_identity_latest_seconds"), 3)
             with self.assertRaises(ValueError):
                 recovered.commit(valid, NOW + 361 * feed.SECOND)
 
@@ -193,6 +293,8 @@ class Identity(unittest.TestCase):
             subprocess.check_output(["kustomize", "build", APP])) if "spec" in d}
         reader = "wazuh-identity-reader"
         pod = docs["Deployment", reader]["template"]["spec"]
+        flag, = [e["value"] for e in pod["containers"][0]["env"] if e["name"] == "OPENBAO_AUDIT"]
+        self.assertIn(flag, ("enabled", "disabled"))
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual({v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v},
                          {reader, "wazuh-identity-key"})

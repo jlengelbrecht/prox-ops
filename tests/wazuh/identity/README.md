@@ -2,8 +2,8 @@
 
 This directory contains only the original synthetic contract. See the
 [production runbook](../../../kubernetes/apps/siem/README.md#identity-and-administrative-access)
-and [adapter tests](../test_identity.py) for the limited Authentik and
-Warpgate feed. The remaining three sources are proposals.
+and [adapter tests](../test_identity.py) for the limited Authentik,
+Warpgate and OpenBao feeds. The remaining two sources are proposals.
 
 ## Source map
 
@@ -11,7 +11,7 @@ Warpgate feed. The remaining three sources are proposals.
 | --- | --- | --- | --- |
 | Authentik | [Deployment](../../../kubernetes/apps/security/authentik/app/helmrelease.yaml), [event actions](https://docs.goauthentik.io/sys-mgmt/events/event-actions/), [log forwarding](https://docs.goauthentik.io/sys-mgmt/events/) | Start with login, login_failed and logout. Forward outcomes only. | Check server and worker coverage, unique event keys and the presence of a verified subject. An attempted username cannot establish an actor. Logout cannot establish revocation. |
 | Warpgate | [Deployment](../../../kubernetes/apps/access/warpgate/app/helmrelease.yaml), [Alloy](../../../kubernetes/apps/observability/loki/app/alloy-helmrelease.yaml) | Requested, approved, denied, session started, session ended and explicit revocation are separate facts. | The Alloy counter tracks pending approvals. Confirm whether each transition carries a safe, non-bearer audit reference. Establish whose identity is represented. Exclude recordings and commands. |
-| OpenBao | [Declared stdout audit device](../../../kubernetes/apps/openbao/openbao/app/helmrelease.yaml), [audit behavior](https://openbao.org/docs/audit/) | Classify allowlisted administrative operations at source, match request and response, emit one outcome. | Verify both halves and explicit success or denial. The existing PAM counter lacks this information. Never copy paths, request or response bodies, token accessors or upstream digests. Leave the audit device alone. |
+| OpenBao | [Declared stdout audit device](../../../kubernetes/apps/openbao/openbao/app/helmrelease.yaml), [audit behavior](https://openbao.org/docs/audit/) | Pair audit requests with responses in the reader. Forward one coarse outcome. | [Live contract and limitations](../../../kubernetes/apps/siem/README.md#openbao-audit-feed). The existing PAM counter lacks this information. Never copy paths, request or response bodies, token accessors or upstream digests. Leave the audit device alone. |
 | Open Connector | [Runtime](../../../kubernetes/apps/mcp/open-connector/app/deployment.yaml) and [approval relay](../../../kubernetes/apps/mcp/open-flow-approval/app/relay.py) | Track grants, expiry and explicit revocation separately from tool use. | Relay diagnostics suppress repeats for 60 seconds. They cannot serve as a decision ledger. Require an authoritative lifecycle stream without receipt tokens, votes, message contents or direct store access. |
 | 1Password Connect | [Deployment](../../../kubernetes/apps/external-secrets/1password-connect/app/helmrelease.yaml), [API activity](https://developer.1password.com/docs/connect/api-reference/) | Consider coarse failed service access and configuration changes. | Verify audit visibility per replica, pagination, scope and retention. Do not grant vault access to a collector. Leave disabled if least privilege cannot be established. |
 

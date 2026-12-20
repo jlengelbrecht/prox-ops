@@ -126,4 +126,92 @@
     <description>Warpgate administrative role revoked</description>
     <group>warpgate,</group>
   </rule>
+  <rule id="100530" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^login_issued$</field>
+    <options>no_full_log</options>
+    <description>OpenBao login issued a token</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100531" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^login_error$</field>
+    <options>no_full_log</options>
+    <description>OpenBao login error</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100532" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^renew_issued$</field>
+    <options>no_full_log</options>
+    <description>OpenBao token renewal returned a token</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100533" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^renew_error$</field>
+    <options>no_full_log</options>
+    <description>OpenBao token renewal error</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100534" level="7">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^denied$</field>
+    <options>no_full_log</options>
+    <description>OpenBao access denied</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100535" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^operation_error$</field>
+    <options>no_full_log</options>
+    <description>OpenBao operation error</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100536" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^revoke_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao token revocation response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100537" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^admin_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao administrative write response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100538" level="4">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^write_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao write response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100539" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^read_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao read or list response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100540" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^other_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao other operation response</description>
+    <group>openbao,</group>
+  </rule>
 </group>
