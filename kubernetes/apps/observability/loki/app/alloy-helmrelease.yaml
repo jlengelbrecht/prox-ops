@@ -226,7 +226,9 @@ spec:
             // containers independently of app labels. Never copy URL tails,
             // vault filters, callers, tool data, status text or error details.
             stage.match {
-              selector = `{namespace=~"mcp|external-secrets",container=~"open-connector|connect-api"}`
+              // Entra's Connect API also needs minimization, independently
+              // of the narrower set of sources forwarded to Wazuh.
+              selector = `{namespace=~"mcp|external-secrets|identity-system",container=~"open-connector|connect-api"}`
               stage.json {
                 drop_malformed = true
                 expressions = {
@@ -277,7 +279,9 @@ spec:
                 values = {connector_valid = ""}
               }
               stage.match {
-                selector            = `{namespace=~"mcp|external-secrets",connector_valid!="{"}`
+                // The enclosing match already scoped the input. Never repeat
+                // its namespace list here or new sources could fail open.
+                selector            = `{connector_valid!="{"}`
                 action              = "drop"
                 drop_counter_reason = "connector_unselected"
               }

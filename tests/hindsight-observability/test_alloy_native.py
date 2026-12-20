@@ -650,6 +650,7 @@ class CredentialContainmentTests(unittest.TestCase):
                 safe = f'- {method} {path} completed ({status}: -) in 0s'
                 cases.append((dict(log_message=message), dict(log_message=safe)))
             for source, namespace, app in [('onepassword_eso', 'external-secrets', 'onepassword-connect'),
+                                           ('onepassword_entra', 'identity-system', 'onepassword-connect'),
                                            ('onepassword_homelab', 'mcp', 'onepassword-connect'),
                                            ('onepassword_lumose', 'mcp', 'onepassword-connect-lumose')]:
                 connector(source, namespace, app, 'connect-api', cases)
@@ -666,7 +667,8 @@ class CredentialContainmentTests(unittest.TestCase):
                 lines = [line for labels, _, line in entries
                          if (labels['namespace'], labels['app'], labels['container']) == (namespace, app, container)]
                 self.assertCountEqual([json.loads(line) for line in lines], safe, source)
-                if os.environ.get('LOGCLI'):
+                # Entra uses the same collector projection without an INF-01 feed.
+                if source != 'onepassword_entra' and os.environ.get('LOGCLI'):
                     self.check_wazuh(source, lines)
 
     def test_missing_projection_drops_original(self):
@@ -676,8 +678,10 @@ class CredentialContainmentTests(unittest.TestCase):
             root = pathlib.Path(tmp) / 'pods'
             write_pod(root, ORDINARY, [cri(SENTINEL)])
             targets = [ORDINARY]
-            for n, container in enumerate(('connect-api', 'open-connector')):
-                meta = pod('mcp', 'changed-name-' + str(n), 'changed', '', '', '', container, uid(300 + n))
+            sources = [('mcp', 'connect-api'), ('mcp', 'open-connector'),
+                       ('external-secrets', 'connect-api'), ('identity-system', 'connect-api')]
+            for n, (namespace, container) in enumerate(sources):
+                meta = pod(namespace, 'changed-name-' + str(n), 'changed', '', '', '', container, uid(300 + n))
                 targets.append(meta)
                 write_pod(root, meta, [cri('{"msg":"action run rejected","key":"synthetic-secret"}')])
             run = run_alloy(broken, pathlib.Path(tmp) / 'broken', has_sentinel, root, targets)
