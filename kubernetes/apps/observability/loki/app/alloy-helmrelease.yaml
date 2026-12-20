@@ -203,7 +203,7 @@ spec:
             }
           }
           loki.process "broad" {
-            forward_to = [loki.write.default.receiver]
+            forward_to = [loki.write.default.receiver, loki.process.exposure.receiver]
             stage.cri {}
             // Drop whole records after CRI reassembly. Both proxy access logs
             // and upstream errors can repeat credentials or escape delimiters.
@@ -383,7 +383,7 @@ spec:
           // Only a fixed, low-content operation event is centralized. Every
           // unknown, malformed, oversized, or free-form API line is dropped.
           loki.process "hindsight_safe" {
-            forward_to = [loki.write.default.receiver]
+            forward_to = [loki.write.default.receiver, loki.process.exposure.receiver]
             stage.drop {
               longer_than         = "4KiB"
               drop_counter_reason = "hindsight_oversized"
@@ -423,6 +423,62 @@ spec:
             }
             stage.label_drop {
               values = ["event", "worker_logger"]
+            }
+          }
+          // Scan a copy after sanitization. Discard stream labels before
+          // counting and terminate here without a second log destination.
+          loki.process "exposure" {
+            forward_to = []
+            stage.static_labels {
+              values = {scan = "exposure"}
+            }
+            stage.label_keep {
+              values = ["scan"]
+            }
+            stage.metrics {
+              metric.counter {
+                name              = "exposure_scanned_total"
+                description       = "Log lines checked before forwarding to Loki"
+                match_all         = true
+                action            = "inc"
+                max_idle_duration = "1h"
+              }
+            }
+            stage.match {
+              selector = `{scan="exposure"} |~ "(?i)(-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|\\beyJ[a-z0-9_-]{8,}\\.eyJ[a-z0-9_-]{8,}\\.[a-z0-9_-]{10,}|\\b(gh[pousr]_|github_pat_|xox[baprs]-|ops_|sk-(proj-|ant-)?|hvs\\.|hvb\\.|hvr\\.|AGE-SECRET-KEY-1)[a-z0-9_-]{20,}|\\b(AKIA|ASIA)[A-Z0-9]{16}\\b|discord(app)?\\.com/api/webhooks/[0-9]+/[a-z0-9_-]{20,}|api\\.telegram\\.org/bot[0-9]+:[a-z0-9_-]{20,}|\\b(bearer|basic)\\s+[a-z0-9_+./=-]{16,}|[a-z][a-z0-9+.-]*://[^:/@\\s\"]{1,120}:[^@/\\s\"]{5,}@)"`
+              stage.metrics {
+                metric.counter {
+                  name              = "exposure_credential_total"
+                  description       = "Potential credential exposure in outgoing log lines"
+                  match_all         = true
+                  action            = "inc"
+                  max_idle_duration = "2m"
+                }
+              }
+            }
+            stage.match {
+              selector = `{scan="exposure"} |~ "(?i)(\\b|%26|%3f|\\\\u0026)(x[-_]?plex[-_]?token|x[-_]?api[-_]?key|api[-_]?key|password|passwd|client[-_]?secret|(access|auth|refresh|id)[-_]?token|x-amz-signature|token)[\"'\\\\\\s]{0,5}(:|=|%3d)[\"'\\\\\\s]{0,6}[a-z0-9_+./~%@!$-]{16,}"`
+              stage.metrics {
+                metric.counter {
+                  name              = "exposure_parameter_total"
+                  description       = "Potential parameter exposure in outgoing log lines"
+                  match_all         = true
+                  action            = "inc"
+                  max_idle_duration = "2m"
+                }
+              }
+            }
+            stage.match {
+              selector = `{scan="exposure"} |~ "(?i)(/v1/vaults/[a-z0-9]{12,}|[?&]filter=title(%20|\\+|%3d|=|\\s))"`
+              stage.metrics {
+                metric.counter {
+                  name              = "exposure_metadata_total"
+                  description       = "Potential metadata exposure in outgoing log lines"
+                  match_all         = true
+                  action            = "inc"
+                  max_idle_duration = "2m"
+                }
+              }
             }
           }
           loki.write "default" {

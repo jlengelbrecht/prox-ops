@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 import zipfile
 from unittest import mock
 
@@ -389,7 +390,7 @@ def run_until(command, output, progress, done, settle=2.0, timeout=40):
         log.seek(0)
         return log.read()
 
-def run_alloy(config, work, done, root, targets):
+def run_alloy(config, work, done, root, targets, *, scrape=False):
     work.mkdir(parents=True, exist_ok=True)
     receiver = Receiver()
     try:
@@ -398,9 +399,17 @@ def run_alloy(config, work, done, root, targets):
             with socket.socket() as probe:  # memberlist needs a concrete port even with clustering off
                 probe.bind(('127.0.0.1', 0))
                 port = probe.getsockname()[1]
+            def complete(entries):
+                if not done(entries):
+                    return False
+                if scrape:
+                    with urllib.request.urlopen(f'http://127.0.0.1:{port}/metrics', timeout=3) as response:
+                        receiver.metrics = response.read().decode()
+                return True
+
             log = run_until([ALLOY, 'run', '--disable-reporting', f'--storage.path={work / "data"}',
                              f'--server.http.listen-addr=127.0.0.1:{port}', str(path)],
-                            work / 'alloy.log', lambda: list(receiver.entries), done)
+                            work / 'alloy.log', lambda: list(receiver.entries), complete)
             if 'address already in use' not in log:
                 break
     finally:
@@ -581,6 +590,47 @@ class NativeAlloyTests(unittest.TestCase):
                             for labels, _, _ in safe))
         self.assertFalse([line for labels, _, line in run.entries
                           if 'synthetic-secret' in line or (uid(95) in labels.get('filename', '') and 'pod_uid' not in labels)])
+
+class ExposureTests(unittest.TestCase):
+    def test_outgoing_lines_only_and_no_stream_labels(self):
+        config = next(d['data']['config.alloy'] for d in rendered() if 'config.alloy' in d.get('data', {}))
+        marker = 'syntheticMarker0123456789'
+        fixtures = {
+            'credential': ['Authorization: Bearer ' + marker, 'Basic ' + marker,
+                           '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----', 'ghp_' + marker,
+                           'postgres://user:' + marker + '@db/', 'eyJ' + marker + '.eyJ' + marker + '.' + marker],
+            'parameter': ['?X-Plex-Token=' + marker, '?apikey=' + marker, 'api_key%3D' + marker,
+                          json.dumps(dict(password=marker)), 'access_token=' + marker],
+            'metadata': ['/v1/vaults/' + marker, '/items?filter=title%20eq%20' + marker],
+            'benign': [SENTINEL, 'password: [REDACTED]', 'secret://reference', 'token=hmac-sha256:' + '0'*64,
+                       'Scan starting sessionId=' + uid(400), 'filter=title', '/v1/ completed (200: -) in 0s'],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / 'pods'
+            source = pod('other', 'demo-xyzbc', 'demo', 'demo', 'demo', 'server', 'demo', uid(401))
+            lines = [line for rows in fixtures.values() for line in rows]
+            write_pod(root, source, [cri(line) for line in lines] + [
+                f'{CRI_TS} stdout P Authoriz', cri('ation: Bearer ' + marker)])
+            # Existing drops and projected JSON must not count as exposures.
+            write_pod(root, ORDINARY, [cri('?X-Plex-Token=' + marker)])
+            api = pod('identity-system', 'demo-api', 'demo', 'demo', 'demo', 'server', 'connect-api', uid(402))
+            write_pod(root, api, [cri(json.dumps(dict(log_message=(
+                f'client GET /v1/vaults/{marker} completed (200: OK) in 1ms'))))])
+            safe = hindsight(uid(403))
+            write_pod(root, safe, [cri(event(UUID, EVENTS[0], 'Bearer ' + marker))])
+            run = run_alloy(config, pathlib.Path(tmp) / 'run', has_sentinel, root,
+                            [source, ORDINARY, api, safe], scrape=True)
+            self.assertCountEqual([line for labels, _, line in run.entries if labels.get('namespace') == 'other'],
+                                  lines + [fixtures['credential'][0]])
+            self.assertEqual(len(run.entries), len(lines) + 3)
+            self.assertNotIn(marker, run.metrics)
+            samples = [line for line in run.metrics.splitlines() if line.startswith('loki_process_custom_exposure_')]
+            expected = dict(scanned=len(run.entries), credential=len(fixtures['credential']) + 1,
+                            parameter=len(fixtures['parameter']), metadata=len(fixtures['metadata']))
+            self.assertCountEqual(samples, [
+                f'loki_process_custom_exposure_{key}_total{{component_id="loki.process.exposure",component_path="/",scan="exposure"}} {value}'
+                for key, value in expected.items()])
+
 
 class CredentialContainmentTests(unittest.TestCase):
     def test_broad_pipeline(self):
