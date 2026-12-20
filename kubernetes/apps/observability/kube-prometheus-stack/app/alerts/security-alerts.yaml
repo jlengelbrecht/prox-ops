@@ -228,3 +228,102 @@ spec:
           annotations:
             summary: Sonarr deployment inventory unavailable
             description: Check kube-state-metrics and the Sonarr deployment before relying on socket coverage.
+
+    - name: media-runtime-coverage
+      interval: 1m
+      rules:
+        # Sonarr has separate policies and its own coverage alert.
+        - record: media:guard_running
+          expr: |
+            max by (namespace, pod, uid) (
+              kube_pod_status_phase{namespace="media",pod!~"sonarr-[a-z0-9]+-[a-z0-9]+",phase="Running"} == 1
+              or kube_pod_container_status_running{namespace="media",pod!~"sonarr-[a-z0-9]+-[a-z0-9]+"} == 1
+            )
+        # Require both policy allocations and each expected hook on the same worker.
+        # Tracepoints and the fmod_ret program have no link counters on this version.
+        - record: media:guards_attached
+          expr: |
+            node:tetragon_agent_up:max
+            and on (node) (tetragon_tracingpolicy_kernel_memory_bytes{job="tetragon",policy_namespace="media",policy="media-runtime-socket"} > 0)
+            and on (node) (tetragon_tracingpolicy_kernel_memory_bytes{job="tetragon",policy_namespace="media",policy="media-xmrig"} > 0)
+            and on (node) tetragon_missed_link_probes_total{job="tetragon",policy="media-runtime-socket",attach="security_socket_connect"}
+            and on (node) tetragon_missed_prog_probes_total{job="tetragon",policy="media-runtime-socket",attach="security_socket_connect"}
+            and on (node) tetragon_missed_prog_probes_total{job="tetragon",policy="media-xmrig",attach="syscalls/sys_enter_execve"}
+            and on (node) tetragon_missed_prog_probes_total{job="tetragon",policy="media-xmrig",attach="syscalls/sys_exit_execve"}
+            and on (node) tetragon_missed_prog_probes_total{job="tetragon",policy="media-xmrig",attach="__x64_sys_execve"}
+            unless on (node) kube_node_role{role=~"control-plane|master"} == 1
+            unless on (node) tetragon_tracingpolicy_kernel_memory_bytes{job="tetragon",policy_namespace!="media",policy=~"media-runtime-socket|media-xmrig"}
+            unless on () kube_tetragon_policy_info{policy_namespace!="media",policy=~"media-runtime-socket|media-xmrig"}
+        - record: media:guards_configured
+          expr: |
+            count(count by (policy) (kube_tetragon_policy_info{
+              policy_namespace="media",policy=~"media-runtime-socket|media-xmrig",policy_mode="enforce"
+            } == 1)) == bool 2
+        - record: media:guard_covered
+          expr: |
+            max by (namespace, pod, uid, node, created_by_kind, created_by_name) (
+              kube_pod_info{namespace="media",node!="",host_network="false",created_by_kind=~"ReplicaSet|Job"} == 1
+            )
+            and on (namespace, pod, uid) media:guard_running
+            and on (namespace, pod, uid) kube_pod_labels{
+              namespace="media",label_app_kubernetes_io_name=~"bookstack|bookstack-mariadb-dbdump|bookstack-mariadb-standalone|cleanuparr|fileflows|maintainerr|notifiarr|overseerr|plex|prowlarr|radarr|tautulli|tautulli-newsletter-sync|uptime-kuma|wizarr"
+            } == 1
+            and on (namespace, pod, uid) kube_pod_container_info{namespace="media"}
+            and on (node) media:guards_attached
+            and on () (media:guards_configured == 1)
+            unless on (namespace, pod, uid) kube_pod_container_info{
+              namespace="media",container!~"app|backup|bookstack|copy-script|dump|exportarr|gluetun|sync|uptime-kuma|vpn-exporter"
+            }
+            unless on (namespace, pod, uid) kube_pod_init_container_info{
+              namespace="media",container!~"app|backup|bookstack|copy-script|dump|exportarr|gluetun|sync|uptime-kuma|vpn-exporter"
+            }
+        # Use actual ReplicaSet ownership. A Job or another deployment's
+        # unready or surge replica cannot make up for missing pod inventory.
+        - record: media:guard_ready_replicas
+          expr: |
+            count by (deployment) (
+              label_replace(
+                (
+                  media:guard_covered{created_by_kind="ReplicaSet"}
+                  and on (namespace, pod, uid) (kube_pod_status_ready{namespace="media",condition="true"} == 1)
+                )
+                * on (namespace, created_by_name) group_left (owner_name)
+                max by (namespace, created_by_name, owner_name) (
+                  label_replace(
+                    kube_replicaset_owner{namespace="media",owner_kind="Deployment",owner_is_controller="true"} == 1,
+                    "created_by_name", "$1", "replicaset", "(.+)"
+                  )
+                ),
+                "deployment", "$1", "owner_name", "(.+)"
+              )
+            )
+        # Keep one timer across pod replacement, simultaneous faults and moves.
+        - record: media:guard_gap
+          expr: |
+            max(media:guard_running unless on (namespace, pod, uid) media:guard_covered)
+            or
+            max(
+              max by (deployment) (kube_deployment_status_replicas_available{namespace="media",deployment!="sonarr"})
+              > (media:guard_ready_replicas or max by (deployment) (0 * kube_deployment_status_replicas_available{namespace="media",deployment!="sonarr"}))
+            )
+        - alert: TetragonMediaRuntimeCoverageMissing
+          expr: media:guard_gap > 0
+          for: 5m
+          labels:
+            severity: warning
+            component: tetragon
+            namespace: media
+          annotations:
+            summary: Media runtime coverage unverified
+            description: Check media pod labels, container names, worker probes and both guard modes.
+        - alert: TetragonMediaRuntimeCoverageMissing
+          expr: media:guard_gap > 0
+          for: 15m
+          labels:
+            severity: critical
+            pager: "true"
+            component: tetragon
+            namespace: media
+          annotations:
+            summary: Media runtime coverage unverified for 15 minutes
+            description: Restore missing guard coverage through Flux. Avoid production runtime probes.

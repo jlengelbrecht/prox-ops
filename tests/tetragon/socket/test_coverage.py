@@ -5,6 +5,8 @@ import tempfile
 
 import yaml
 
+import media_fixtures
+
 STACK = Path(__file__).resolve().parents[3] / "kubernetes/apps/observability/kube-prometheus-stack/app"
 ALERT = "TetragonSonarrSocketCoverageMissing"
 POLICY = 'job="tetragon",policy="sonarr-runtime-socket"'
@@ -109,6 +111,8 @@ def run():
             inputs.append(dict(series=row["series"].replace("new", "third"), values="_ _ _ _ _ _ _ _ _ _ 1x12"))
     tests.append(dict(name="repeat move", interval="1m", input_series=inputs, alert_rule_test=[
         dict(alertname=ALERT, eval_time="18m", exp_alerts=expected)]))
+    media_tests, media_expected = media_fixtures.cases(rules)
+    tests.extend(media_tests)
     # Preserve the real routing and inhibition logic, replacing every destination with a sink.
     secret = yaml.safe_load((STACK / "alertmanager-externalsecret.yaml").read_text())
     config = secret["spec"]["target"]["template"]["data"]["alertmanager.yaml"]
@@ -125,11 +129,12 @@ def run():
             rule_files=["rules.yml"], evaluation_interval="1m", tests=tests)))
         subprocess.run(["promtool", "test", "rules", "fixtures.yml"], cwd=work, check=True)
         (work / "alertmanager.yml").write_text(yaml.safe_dump(routes))
-        for example, receivers in zip(expected, ("discord", "pushover,discord"), strict=True):
-            subprocess.run(["amtool", "config", "routes", "test", "--config.file=alertmanager.yml",
-                            "--verify.receivers=" + receivers, "alertname=" + ALERT,
-                            *(f"{k}={v}" for k, v in example["exp_labels"].items())],
-                           cwd=work, check=True)
+        for alert, examples in ((ALERT, expected), (media_fixtures.ALERT, media_expected)):
+            for example, receivers in zip(examples, ("discord", "pushover,discord"), strict=True):
+                subprocess.run(["amtool", "config", "routes", "test", "--config.file=alertmanager.yml",
+                                "--verify.receivers=" + receivers, "alertname=" + alert,
+                                *(f"{k}={v}" for k, v in example["exp_labels"].items())],
+                               cwd=work, check=True)
 
 
 if __name__ == "__main__":

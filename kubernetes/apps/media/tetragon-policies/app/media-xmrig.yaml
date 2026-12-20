@@ -51,7 +51,7 @@ spec:
           - vpn-exporter
   options:
     - name: policy-mode
-      value: monitor
+      value: enforce
     - name: override-method
       value: fmod-ret
   enforcers:
