@@ -147,6 +147,8 @@ class Connect(unittest.TestCase):
             (dict(msg="run audit persistence failed"), "audit_failure"),
             (dict(msg="run audit retention failed"), "audit_failure"),
             (dict(msg="action run completed", ok=False), "unknown"),
+            (dict(msg="runtime request completed", path=PRIVATE), "unknown"),
+            (request("5"+PRIVATE, PRIVATE), "unknown"), (request(600), "unknown"),
             (request(401, PRIVATE), "http_denied"), (request(503, PRIVATE), "http_failure"),
             (request(200, PRIVATE), None), (request(200), "probe_ok"), (request(503), "probe_failed"),
         ])

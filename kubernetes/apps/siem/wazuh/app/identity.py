@@ -80,7 +80,8 @@ RUNTIME_PIPE = r'''
 | json inf_kind="msg", inf_ok="ok", inf_saved="auditPersisted", inf_path="path", inf_status="status", inf_cancelled="cancelled", inf_method="method"
 | label_format inf_result=`{{if .__error__}}unknown
 {{- else if eq .inf_kind "runtime request completed"}}
-  {{- if eq .inf_path "/health"}}
+  {{- if not (and .inf_status (eq (regexReplaceAll "^[1-5][0-9]{2}$" .inf_status "") ""))}}unknown
+  {{- else if eq .inf_path "/health"}}
     {{- if and (eq .inf_method "GET") (eq .inf_status "200") (eq .inf_cancelled "false")}}probe_ok
     {{- else}}probe_failed{{end}}
   {{- else if eq .inf_status "401" "403"}}http_denied

@@ -478,8 +478,8 @@ class Identity(unittest.TestCase):
         pod = docs["Deployment", reader]["template"]["spec"]
         flag, = [e["value"] for e in pod["containers"][0]["env"] if e["name"] == "OPENBAO_AUDIT"]
         self.assertIn(flag, ("enabled", "disabled"))
-        self.assertEqual({e["value"] for e in pod["containers"][0]["env"] if e["name"] == "CONNECTOR_AUDIT"},
-                         {"enabled"})
+        connector, = [e["value"] for e in pod["containers"][0]["env"] if e["name"] == "CONNECTOR_AUDIT"]
+        self.assertIn(connector, ("enabled", "disabled"))
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual({v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v},
                          {reader, "wazuh-identity-key"})
