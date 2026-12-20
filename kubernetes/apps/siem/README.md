@@ -10,19 +10,20 @@ They share Kubernetes and storage failure modes with Wazuh.
 
 ## Operating limits
 
-- Reserve 1.805 CPU and 3736 MiB on one worker, with memory limits totaling
-  8224 MiB. The separate audit and Tetragon readers each request 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
+- Reserve 1.815 CPU and 3768 MiB on one worker, with memory limits totaling
+  8320 MiB. The separate identity, audit and Tetragon readers each request 10m and 32 MiB. Check scheduling headroom and Ceph health before rollout. The
   index and manager request 50 GiB and 10 GiB of RWO block storage.
   These are pilot allocations. Daily index growth and snapshot size must
   be measured before agreeing a retention window.
 - Baseline admission allows the manager to start as root, change identity
   and chroot. The other containers run as UID 1000. No host namespaces,
   host mounts, privileged sysctls, Kubernetes API token or cluster RBAC.
-  The single-node indexer disables mmap. The nine core containers share one
+  The single-node indexer disables mmap. The ten core containers share one
   network trust boundary. The default deny policy blocks pod ingress and
   egress. Only the internal Envoy proxy may reach the dashboard on TCP
   5601. Only the audit reader may reach the receiver on TCP 8443.
   Only the Tetragon reader may reach its receiver on TCP 8446.
+  Only the identity reader may reach its receiver on TCP 8447.
   Only listed UniFi senders may reach native syslog on UDP 5514.
   Only the monitoring Prometheus pods may scrape TCP 9108 over mTLS.
   Manager API and indexer listeners stay on loopback.
@@ -328,6 +329,69 @@ through Flux. This returns to generated IDs and can cause replay again.
 The networkless test in `tests/wazuh/test_pilot.py` checks the pinned
 Filebeat bulk requests, duplicate responses and restart bookmarks without
 connecting to a live cluster.
+
+## Identity and administrative access
+
+In Threat Hunting use `rule.groups: "identity_access"`, then filter on
+`data.identity.source` or `data.identity.action`. Rule IDs are fixed.
+
+| Rules in order | Source | Actions in order |
+| --- | --- | --- |
+| 100501–100503 | Authentik | login, login_failed, logout |
+| 100510–100511 | Warpgate | authenticated, authentication_failed |
+| 100512–100515 | Warpgate | requested, approved, rejected, timed_out |
+| 100516–100517 | Warpgate | started, ended |
+| 100518–100521 | Warpgate | access_granted, access_revoked, admin_granted, admin_revoked |
+
+The reader selects [Authentik event creation](https://docs.goauthentik.io/sys-mgmt/events/event-actions/)
+and typed [Warpgate audit messages](https://github.com/warp-tech/warpgate/tree/v0.30.6)
+from existing Alloy streams. Verify templates after upgrades. Login includes
+automated sessions. A failed login has no attributed subject. A Warpgate
+subject identifies the affected user or grantee, never the approver.
+Use `data.identity.reference` to pair requests with decisions or timeouts
+and target starts with ends. Approval and target references are deliberately
+separate. For a role change use both reference and subject. Session end
+does not establish revocation. Cross-source attribution remains open.
+
+Only the reader mounts the ESO-generated immutable key. Source and purpose
+separate HMAC tags for subject, reference and event. Never copy this key
+into backups or tickets. A new key starts a new correlation period. For
+planned rotation use a new versioned key, switch the reader through review
+and accept up to five minutes of replay under new IDs. The preserved key
+survives Flux resource deletion, but cannot be recovered from the Wazuh
+archive. No usernames, credentials, client addresses, commands, recordings,
+target names, session IDs or raw messages are copied into alert fields.
+The existing Loki tenant and its writers remain trusted. The reader can
+reach that tenant over internal HTTP. NetworkPolicy restricts destinations,
+not which streams Loki will serve.
+
+Each source polls every 30 seconds plus processing, five seconds behind
+the reader clock. `observed_ns` is the Loki timestamp. A five-minute overlap
+and one minute of delivery grace support restart replay. Limit 64 events
+per query plus an overflow check, 128 unique per source within six minutes.
+The append-only journal warns at 64 MiB and applies backpressure at
+128 MiB on the manager volume. Never rotate the input while running.
+Before retirement compare all unique journal tags with the index,
+verify backup coverage, pause the reader, stop the manager and preserve a
+copy under a separate reviewed maintenance plan. The input spool is excluded from the manager archive.
+Indexed alerts follow existing snapshots. Compare distinct event tags after
+recovery because a manager reread can duplicate alerts.
+
+- **WazuhIdentityDeliveryFailed** covers missing or unready reader, parser
+  rejection, overflow, Loki and mTLS errors. Check aggregate per-source
+  counts and the oldest affected time. Investigate gaps beyond five minutes
+  in Loki before retention expires. Do not append to the live journal.
+- **WazuhIdentityWindowIncomplete** retains a rejection or overflow warning
+  for ten minutes after the most recent affected poll. It is per source and
+  resets on receiver restart. Check source format and event bursts before replay.
+- **WazuhIdentityHeartbeatMissing** checks the receiver and textfile scrape
+  even during quiet periods. Compare `wazuh_identity_latest_seconds` by
+  signal with source activity and indexed events. The heartbeat alone
+  cannot detect silent upstream loss or prove indexing.
+- Roll back by reverting the feed through Flux. Preserve the journal and
+  key. Verify Wazuh readiness and fresh UniFi and Kubernetes receipt after
+  the single-pod restart. UDP during replacement can be lost. No changes
+  to login, authorization, active response or threat notification routes.
 
 ## Tetragon policy observations
 
@@ -989,14 +1053,15 @@ rule engine and synthetic input. Check the alert expressions using
 
 ```sh
 work=$(mktemp -d)
-cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml tests/wazuh/freshness.test.yaml tests/wazuh/daily.test.yaml tests/wazuh/krt.test.yaml "$work/"
+cp tests/wazuh/alerts.test.yaml tests/wazuh/notifications.test.yaml tests/wazuh/correlation.test.yaml tests/wazuh/freshness.test.yaml tests/wazuh/daily.test.yaml tests/wazuh/krt.test.yaml tests/wazuh/identity.test.yaml "$work/"
+yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/identity-feed.yaml > "$work/identity.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/krt-feed.yaml > "$work/krt.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/audit-feed.yaml > "$work/rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/notifications.yaml > "$work/notify-rules.yaml"
 yq 'select(.kind=="PrometheusRule") | .spec' kubernetes/apps/siem/wazuh/app/correlation.yaml > "$work/correlation-rules.yaml"
 yq '.spec' kubernetes/apps/siem/wazuh/app/freshness.yaml > "$work/freshness-rules.yaml"
 yq '.spec' kubernetes/apps/siem/wazuh/app/daily.yaml > "$work/daily-rules.yaml"
-(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml freshness.test.yaml daily.test.yaml krt.test.yaml)
+(cd "$work" && promtool test rules alerts.test.yaml notifications.test.yaml correlation.test.yaml freshness.test.yaml daily.test.yaml krt.test.yaml identity.test.yaml)
 ```
 
 ```sh
@@ -1007,8 +1072,8 @@ kubectl -n siem rollout status statefulset/wazuh-core --timeout=15m
 kubectl -n siem exec wazuh-core-0 -c manager -- filebeat test output
 ```
 
-Expect a completed security-sync init container, nine ready core containers,
-Ready audit, Tetragon and MCP deployments, thirteen issued certificates, six synced ExternalSecrets, two active bound
+Expect a completed security-sync init container, ten ready core containers,
+Ready identity, audit, Tetragon and MCP deployments, fifteen issued certificates, seven synced ExternalSecrets, two active bound
 claims and a verified TLS handshake. Validate synthetic events in an
 isolated instance. Do not append records manually to the live journal.
 Check the reader's counters and confirm matching IDs in Threat Hunting.

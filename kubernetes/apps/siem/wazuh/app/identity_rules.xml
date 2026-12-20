@@ -1,0 +1,129 @@
+<group name="identity_access,">
+  <rule id="100500" level="0">
+    <decoded_as>json</decoded_as>
+    <location type="pcre2">^/identity/events[.]json$</location>
+    <field name="identity.event" type="pcre2">^[a-f0-9]{64}$</field>
+    <field name="identity.observed_ns" type="pcre2">^[0-9]{19}$</field>
+    <description>Selected identity audit outcome</description>
+  </rule>
+  <rule id="100501" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^authentik$</field>
+    <field name="identity.action" type="pcre2">^login$</field>
+    <options>no_full_log</options>
+    <description>Authentik login</description>
+    <group>authentik,</group>
+  </rule>
+  <rule id="100502" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^authentik$</field>
+    <field name="identity.action" type="pcre2">^login_failed$</field>
+    <options>no_full_log</options>
+    <description>Authentik login failed</description>
+    <group>authentik,</group>
+  </rule>
+  <rule id="100503" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^authentik$</field>
+    <field name="identity.action" type="pcre2">^logout$</field>
+    <options>no_full_log</options>
+    <description>Authentik logout</description>
+    <group>authentik,</group>
+  </rule>
+  <rule id="100510" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^authenticated$</field>
+    <options>no_full_log</options>
+    <description>Warpgate authentication succeeded</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100511" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^authentication_failed$</field>
+    <options>no_full_log</options>
+    <description>Warpgate authentication failed</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100512" level="4">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^requested$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval requested</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100513" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^approved$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval granted</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100514" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^rejected$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval rejected</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100515" level="4">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^timed_out$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval timed out</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100516" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^started$</field>
+    <options>no_full_log</options>
+    <description>Warpgate target session started</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100517" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^ended$</field>
+    <options>no_full_log</options>
+    <description>Warpgate target session ended</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100518" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^access_granted$</field>
+    <options>no_full_log</options>
+    <description>Warpgate access role granted</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100519" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^access_revoked$</field>
+    <options>no_full_log</options>
+    <description>Warpgate access role revoked</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100520" level="8">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^admin_granted$</field>
+    <options>no_full_log</options>
+    <description>Warpgate administrative role granted</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100521" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^admin_revoked$</field>
+    <options>no_full_log</options>
+    <description>Warpgate administrative role revoked</description>
+    <group>warpgate,</group>
+  </rule>
+</group>

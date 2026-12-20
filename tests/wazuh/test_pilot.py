@@ -97,7 +97,7 @@ class Pilot(unittest.TestCase):
         names = {v["secret"]["secretName"] for v in self.pod["volumes"] if "secret" in v}
         self.assertEqual(names, {"wazuh-core-indexer", "wazuh-core-manager",
                                  "wazuh-core-dashboard", "wazuh-core-bootstrap", "wazuh-idp",
-                                 "wazuh-admin", "wazuh-core-sync", "wazuh-audit-server", "wazuh-krt-server",
+                                 "wazuh-admin", "wazuh-core-sync", "wazuh-audit-server", "wazuh-krt-server", "wazuh-identity-server",
                                  "wazuh-counts", "wazuh-counts-server", "wazuh-notify-server", "wazuh-repeat", "wazuh-daily"})
         self.assertEqual(self.secrets["wazuh-core-bootstrap"]["target"]["name"],
                          "wazuh-core-bootstrap")
@@ -156,7 +156,7 @@ class Pilot(unittest.TestCase):
                "--cap-add=" + ",".join(manager["securityContext"]["capabilities"]["add"]),
                "--security-opt=no-new-privileges", "--entrypoint=/bin/bash"]
         for mount in manager["volumeMounts"]:
-            if mount.get("subPath") in {"ossec.conf", "kubernetes_rules.xml", "krt_rules.xml",
+            if mount.get("subPath") in {"ossec.conf", "kubernetes_rules.xml", "krt_rules.xml", "identity_rules.xml",
                                         "unifi_rules.xml", "unifi_decoders.xml", "prepare-input.sh", "custom-notify"}:
                 self.assertTrue(mount["readOnly"])
                 self.assertEqual(mount["name"], "config")
@@ -234,7 +234,7 @@ exec framework/python/bin/python3 -
         exporter, = [c for c in self.pod["containers"] if c["name"] == "notify"]
         self.assertTrue(exporter["securityContext"]["runAsNonRoot"])
         self.assertEqual({m["mountPath"] for m in exporter["volumeMounts"]},
-                         {"/run/notify-web.yaml", "/signals", "/repeat", "/daily", "/tls", "/journal", "/indexed", "/snapshot-signals", "/krt-signals"})
+                         {"/run/notify-web.yaml", "/signals", "/repeat", "/daily", "/tls", "/journal", "/indexed", "/snapshot-signals", "/krt-signals", "/identity-signals"})
         self.assertTrue(all(m["readOnly"] for m in exporter["volumeMounts"]))
         tls = yaml.safe_load(config["notify-web.yaml"])["tls_server_config"]
         self.assertEqual(tls["client_auth_type"], "RequireAndVerifyClientCert")
@@ -421,6 +421,48 @@ exec framework/python/bin/python3 -
         self.assertFalse(any("unifi-ap-" in case for case in results[:3]))
         self.assertIn("id: '100233'", results[3])
         self.assertIn("id: '100223'", results[4])
+
+    def test_identity_outcomes(self):
+        from test_identity import cases
+        rows = cases()
+        expected = ["100501", "100502", "100503"] + [str(i) for i in range(100510, 100522)]
+        invalid = [rows[0] | dict(source="warpgate"), rows[6] | dict(action="login"),
+                   rows[1] | dict(event="invalid")]
+        data = "".join(json.dumps({"identity": row}) + "\n" for row in rows + invalid)
+        for location in ("/identity/events.json", "/krt/events.json"):
+            cmd = self.manager_command(f"exec bin/wazuh-logtest -l {location} 2>&1")
+            phases = subprocess.check_output(cmd, input=data, text=True, timeout=120).split("**Phase 1:")[1:]
+            self.assertEqual(len(phases), len(rows + invalid))
+            for i, phase in enumerate(phases):
+                want = [expected[i]] if i < len(rows) and location.startswith("/identity/") else []
+                self.assertEqual(re.findall(r"(?m)^\s*id: '(1005(?!00)\d\d)'", phase), want)
+        cmd = self.manager_command("""
+mkdir -p /feed /run/manager-tls
+touch /run/manager-tls/tls.{crt,key}
+bash /entrypoint-scripts/10-input.sh
+bin/wazuh-logcollector
+exec framework/python/bin/python3 -
+""")
+        verify = """
+import json,time
+from pathlib import Path
+time.sleep(2)
+with open('/identity/events.json', 'a') as stream:
+    for row in rows:
+        print(json.dumps({'identity': row}), file=stream)
+log = Path('logs/alerts/alerts.json')
+for _ in range(200):
+    time.sleep(.1)
+    lines = log.read_text().splitlines(keepends=True) if log.exists() else []
+    docs = [json.loads(line) for line in lines if line.endswith('\\n')]
+    hits = [doc for doc in docs if doc.get('location') == '/identity/events.json']
+    if len(hits) >= len(rows):
+        break
+assert sorted(d['rule']['id'] for d in hits) == expected
+assert all('full_log' not in d and 'previous_output' not in d for d in hits)
+assert all(d['data']['identity'] in rows and 'identity_access' in d['rule']['groups'] for d in hits)
+"""
+        subprocess.run(cmd, input=f"rows={rows!r}\nexpected={expected!r}\n" + verify, text=True, timeout=120, check=True)
 
     def test_krt_policy_actions(self):
         base = dict(action="post", namespace="media", workload="worker", node="node-1",

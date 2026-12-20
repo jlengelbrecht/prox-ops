@@ -22,6 +22,17 @@ fi
 test -f /krt/events.json
 test ! -L /krt/events.json
 chown -h 1000:1000 /krt/events.json
+if [[ ! -d /identity ]]; then
+    mkdir -p /identity
+fi
+test ! -L /identity
+chown -h 1000:1000 /identity
+if [[ ! -e /identity/events.json ]]; then
+    (set -o noclobber; umask 027; : > /identity/events.json) || test -f /identity/events.json
+fi
+test -f /identity/events.json
+test ! -L /identity/events.json
+chown -h 1000:1000 /identity/events.json
 # Refresh the API certificate on every restart, including with an existing PVC.
 ssl=/var/ossec/api/configuration/ssl
 install -o wazuh -g wazuh -m 0400 /run/manager-tls/tls.crt "$ssl/server.crt"

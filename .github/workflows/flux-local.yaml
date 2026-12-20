@@ -152,6 +152,7 @@ jobs:
           "$work/venv/bin/pip" install PyYAML==6.0.3
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_audit.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_krt.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_identity.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_counts.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_daily.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_pilot.py -v

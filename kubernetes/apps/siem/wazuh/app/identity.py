@@ -1,0 +1,378 @@
+"""INF-01. Project fixed Loki outcomes locally and accept only pseudonymous rows."""
+import collections
+import hmac
+import http.client
+import json
+import os
+import re
+import ssl
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import urlencode
+
+SECOND = 10**9
+WINDOW = 300 * SECOND
+GRACE = 60 * SECOND
+LIMIT = 64
+MAX_BODY = LIMIT * 512
+JOURNAL_LIMIT = 128 * 1024 * 1024
+CLIENT = "wazuh-identity-reader.siem.svc"
+SERVER = "wazuh-identity.siem.svc"
+UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+AUTHENTIK_ACTIONS = {"login", "login_failed", "logout"}
+
+
+class AuditTemplate(NamedTuple):
+    message: str
+    action: str
+
+
+# Warpgate 0.30.6 audit target. Require the matching message and typed field.
+WARPGATE = {
+    "UserAuthenticated1": AuditTemplate(message="Authenticated", action="authenticated"),
+    "UserAuthenticationFailed1": AuditTemplate(message="Authentication failed", action="authentication_failed"),
+    "SessionApprovalRequested1": AuditTemplate(message="Session is awaiting administrator approval", action="requested"),
+    "SessionApprovalResolved1": AuditTemplate(message="Session approval resolved", action="resolved"),
+    "SessionApprovalTimedOut1": AuditTemplate(message="Session approval timed out", action="timed_out"),
+    "TargetSessionStarted1": AuditTemplate(message="Target session started", action="started"),
+    "TargetSessionEnded1": AuditTemplate(message="Target session ended", action="ended"),
+    "AccessRoleGranted1": AuditTemplate(message="Granted access role", action="access_granted"),
+    "AccessRoleRevoked1": AuditTemplate(message="Revoked access role", action="access_revoked"),
+    "AdminRoleGranted1": AuditTemplate(message="Granted admin role", action="admin_granted"),
+    "AdminRoleRevoked1": AuditTemplate(message="Revoked admin role", action="admin_revoked"),
+}
+ACTIONS = {action for _, action in WARPGATE.values()} - {"resolved"} | {"approved", "rejected"}
+QUERIES = {
+    "authentik": (r'{namespace="security",app="authentik",container=~"server|worker"}'
+                  r' |= "Created Event" |~ `"action"\s*:\s*"(login|login_failed|logout)"`'),
+    "warpgate": (r'{namespace="access",app="warpgate",container="warpgate"}'
+                 r' |= "audit:" | decolorize |~ `audit: [A-Za-z ]+ _type="('
+                 + "|".join(WARPGATE) + r')"`'),
+}
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def authentik(line):
+    event = json.loads(line, object_pairs_hook=unique)
+    if (not isinstance(event, dict) or event.get("logger") != "authentik.events.models"
+            or event.get("event") != "Created Event" or event["action"] not in AUTHENTIK_ACTIONS):
+        raise ValueError
+    user = event.get("user")
+    pk = user.get("pk") if isinstance(user, dict) else None
+    # A supplied name on a failed login can never establish a subject.
+    subject = str(pk) if event["action"] != "login_failed" and type(pk) is int and pk > 0 else None
+    return event["action"], subject, None
+
+
+# The audit target must immediately follow a known tracing span, never arbitrary log text.
+HEADER = re.compile(
+    r"\d\d[.]\d\d[.]\d{4} \d\d:\d\d:\d\d +(?:INFO|WARN) +"
+    r"(?:(?:HTTP|SSH|MySQL|PostgreSQL|RDP|VNC|Teardown|API token)(?:\{[^{}\r\n]{1,1024}\})?:){0,3} ?"
+)
+
+
+def warpgate(line):
+    if "\n" in line or "\r" in line or line.count("audit: ") != 1 or line.count("_type=") != 1:
+        raise ValueError
+    header, body = line.split("audit: ")
+    if not HEADER.fullmatch(header):
+        raise ValueError
+    match = re.match(r'([A-Za-z ]+) _type="([A-Za-z0-9]+)" ', body)
+    if not match:
+        raise ValueError
+    message, action = WARPGATE[match[2]]
+    if message != match[1]:
+        raise ValueError
+    fields = body[match.end():]
+
+    def ref(name):
+        values = re.findall(r"(?:^| )" + name + r"=(" + UUID + r") ", fields)
+        if len(values) != 1 or fields.count(name + "=") != 1:
+            raise ValueError
+        return values[0]
+
+    if action.endswith(("_granted", "_revoked")):
+        # Grantee is the affected subject, not the administrator making the change.
+        return action, ref("grantee_id"), ref("admin_role_id" if action.startswith("admin_") else "role_id")
+    change = ref("session_id" if action in ("started", "ended") else "session")
+    if action == "resolved":
+        decision = re.search(r" approved=(true|false) related_users=", fields)
+        if not decision or fields.count("approved=") != 1:
+            raise ValueError
+        action = "approved" if decision[1] == "true" else "rejected"
+    return action, None if action == "authentication_failed" else ref("user_id"), change
+
+
+def project(source, labels, stamp, line, key):
+    if labels["app"] != source:
+        raise ValueError
+    if source == "authentik":
+        if (labels["namespace"] != "security" or labels["container"] not in ("server", "worker")
+                or not re.fullmatch("authentik-" + labels["container"] + r"-[a-z0-9]{8,10}-[a-z0-9]{5}", labels["pod"])):
+            raise ValueError
+        action, subject, change = authentik(line)
+    elif source == "warpgate":
+        if (labels["namespace"] != "access" or labels["container"] != "warpgate"
+                or not re.fullmatch(r"warpgate-[a-z0-9]{8,10}-[a-z0-9]{5}", labels["pod"])):
+            raise ValueError
+        action, subject, change = warpgate(line)
+    else:
+        raise ValueError
+
+    def tag(kind, value):
+        return hmac.digest(key, f"inf01/{source}/{kind}/{value}".encode(), "sha256").hex()
+
+    row = dict(source=source, action=action, observed_ns=stamp,
+               event=tag("event", f'{labels["pod"]}/{stamp}/{action}/{subject}/{change}'))
+    if subject:
+        row["subject"] = tag("subject", subject)
+    if change:
+        kind = ("target" if action in ("started", "ended") else "role" if action.endswith(("_granted", "_revoked"))
+                else "approval" if action in ("requested", "approved", "rejected", "timed_out") else "auth")
+        row["reference"] = tag(kind, change)
+    return row
+
+
+def validate(row, now):
+    if not isinstance(row, dict) or not all(type(v) is str for v in row.values()):
+        raise ValueError
+    source, action = row["source"], row["action"]
+    fields = {"source", "action", "observed_ns", "event"}
+    if source == "authentik" and action in AUTHENTIK_ACTIONS:
+        if action != "login_failed" and "subject" in row:
+            fields.add("subject")
+    elif source == "warpgate" and action in ACTIONS:
+        fields.add("reference")
+        if action != "authentication_failed":
+            fields.add("subject")
+    else:
+        raise ValueError
+    if row.keys() != fields or not re.fullmatch("[0-9]{19}", row["observed_ns"]):
+        raise ValueError
+    if not now - WINDOW - GRACE <= int(row["observed_ns"]) <= now:
+        raise ValueError
+    for field in fields & {"event", "subject", "reference"}:
+        if not re.fullmatch("[0-9a-f]{64}", row[field]):
+            raise ValueError
+
+
+def context(server):
+    tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH if server else ssl.Purpose.SERVER_AUTH,
+                                     cafile="/tls/ca.crt")
+    tls.verify_mode = ssl.CERT_REQUIRED
+    tls.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
+    return tls
+
+
+def query(source, end):
+    params = urlencode(dict(query=QUERIES[source], start=end-WINDOW, end=end, direction="forward", limit=LIMIT+1))
+    conn = http.client.HTTPConnection("loki.observability.svc", 3100, timeout=10)
+    try:
+        conn.request("GET", "/loki/api/v1/query_range?" + params, headers={"X-Scope-OrgID": "1"})
+        response = conn.getresponse()
+        body = response.read(1024 * 1024 + 1)
+        if response.status != 200 or len(body) > 1024 * 1024:
+            raise ValueError
+        result = json.loads(body, object_pairs_hook=unique)
+        if result["status"] != "success" or result.get("warnings") or result["data"]["resultType"] != "streams":
+            raise ValueError
+        return result["data"]["result"]
+    finally:
+        conn.close()
+
+
+def send(rows, gap=None):
+    conn = http.client.HTTPSConnection(SERVER, 8447, timeout=8, context=context(False))
+    try:
+        headers = {"Content-Type": "application/json"}
+        if gap:
+            headers["X-Identity-Gap"] = gap
+        conn.request("POST", "/identity", json.dumps(rows).encode(), headers)
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise ValueError
+        return int(reply.read(16))
+    finally:
+        conn.close()
+
+
+def poll(key):
+    complete = True
+    for source in QUERIES:
+        end = time.time_ns() - 5 * SECOND
+        try:
+            batch = []
+            scanned = rejected = 0
+            for stream in query(source, end):
+                for stamp, line in stream["values"]:
+                    scanned += 1
+                    try:
+                        if not end - WINDOW <= int(stamp) <= end:
+                            raise ValueError
+                        row = project(source, stream["stream"], stamp, line, key)
+                        validate(row, end)
+                        batch.append(row)
+                    except (KeyError, ValueError, TypeError, RecursionError):
+                        rejected += 1
+            gap = source if rejected or scanned > LIMIT else None
+            written = send(batch[:LIMIT], gap=gap)
+            print(f"{source} scanned={scanned} rejected={rejected} written={written}", flush=True)
+            if gap:
+                complete = False
+        except Exception as exc:
+            print("identity incomplete", source, type(exc).__name__, flush=True)
+            complete = False
+    return complete
+
+
+class Journal:
+    """One bounded append-only input. Never retire a file the manager may still need."""
+    def __init__(self, path):
+        self.path = path
+        self.gaps = dict.fromkeys(QUERIES, 0)
+        self.seen = None
+        self.latest = dict.fromkeys(QUERIES, 0)
+
+    def sync_directory(self):
+        fd = os.open(self.path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def recover(self, now):
+        seen = {}
+        self.path.touch(exist_ok=True)
+        with self.path.open("r+b") as f:
+            for line in f:
+                if not line.endswith(b"\n"):
+                    f.truncate(f.tell() - len(line))
+                    break
+                row = json.loads(line, object_pairs_hook=unique)["identity"]
+                stamp, source = int(row["observed_ns"]), row["source"]
+                self.latest[source] = max(self.latest[source], stamp // SECOND)
+                if stamp >= now - WINDOW - GRACE:
+                    seen[row["event"]] = (stamp, source)
+            os.fsync(f.fileno())
+        self.sync_directory()
+        self.seen = seen
+
+    def commit(self, rows, now):
+        if not isinstance(rows, list) or len(rows) > LIMIT:
+            raise ValueError
+        batch = {}
+        for row in rows:
+            validate(row, now)
+            if batch.setdefault(row["event"], row) != row:
+                raise ValueError
+        if self.seen is None:
+            self.recover(now)
+        self.seen = {k: v for k, v in self.seen.items() if v[0] >= now - WINDOW - GRACE}
+        fresh = [v for k, v in batch.items() if k not in self.seen]
+        if not fresh:
+            return 0
+        counts = collections.Counter(source for _, source in self.seen.values())
+        counts.update(v["source"] for v in fresh)
+        if max(counts.values()) > LIMIT * 2:
+            raise ValueError
+        payload = b"".join(json.dumps({"identity": v}, separators=(",", ":")).encode() + b"\n" for v in fresh)
+        if self.path.stat().st_size + len(payload) > JOURNAL_LIMIT:
+            raise ValueError
+        seen, self.seen = self.seen, None
+        with self.path.open("ab", buffering=0) as f:
+            if os.write(f.fileno(), payload) != len(payload):
+                raise OSError
+            os.fsync(f.fileno())
+        self.sync_directory()
+        for row in fresh:
+            stamp, source = int(row["observed_ns"]), row["source"]
+            seen[row["event"]] = (stamp, source)
+            self.latest[source] = max(self.latest[source], stamp // SECOND)
+        self.seen = seen
+        return len(fresh)
+
+    def publish(self, path=Path("/signals/identity.prom")):
+        tmp = path.with_suffix(".tmp")
+        metrics = [f"wazuh_identity_heartbeat_seconds {int(time.time())}\n",
+                   f"wazuh_identity_journal_bytes {self.path.stat().st_size}\n"]
+        for source in QUERIES:
+            metrics.append(f'wazuh_identity_latest_seconds{{signal="{source}"}} {self.latest[source]}\n')
+            metrics.append(f'wazuh_identity_gap_seconds{{signal="{source}"}} {self.gaps[source]}\n')
+        tmp.write_text("".join(metrics))
+        tmp.chmod(0o644)
+        tmp.replace(path)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        try:
+            size = int(self.headers["Content-Length"])
+            if (self.path != "/identity" or self.headers.get_content_type() != "application/json"
+                    or "Transfer-Encoding" in self.headers or len(self.headers.get_all("Content-Length")) != 1
+                    or not 0 < size <= MAX_BODY):
+                raise ValueError
+            data = self.rfile.read(size)
+            if len(data) != size:
+                raise ValueError
+            gap = self.headers.get("X-Identity-Gap")
+            if gap is not None and gap not in QUERIES:
+                raise ValueError
+            count = self.server.journal.commit(json.loads(data, object_pairs_hook=unique), time.time_ns())
+            if gap:
+                self.server.journal.gaps[gap] = int(time.time())
+            self.server.journal.publish()
+        except (KeyError, TypeError, ValueError, RecursionError):
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(str(count).encode())
+
+
+class Receiver(HTTPServer):
+    def get_request(self):
+        conn, addr = super().get_request()
+        conn.settimeout(5)
+        try:
+            secure = self.tls.wrap_socket(conn, server_side=True)
+            if secure.getpeercert().get("subjectAltName") != (("DNS", CLIENT),):
+                secure.close()
+                raise ssl.SSLError
+            return secure, addr
+        except Exception:
+            conn.close()
+            raise
+
+    def handle_error(self, *args):
+        print("identity receiver unavailable", flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["read"]:
+        secret = Path("/key/password").read_bytes()
+        if not re.fullmatch(rb"[A-Za-z0-9]{64}", secret):
+            sys.exit("invalid identity key")
+        while True:
+            if poll(secret):
+                Path("/health/delivered").touch()
+            time.sleep(30)
+    elif sys.argv[1:] == ["receive"]:
+        os.umask(0o027)
+        with Receiver(("0.0.0.0", 8447), Handler) as server:
+            server.tls = context(True)
+            server.journal = Journal(Path("/identity/events.json"))
+            server.serve_forever()
+    else:
+        sys.exit(2)

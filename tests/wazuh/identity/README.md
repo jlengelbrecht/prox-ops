@@ -1,8 +1,9 @@
 # INF-01 · Identity and administrative access
 
-This is an offline draft. Only synthetic inputs are used. No access grants,
-new collectors, secret mounts, network calls, notification routes or
-production rules are part of this exercise.
+This directory contains only the original synthetic contract. See the
+[production runbook](../../../kubernetes/apps/siem/README.md#identity-and-administrative-access)
+and [adapter tests](../test_identity.py) for the limited Authentik and
+Warpgate feed. The remaining three sources are proposals.
 
 ## Source map
 
@@ -37,11 +38,3 @@ and indexed counts for a **closed** replay window. Account for retries by
 unique reference. Silence alone is normal. Production needs authenticated
 watermarks, bounded late arrival, measured thresholds and outage recovery
 tests. The offline examples use five minutes only as a test threshold.
-
-## Next decision
-
-First verify aggregate event shape and coverage for Authentik and Warpgate
-under separate approval. Confirm OPS-08 independent recovery or obtain a
-scoped exception before forwarding live data. An offline pass cannot close
-INF-01. Require a reviewed rollout, observable loss detection, tested
-rollback and explicit approval for any real notifications.
