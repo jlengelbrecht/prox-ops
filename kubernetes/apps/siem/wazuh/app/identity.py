@@ -180,7 +180,103 @@ def bao_action(path, operation, record):
     return "other_response", subject
 
 
-def bao_batch(streams, end, key):
+# Match only verified OpenBao audit envelopes. The correlation inputs stay
+# in this process and never become Wazuh fields or metric labels.
+RECOVERY = 120 * SECOND
+MISSED = "warpgate_recovery_missed"
+HISTORY = 600 * SECOND
+
+
+def token_key(record):
+    req = record["request"]
+    digest = req.get("client_token")
+    address = req.get("remote_address")
+    if (not isinstance(digest, str) or not re.fullmatch(r"hmac-sha256:[0-9a-f]{64}", digest)
+            or not isinstance(address, str) or not address.strip()):
+        raise ValueError
+    return req["namespace"]["id"], address, digest
+
+
+def prior_reads(end):
+    """Bounded fallback only for unresolved self-renewals. No historical rows are sent."""
+    pairs, _, bad = bao_pairs(query("openbao", end, window=WINDOW + HISTORY), end, WINDOW + HISTORY)
+    if bad:
+        raise ValueError
+    history = collections.defaultdict(list)
+    for stamp, action, _, record in pairs:
+        if action != "read_response":
+            continue
+        try:
+            key = token_key(record)
+        except ValueError:
+            continue
+        history[key].append((int(stamp), record["auth"]))
+    return history
+
+
+def previous_auth(reads, token, stamp):
+    # Never infer the policy from a source address or an unverified login.
+    matches = [auth for when, auth in reads.get(token, ()) if stamp - HISTORY <= when < stamp]
+    if not matches or any(any(a.get(k) != matches[0].get(k) for k in ("policies", "entity_id", "accessor"))
+                          for a in matches):
+        raise ValueError
+    return matches[0]
+
+
+def recovery_candidate(action, record, stamp, history):
+    path = record["request"]["path"]
+    failure = action == "renew_error" and path == "auth/token/renew-self"
+    login = action == "login_issued" and path == "auth/kubernetes/login"
+    if not (failure or login):
+        return None
+    auth = record.get("auth") or {}
+    if failure and not auth.get("policies"):
+        token = token_key(record)
+        prior = previous_auth(history(), token, stamp)
+        if any(auth.get(k) and auth[k] != prior.get(k) for k in ("entity_id", "accessor")):
+            raise ValueError
+        auth = prior
+    policies = auth.get("policies")
+    if not isinstance(policies, list) or not policies:
+        raise ValueError
+    if "openbao-warpgate" not in policies:
+        return None
+    entity = auth.get("entity_id")
+    address = record["request"].get("remote_address")
+    accessor = (auth if failure else record["response"]["auth"]).get("accessor")
+    if (not all(isinstance(v, str) and v.strip() for v in (entity, address, accessor))
+            or not re.fullmatch(UUID, entity)):
+        raise ValueError
+    return (record["request"]["namespace"]["id"], entity, address), accessor
+
+
+def recovery_rows(candidates, latest, end, key, pending_logins):
+    """One replay-stable finding per missed deadline. Silence is inconclusive."""
+    findings = []
+    missing = 0
+    for stamp, action, event, principal, old in candidates:
+        if action != "renew_error" or end < stamp + RECOVERY:
+            continue
+        deadline = stamp + RECOVERY
+        if any(kind == "login_issued" and who == principal and new != old and stamp < when <= deadline
+               for when, kind, _, who, new in candidates):
+            continue
+        # A timely login response could still be in transit. An unrelated
+        # newer response cannot resolve that uncertainty.
+        if any(stamp < when <= deadline for when in pending_logins):
+            continue
+        # Require evidence that the audit stream progressed through the deadline.
+        # Allow one further minute for a quiet stream before reporting a gap.
+        if latest < deadline:
+            if end >= deadline + GRACE:
+                missing += 1
+            continue
+        findings.append(dict(source="openbao", action=MISSED, observed_ns=str(deadline),
+                             event=tag(key, "openbao", "missed", event), reference=event))
+    return findings, missing
+
+
+def bao_pairs(streams, end, window, pending_logins=None):
     pairs = {}
     scanned = rejected = 0
     rows = []
@@ -197,7 +293,7 @@ def bao_batch(streams, end, key):
             if scanned > BAO_LIMIT:
                 return [], scanned, 1  # Partial results could hide a conflicting half.
             try:
-                if not end - WINDOW - GRACE <= int(stamp) <= end:
+                if not end - window - GRACE <= int(stamp) <= end:
                     raise ValueError
                 record = json.loads(line, object_pairs_hook=unique)
                 request = record["request"]
@@ -217,11 +313,15 @@ def bao_batch(streams, end, key):
                 raise ValueError
             if "response" not in pair:
                 # Allow time for an in-flight request, ignoring the left lookback margin.
-                if end - WINDOW <= int(pair["request"][1]) <= end - GRACE:
+                _, before, first = pair["request"]
+                if end - window <= int(before) <= end - GRACE:
                     raise ValueError
+                if (pending_logins is not None and int(before) > end - GRACE
+                        and first["request"]["path"] == "auth/kubernetes/login"):
+                    pending_logins.append(int(before))
                 continue
             pod, stamp, record = pair["response"]
-            if int(stamp) < end - WINDOW:
+            if int(stamp) < end - window:
                 continue
             origin, before, first = pair["request"]
             req, resp = first["request"], record["request"]
@@ -232,6 +332,32 @@ def bao_batch(streams, end, key):
                     or req["namespace"]["id"] != resp["namespace"]["id"]):
                 raise ValueError
             action, subject = bao_action(req["path"], req["operation"], record)
+            rows.append((stamp, action, subject, record))
+        except (KeyError, ValueError, TypeError, RecursionError):
+            rejected += 1
+    return rows, scanned, rejected
+
+
+def bao_batch(streams, end, key):
+    pending_logins = []
+    pairs, scanned, rejected = bao_pairs(streams, end, WINDOW, pending_logins)
+    rows, candidates = [], []
+    unresolved = 0
+    reads = None
+
+    def history():
+        nonlocal reads
+        if reads is None:
+            reads = {}
+            try:
+                reads = prior_reads(end)
+            except (OSError, http.client.HTTPException, KeyError, ValueError, TypeError, RecursionError):
+                pass  # Missing context becomes a per-renewal coverage gap below.
+        return reads
+
+    for stamp, action, subject, record in pairs:
+        try:
+            uid = record["request"]["id"]
             row = {"source": "openbao", "action": action, "observed_ns": stamp,
                    "event": tag(key, "openbao", "event", uid)}
             if subject:
@@ -240,8 +366,28 @@ def bao_batch(streams, end, key):
             rows.append(row)
         except (KeyError, ValueError, TypeError, RecursionError):
             rejected += 1
+            continue
+        try:
+            candidate = recovery_candidate(action, record, int(stamp), history)
+            if candidate:
+                candidates.append((int(stamp), action, row["event"], *candidate))
+        except (KeyError, ValueError, TypeError, RecursionError):
+            # An unattributed failure cannot be a successful recovery for another
+            # renewal. An ambiguous login, however, could hide a recovery.
+            if action == "renew_error":
+                unresolved += 1
+            else:
+                rejected += 1
+    if candidates and not rejected and len(rows) <= LIMIT:
+        latest = max(int(r["observed_ns"]) for r in rows)
+        findings, missing = recovery_rows(candidates, latest, end, key, pending_logins)
+        unresolved += missing
+        if len(rows) + len(findings) > LIMIT:
+            rejected += 1
+        else:
+            rows.extend(findings)
     rows.sort(key=lambda row: row["observed_ns"])
-    return rows, scanned, rejected
+    return rows, scanned, rejected + unresolved
 
 
 def tag(key, source, kind, value):
@@ -283,6 +429,8 @@ def validate(row, now):
     if source == "authentik" and action in AUTHENTIK_ACTIONS:
         if action != "login_failed" and "subject" in row:
             fields.add("subject")
+    elif source == "openbao" and action == MISSED:
+        fields.add("reference")
     elif source == "openbao" and action in BAO_ACTIONS:
         if action not in ("login_error", "renew_error", "denied", "operation_error") and "subject" in row:
             fields.add("subject")
@@ -309,8 +457,8 @@ def context(server):
     return tls
 
 
-def query(source, end):
-    lookback, limit = (WINDOW + GRACE, BAO_LIMIT) if source == "openbao" else (WINDOW, LIMIT)
+def query(source, end, *, window=WINDOW):
+    lookback, limit = (window + GRACE, BAO_LIMIT) if source == "openbao" else (WINDOW, LIMIT)
     params = urlencode(dict(query=QUERIES[source], start=end-lookback, end=end, direction="forward", limit=limit+1))
     conn = http.client.HTTPConnection("loki.observability.svc", 3100, timeout=10)
     try:
@@ -385,6 +533,7 @@ class Journal:
         self.gaps = dict.fromkeys(QUERIES, 0)
         self.seen = None
         self.latest = dict.fromkeys(QUERIES, 0)
+        self.missed = 0
 
     def sync_directory(self):
         fd = os.open(self.path.parent, os.O_DIRECTORY)
@@ -403,7 +552,7 @@ class Journal:
                     break
                 row = json.loads(line, object_pairs_hook=unique)["identity"]
                 stamp, source = int(row["observed_ns"]), row["source"]
-                self.latest[source] = max(self.latest[source], stamp // SECOND)
+                self.observe(row)
                 if stamp >= now - WINDOW - GRACE:
                     seen[row["event"]] = (stamp, source)
             os.fsync(f.fileno())
@@ -440,14 +589,23 @@ class Journal:
         for row in fresh:
             stamp, source = int(row["observed_ns"]), row["source"]
             seen[row["event"]] = (stamp, source)
-            self.latest[source] = max(self.latest[source], stamp // SECOND)
+            self.observe(row)
         self.seen = seen
         return len(fresh)
+
+    def observe(self, row):
+        stamp = int(row["observed_ns"]) // SECOND
+        if row["action"] == MISSED:
+            self.missed = max(self.missed, stamp)
+        else:
+            source = row["source"]
+            self.latest[source] = max(self.latest[source], stamp)
 
     def publish(self, path=Path("/signals/identity.prom")):
         tmp = path.with_suffix(".tmp")
         metrics = [f"wazuh_identity_heartbeat_seconds {int(time.time())}\n",
                    f"wazuh_identity_journal_bytes {self.path.stat().st_size}\n"]
+        metrics.append(f"wazuh_identity_warpgate_missed_seconds {self.missed}\n")
         for source in QUERIES:
             metrics.append(f'wazuh_identity_latest_seconds{{signal="{source}"}} {self.latest[source]}\n')
             metrics.append(f'wazuh_identity_gap_seconds{{signal="{source}"}} {self.gaps[source]}\n')

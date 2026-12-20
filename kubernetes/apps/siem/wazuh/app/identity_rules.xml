@@ -214,4 +214,13 @@
     <description>OpenBao other operation response</description>
     <group>openbao,</group>
   </rule>
+  <rule id="100541" level="9">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^warpgate_recovery_missed$</field>
+    <field name="identity.reference" type="pcre2">^[0-9a-f]{64}$</field>
+    <options>no_full_log</options>
+    <description>Warpgate OpenBao renewal error without a matching login within two minutes</description>
+    <group>openbao,warpgate_recovery,</group>
+  </rule>
 </group>
