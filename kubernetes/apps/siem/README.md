@@ -370,7 +370,9 @@ lines, probe arguments, binary paths, full logs or pod names. Cert-manager
 renews both identities and Reloader picks up replacements.
 
 The replay cursor is a moving five-minute window ending five seconds
-behind the reader clock. Each query takes at most 32 records plus an
+behind the reader clock, refreshed before each policy query. The reader
+reserves eight seconds for delivery and rejects expiring source records
+individually, marking that poll incomplete. Each query takes at most 32 records plus an
 overflow check. Each policy has its own journal budget of 64 distinct
 events within six minutes including a minute of delivery grace. Each
 canonical record is at most 512 bytes. The receiver syncs complete JSON

@@ -40,8 +40,12 @@ def source(policy=MINER, number=0):
     return {key: probe, "node_name": "node-1", "time": f"2026-12-19T04:00:00.{number:09d}Z"}
 
 
+def fixed_clock(offset=0):
+    return lambda: NOW + (offset + 5) * krt.SECOND
+
+
 def row(policy=MINER, number=0):
-    return json.loads(krt.project(LABELS, json.dumps(source(policy, number)), policy, NOW))
+    return json.loads(krt.project(LABELS, json.dumps(source(policy, number)), policy, NOW)[0])
 
 
 def lab_identity(root):
@@ -166,11 +170,48 @@ class Feed(unittest.TestCase):
             return [{"stream": LABELS, "values": values}]
 
         with patch.object(krt, "query", side_effect=streams), patch.object(krt, "send", return_value=0) as send:
-            self.assertFalse(krt.poll(NOW))
+            self.assertFalse(krt.poll(clock=fixed_clock()))
             self.assertEqual([len(call.args[0]) for call in send.call_args_list], [32, 1, 1, 1, 1, 1])
         with patch.object(krt, "query", return_value=[]), patch.object(krt, "send", side_effect=[OSError()] + [0] * 6) as send:
-            self.assertFalse(krt.poll(NOW, True))
+            self.assertFalse(krt.poll(True, clock=fixed_clock()))
             self.assertEqual(send.call_count, 7)
+
+    def test_each_policy_gets_a_fresh_window(self):
+        now = NOW + krt.WINDOW + 5 * krt.SECOND
+        delivered = []
+
+        def streams(policy, end):
+            nonlocal now
+            now += 9 * krt.SECOND
+            stamp = end - krt.WINDOW
+            event = source(policy)
+            event["time"] = krt.datetime.datetime.fromtimestamp(
+                stamp // krt.SECOND, krt.datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.123Z")
+            return [{"stream": LABELS, "values": [[str(stamp), json.dumps(event)]]}]
+
+        def commit(lines):
+            nonlocal now
+            now += 7 * krt.SECOND
+            for line in lines:
+                _, stamp = krt.canonical(json.loads(line), now)
+                delivered.append((now - stamp) // krt.SECOND)
+            return len(lines)
+
+        with patch.object(krt, "query", side_effect=streams), patch.object(krt, "send", side_effect=commit):
+            self.assertTrue(krt.poll(clock=lambda: now))
+        self.assertEqual(delivered, [321] * 6)
+
+    def test_late_source_cannot_expire_the_whole_batch(self):
+        def streams(policy, end):
+            if policy != MINER:
+                return []
+            old = source() | {"time": "2026-12-19T03:54:10Z"}
+            return [{"stream": LABELS, "values": [[str(end), json.dumps(v)] for v in (old, source())]}]
+
+        with patch.object(krt, "query", side_effect=streams), patch.object(krt, "send", return_value=0) as send:
+            self.assertFalse(krt.poll(clock=fixed_clock()))
+            line, = send.call_args_list[0].args[0]
+            self.assertEqual(json.loads(line), row())
 
     def test_isolation(self):
         objects = {(d["kind"], d["metadata"]["name"]): d["spec"] for d in
@@ -263,16 +304,16 @@ class Feed(unittest.TestCase):
                     with self.assertRaises(ConnectionRefusedError):
                         krt.send([])
                     for offset in range(0, 240, 30):
-                        self.assertFalse(krt.poll(NOW + offset * krt.SECOND))
+                        self.assertFalse(krt.poll(clock=fixed_clock(offset)))
                     self.assertFalse(journal.path.exists())
                     server.server_activate()
                     worker = Thread(target=server.serve_forever, daemon=True)
                     worker.start()
                     try:
                         with patch.object(krt.time, "time_ns", return_value=NOW + 275 * krt.SECOND):
-                            self.assertTrue(krt.poll(NOW + 240 * krt.SECOND))
+                            self.assertTrue(krt.poll(clock=fixed_clock(240)))
                             first = journal.path.read_bytes()
-                            self.assertTrue(krt.poll(NOW + 270 * krt.SECOND))
+                            self.assertTrue(krt.poll(clock=fixed_clock(270)))
                             self.assertEqual(first, journal.path.read_bytes())
                         rows = [json.loads(line)["krt"] for line in first.splitlines()]
                         self.assertEqual([r["workload"] for r in rows[:3]], ["one", "one", "two"])
@@ -285,7 +326,7 @@ class Feed(unittest.TestCase):
                         server.journal = late
                         with patch.object(krt.time, "time_ns", return_value=NOW + 335 * krt.SECOND):
                             with patch.object(late, "publish", side_effect=lambda: krt.Journal.publish(late, root / "late.prom")):
-                                self.assertTrue(krt.poll(NOW + 330 * krt.SECOND))
+                                self.assertTrue(krt.poll(clock=fixed_clock(330)))
                         self.assertEqual(late.path.read_bytes(), b"")
                     finally:
                         server.shutdown()

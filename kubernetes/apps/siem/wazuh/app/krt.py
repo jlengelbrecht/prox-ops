@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 SECOND = 10**9
 WINDOW = 300 * SECOND
 GRACE = 60 * SECOND
+SEND_TIMEOUT = 8
 LIMIT = 32
 ROW = 512
 JOURNAL_LIMIT = 3 * 1024 * 1024
@@ -108,7 +109,7 @@ def project(labels, line, policy, end):
     record = {"krt": dict(policy=policy, action=contract.action, node=event["node_name"],
                           workload=pod["workload"], namespace=pod["namespace"],
                           event_time=timestamp(event["time"])[0])}
-    return canonical(record, end)[0]
+    return canonical(record, end)
 
 
 def context(server):
@@ -141,7 +142,7 @@ def query(policy, end):
 
 
 def send(lines):
-    client = http.client.HTTPSConnection(SERVER, 8446, timeout=8, context=context(False))
+    client = http.client.HTTPSConnection(SERVER, 8446, timeout=SEND_TIMEOUT, context=context(False))
     try:
         client.request("POST", "/krt", b"[" + b",".join(lines) + b"]", {"Content-Type": "application/json"})
         reply = client.getresponse()
@@ -152,12 +153,14 @@ def send(lines):
         client.close()
 
 
-def poll(end, canary=False):
+def poll(canary=False, *, clock=time.time_ns):
     complete = True
     for policy in POLICIES:
         if policy == "krt-sentinel" and not canary:
             continue
         try:
+            # Each policy gets the full replay window even after earlier slow requests.
+            end = clock() - 5 * SECOND
             lines = []
             scanned = rejected = 0
             for stream in query(policy, end):
@@ -169,7 +172,12 @@ def poll(end, canary=False):
                         lines.append(project(stream["stream"], line, policy, end))
                     except (ValueError, KeyError, TypeError, RecursionError):
                         rejected += 1
-            written = send(lines[:LIMIT])
+            # The embedded event can predate Loki ingestion. Reserve the send
+            # timeout and isolate expiring rows so they cannot poison a batch.
+            cutoff = clock() + SEND_TIMEOUT * SECOND - WINDOW - GRACE
+            fresh = [line for line, stamp in lines if stamp >= cutoff]
+            rejected += len(lines) - len(fresh)
+            written = send(fresh[:LIMIT])
             print(f"{policy} scanned={scanned} rejected={rejected} written={written}", flush=True)
             if rejected or scanned > LIMIT:
                 complete = False
@@ -301,7 +309,7 @@ class Receiver(HTTPServer):
 if __name__ == "__main__":
     if sys.argv[1:] in (["read"], ["read", "--canary"]):
         while True:
-            if poll(time.time_ns() - 5 * SECOND, "--canary" in sys.argv):
+            if poll("--canary" in sys.argv):
                 Path("/health/delivered").touch()
             time.sleep(30)
     elif sys.argv[1:] == ["receive"]:
