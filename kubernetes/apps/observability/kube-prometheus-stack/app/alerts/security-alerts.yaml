@@ -261,7 +261,7 @@ spec:
             } == 1)) == bool 2
         - record: media:guard_covered
           expr: |
-            max by (namespace, pod, uid, node, created_by_kind) (
+            max by (namespace, pod, uid, node, created_by_kind, created_by_name) (
               kube_pod_info{namespace="media",node!="",host_network="false",created_by_kind=~"ReplicaSet|Job"} == 1
             )
             and on (namespace, pod, uid) media:guard_running
@@ -277,13 +277,35 @@ spec:
             unless on (namespace, pod, uid) kube_pod_init_container_info{
               namespace="media",container!~"app|backup|bookstack|copy-script|dump|exportarr|gluetun|sync|uptime-kuma|vpn-exporter"
             }
+        # Use actual ReplicaSet ownership. A Job or another deployment's
+        # unready or surge replica cannot make up for missing pod inventory.
+        - record: media:guard_ready_replicas
+          expr: |
+            count by (deployment) (
+              label_replace(
+                (
+                  media:guard_covered{created_by_kind="ReplicaSet"}
+                  and on (namespace, pod, uid) (kube_pod_status_ready{namespace="media",condition="true"} == 1)
+                )
+                * on (namespace, created_by_name) group_left (owner_name)
+                max by (namespace, created_by_name, owner_name) (
+                  label_replace(
+                    kube_replicaset_owner{namespace="media",owner_kind="Deployment",owner_is_controller="true"} == 1,
+                    "created_by_name", "$1", "replicaset", "(.+)"
+                  )
+                ),
+                "deployment", "$1", "owner_name", "(.+)"
+              )
+            )
         # Keep one timer across pod replacement, simultaneous faults and moves.
         - record: media:guard_gap
           expr: |
             max(media:guard_running unless on (namespace, pod, uid) media:guard_covered)
             or
-            (sum(max by (deployment) (kube_deployment_status_replicas_available{namespace="media",deployment!="sonarr"}))
-             > (count(media:guard_covered{created_by_kind="ReplicaSet"}) or vector(0)))
+            max(
+              max by (deployment) (kube_deployment_status_replicas_available{namespace="media",deployment!="sonarr"})
+              > (media:guard_ready_replicas or max by (deployment) (0 * kube_deployment_status_replicas_available{namespace="media",deployment!="sonarr"}))
+            )
         - alert: TetragonMediaRuntimeCoverageMissing
           expr: media:guard_gap > 0
           for: 5m

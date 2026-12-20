@@ -42,15 +42,23 @@ def samples(fault):
                         "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0x3"
                         if problem == "recovered" else "0x22")
     for name in ("radarr", "prowlarr"):
-        add(f'kube_deployment_status_replicas_available{{deployment="{name}",namespace="media"}}')
+        other = fault == "partial" and name == "prowlarr"
+        add(f'kube_deployment_status_replicas_available{{deployment="{name}",namespace="media"}}',
+            "1x2 0x19" if other else "1x22")
+        if fault != "owner" or name == "prowlarr":
+            add(f'kube_replicaset_owner{{namespace="media",replicaset="{name}-abc",'
+                f'owner_kind="Deployment",owner_name="{name}",owner_is_controller="true"}}')
         for node in ("old", "new"):
             old = node == "old"
             values = "1x2 stale" if old else "_ _ _ 1x19"
-            if not old and fault == "inventory":
+            if not old and (fault == "inventory" or (fault == "partial" and not other)):
                 continue
             pod = f'namespace="media",pod="{name}-abc-{node}",uid="{name}-{node}"'
             add(f'kube_pod_status_phase{{{pod},phase="Running"}}', values)
-            add(f'kube_pod_info{{{pod},node="{node}",host_network="false",created_by_kind="ReplicaSet"}}', values)
+            if old or not other:
+                add(f'kube_pod_status_ready{{{pod},condition="true"}}', values)
+            add(f'kube_pod_info{{{pod},node="{node}",host_network="false",'
+                f'created_by_kind="ReplicaSet",created_by_name="{name}-abc"}}', values)
             if old or fault != "label":
                 add(f'kube_pod_labels{{{pod},label_app_kubernetes_io_name="{name}"}}', values)
             add(f'kube_pod_container_info{{{pod},container="app"}}', values)
@@ -70,12 +78,12 @@ def cases(rules):
             labels["pager"] = "true"
         expected.append(dict(exp_labels=labels, exp_annotations=levels[severity]["annotations"]))
     tests = []
-    for fault in (None, "empty", "inventory", "agent", "duplicate", "control", "collision", "label",
+    for fault in (None, "empty", "inventory", "partial", "owner", "agent", "duplicate", "control", "collision", "label",
                   "sidecar", "init", "media-xmrig", "media-runtime-socket", "missing-media-xmrig",
                   "missing-media-runtime-socket", "link", "security_socket_connect", "__x64_sys_execve",
                   "syscalls/sys_enter_execve", "syscalls/sys_exit_execve", "recovered"):
         checks = []
-        start = 0 if fault in ("duplicate", "media-xmrig", "media-runtime-socket") else 3
+        start = 0 if fault in ("owner", "duplicate", "media-xmrig", "media-runtime-socket") else 3
         for minute in (4, 5, 7, 8, 14, 15, 17, 18, 20):
             count = int(minute >= start + 5) + int(minute >= start + 15)
             if fault in (None, "empty") or (fault == "recovered" and minute >= 19):
@@ -83,6 +91,14 @@ def cases(rules):
             checks.append(dict(eval_time=f"{minute}m", alertname=ALERT, exp_alerts=expected[:count]))
         tests.append(dict(name=f"two media pods / {fault}", interval="1m", input_series=samples(fault),
                           alert_rule_test=checks))
+    moving = samples("link")
+    for row in moving.copy():
+        if 'uid="radarr-new"' in row["series"] or 'uid="prowlarr-new"' in row["series"]:
+            row["values"] = "_ _ _ 1x6 stale"
+            moving.append(dict(series=row["series"].replace("new", "third"),
+                               values="_ _ _ _ _ _ _ _ _ _ 1x12"))
+    tests.append(dict(name="media gap through repeated moves", interval="1m", input_series=moving,
+                      alert_rule_test=[dict(eval_time="18m", alertname=ALERT, exp_alerts=expected)]))
     # A covered Job must never compensate for a missing ReplicaSet pod.
     for fault in (None, "inventory"):
         inputs = samples(fault)

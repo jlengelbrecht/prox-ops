@@ -54,9 +54,11 @@ or launch test executables in the cluster.
 
 ## Coverage after activation
 
-One shared alert warns in Discord after a continuous five-minute gap.
-At fifteen minutes Discord and priority-1 Pushover receive the critical
-alert. The timer survives pod moves. Sonarr keeps its own socket alert.
+One shared warning fires after five minutes of continuous missing coverage
+and routes to Discord. At fifteen minutes the critical alert fires and
+routes to Discord and priority-1 Pushover. Allow for scrape, evaluation
+and Alertmanager grouping delays (default group wait of one minute).
+The timer survives pod moves. Sonarr keeps its own socket alert.
 A short Job can finish between scrapes or before the warning delay.
 Inventory includes running media pods outside the Sonarr deployment,
 so a new app or container outside the approved lists needs review.
@@ -71,7 +73,7 @@ Use these queries in Prometheus.
 - `media:guards_configured` is one when both resources declare enforcement.
   A monitoring rollback should clear the coverage signal.
 - `media:guard_gap` also compares available non-Sonarr replicas with the
-  number of covered ReplicaSet pods. Check kube-state-metrics if the gap
+  number of covered Ready pods per deployment using ReplicaSet owners. Check kube-state-metrics if the gap
   appears without an attributable pod. The existing inventory warning
   detects loss of the Sonarr deployment series.
 
