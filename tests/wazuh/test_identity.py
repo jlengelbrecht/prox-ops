@@ -103,6 +103,29 @@ class OpenBao(unittest.TestCase):
                 feed.validate(bad, NOW)
         self.assertNotEqual(rows[0]["subject"], sample("TargetSessionStarted1")["subject"])
 
+    def test_wrapped_denial(self):
+        first, last = bao_pair(error="2 errors occurred:\n\t* permission denied\n\t* invalid token\n\n")
+        record = json.loads(last[1])
+        del record["auth"]
+        for error, action in [(record["error"], "denied"), ("1 error occurred:\n\t* permission denied\n", "denied"),
+                              ("2 errors occurred:\n\t* permission denied elsewhere\n\t* invalid token", "operation_error"),
+                              ("permission denied by plugin", "operation_error")]:
+            rows, _, bad = batch([first, [last[0], json.dumps(record | dict(error=error))]])
+            self.assertEqual((bad, rows[0]["action"]), (0, action))
+            self.assertNotIn("subject", rows[0])
+
+    def test_label_rejection_reports_gap(self):
+        for key in BAO:
+            missing = BAO.copy()
+            del missing[key]
+            for invalid in (missing, BAO | {key: "wrong"}):
+                streams = [dict(stream=BAO, values=bao_pair()), dict(stream=invalid, values=bao_pair(1))]
+                with patch.object(feed, "query", side_effect=[[], [], streams]), patch.object(feed, "send") as send, \
+                        patch.object(feed.time, "time_ns", return_value=NOW+5*feed.SECOND), \
+                        patch.dict(feed.os.environ, OPENBAO_AUDIT="enabled"), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertFalse(feed.poll(KEY))
+                    send.assert_called_with([], gap="openbao")
+
     def test_no_content_and_untrusted_payload(self):
         for body in ({}, {"response": None}, {"response": {}}):
             record = {"auth": {"policy_results": {"allowed": True}}, **body}
@@ -136,9 +159,6 @@ class OpenBao(unittest.TestCase):
             self.assertFalse(rows)
             self.assertGreater(bad_count, 0)
         self.assertFalse(batch([first,last]*129)[0])
-        for key in BAO:
-            with self.assertRaises(ValueError):
-                feed.bao_batch([dict(stream=BAO | {key: "invalid"}, values=[first,last])], NOW, KEY)
         split = [dict(stream=BAO, values=[first]), dict(stream=BAO | dict(pod="openbao-1"), values=[last])]
         self.assertEqual(feed.bao_batch(split, NOW, KEY), ([], 2, 1))
         with tempfile.TemporaryDirectory() as folder:

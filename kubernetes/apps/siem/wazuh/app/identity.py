@@ -142,9 +142,12 @@ def bao_action(path, operation, record):
     login = operation == "update" and re.fullmatch(r"auth/.+/login(?:/[^/]+)?", path)
     renew = operation == "update" and path in ("auth/token/renew", "auth/token/renew-self")
     error = record.get("error")
-    denied = decision.get("allowed") is False or error == "permission denied"
     if error is not None and not isinstance(error, str):
         raise ValueError
+    # Go multierror lists each underlying error as a separate bullet.
+    wrapped = (re.match(r"^[0-9]+ errors? occurred:\s*\* ", error or "")
+               and re.search(r"(?m)^[ \t]*\* permission denied[ \t]*\r?$", error))
+    denied = decision.get("allowed") is False or error == "permission denied" or wrapped
     # Payload keys (even "error") can be user supplied. Classify the audit
     # envelope only, never interpret or forward response.data.
     if denied or error:
@@ -182,11 +185,13 @@ def bao_batch(streams, end, key):
     scanned = rejected = 0
     rows = []
     for stream in streams:
-        labels = stream["stream"]
+        labels = stream.get("stream") if isinstance(stream, dict) else None
+        if (not isinstance(labels, dict)
+                or any(labels.get(k) != "openbao" for k in ("namespace", "app", "container"))
+                or not isinstance(labels.get("pod"), str)
+                or not re.fullmatch(r"openbao-[0-9]+", labels["pod"])):
+            return [], scanned, rejected + 1
         pod = labels["pod"]
-        if (any(labels[k] != "openbao" for k in ("namespace", "app", "container"))
-                or not re.fullmatch(r"openbao-[0-9]+", pod)):
-            raise ValueError
         for stamp, line in stream["values"]:
             scanned += 1
             if scanned > BAO_LIMIT:

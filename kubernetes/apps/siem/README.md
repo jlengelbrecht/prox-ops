@@ -389,7 +389,9 @@ recovery because a manager reread can duplicate alerts.
   signal with source activity and indexed events. The heartbeat alone
   cannot detect silent upstream loss or prove indexing.
 - To stop all identity forwarding, scale the reader to zero through Flux. Preserve the journal and
-  key. Verify Wazuh readiness and fresh UniFi and Kubernetes receipt after
+  key. After two minutes at zero replicas expect a Discord warning for
+  `WazuhIdentityDeliveryFailed` and a cleared message after recovery.
+  This warning does not page. Verify Wazuh readiness and fresh UniFi and Kubernetes receipt after
   the single-pod restart. UDP during replacement can be lost. No changes
   to login, authorization, active response or threat notification routes.
 
