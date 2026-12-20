@@ -404,7 +404,7 @@ class Identity(unittest.TestCase):
             self.assertEqual(recovered.commit(valid, NOW), 0)
             self.assertTrue(path.read_bytes().endswith(b"\n"))
             recovered.publish(path.with_suffix(".prom"))
-            self.assertEqual(path.with_suffix(".prom").read_text().count("wazuh_identity_latest_seconds"), 3)
+            self.assertEqual(path.with_suffix(".prom").read_text().count("wazuh_identity_latest_seconds"), 7)
             with self.assertRaises(ValueError):
                 recovered.commit(valid, NOW + 361 * feed.SECOND)
 
@@ -478,6 +478,8 @@ class Identity(unittest.TestCase):
         pod = docs["Deployment", reader]["template"]["spec"]
         flag, = [e["value"] for e in pod["containers"][0]["env"] if e["name"] == "OPENBAO_AUDIT"]
         self.assertIn(flag, ("enabled", "disabled"))
+        self.assertEqual({e["value"] for e in pod["containers"][0]["env"] if e["name"] == "CONNECTOR_AUDIT"},
+                         {"enabled"})
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual({v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v},
                          {reader, "wazuh-identity-key"})

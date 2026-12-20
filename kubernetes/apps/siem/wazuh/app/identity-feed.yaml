@@ -131,6 +131,7 @@ spec:
           command: [python, -IB, /app/identity.py, read]
           env:
             - {name: OPENBAO_AUDIT, value: enabled}
+            - {name: CONNECTOR_AUDIT, value: enabled}
           securityContext:
             runAsUser: 1000
             runAsGroup: 1000

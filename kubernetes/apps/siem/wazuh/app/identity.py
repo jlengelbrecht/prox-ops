@@ -1,5 +1,6 @@
 """INF-01. Project fixed Loki outcomes locally and accept only pseudonymous rows."""
 import collections
+import hashlib
 import hmac
 import http.client
 import json
@@ -55,6 +56,74 @@ QUERIES = {
     "openbao": (r'{namespace="openbao",app="openbao",container="openbao"}'
                 r' |~ `"type"\s*:\s*"(request|response)"`'),
 }
+
+
+# These are metric queries. No log streams or parsed fields are requested
+# across the Loki boundary. Only a constant outcome and a minute count survive.
+MINUTE = 60 * SECOND
+CONNECT_SOURCES = {
+    "open_connector": ("mcp", "open-connector", "open-connector"),
+    "onepassword_homelab": ("mcp", "onepassword-connect", "connect-api"),
+    "onepassword_lumose": ("mcp", "onepassword-connect-lumose", "connect-api"),
+    "onepassword_eso": ("external-secrets", "onepassword-connect", "connect-api"),
+}
+RUNTIME = {
+    "action_completed", "action_failed", "action_cancelled", "action_rejected",
+    "audit_failure", "http_denied", "http_failure", "probe_ok", "probe_failed",
+}
+CONNECT = {"read_ok", "write_ok", "access_denied", "request_failed", "probe_ok", "probe_failed"}
+
+# Match the pinned runtime's structured outcomes. Neither an action name
+# nor a caller-provided error string is evidence of an approval decision.
+RUNTIME_PIPE = r'''
+|~ `"msg"\s*:\s*"(action run (completed|failed|cancelled|rejected)|run audit (persistence|retention) failed|runtime request completed)"`
+| json inf_kind="msg", inf_ok="ok", inf_saved="auditPersisted", inf_path="path", inf_status="status", inf_cancelled="cancelled", inf_method="method"
+| label_format inf_result=`{{if .__error__}}unknown
+{{- else if eq .inf_kind "runtime request completed"}}
+  {{- if eq .inf_path "/health"}}
+    {{- if and (eq .inf_method "GET") (eq .inf_status "200") (eq .inf_cancelled "false")}}probe_ok
+    {{- else}}probe_failed{{end}}
+  {{- else if eq .inf_status "401" "403"}}http_denied
+  {{- else if hasPrefix "5" .inf_status}}http_failure
+  {{- else}}skip{{end}}
+{{- else if eq .inf_kind "run audit persistence failed" "run audit retention failed"}}audit_failure
+{{- else if eq .inf_kind "action run rejected"}}action_rejected
+{{- else if not (eq .inf_saved "true" "false")}}unknown
+{{- else if and (eq .inf_kind "action run completed") (eq .inf_ok "true")}}action_completed
+{{- else if and (eq .inf_kind "action run failed") (eq .inf_ok "false")}}action_failed
+{{- else if and (eq .inf_kind "action run cancelled") (eq .inf_ok "false")}}action_cancelled
+{{- else}}unknown{{end}}`
+'''
+
+# Match the whole completion string. Capture the verb, fixed route family
+# and status only. A path, query or status phrase is never an output label.
+CONNECT_PIPE = r'''
+|= " completed ("
+| json inf_message="log_message"
+| line_format `{{.inf_message}}`
+| regexp `^\S+ (?P<inf_method>GET|POST|PUT|PATCH|DELETE) (?:(?P<inf_probe>/heartbeat|/health)|/v1/\S*) completed \((?P<inf_status>[1-5][0-9]{2}): [a-zA-Z0-9 .'-]+\) in [0-9.]+(s|ms|µs|ns)$`
+| label_format inf_result=`{{if or .__error__ (not .inf_status)}}unknown
+{{- else if .inf_probe}}
+  {{- if and (eq .inf_method "GET") (eq .inf_status "200")}}probe_ok
+  {{- else}}probe_failed{{end}}
+{{- else if eq .inf_status "401" "403"}}access_denied
+{{- else if not (hasPrefix "2" .inf_status)}}request_failed
+{{- else if eq .inf_method "GET"}}read_ok
+{{- else}}write_ok{{end}}`
+'''
+
+
+def connector_query(source):
+    namespace, app, container = CONNECT_SOURCES[source]
+    selector = (f'{{namespace="{namespace}",app="{app}",container="{container}",'
+                f'pod=~"{app}{POD_SUFFIX}"}}')
+    pipe = RUNTIME_PIPE if source == "open_connector" else CONNECT_PIPE
+    # The fixed unknown bucket makes unsupported structured outcomes visible.
+    return ("sum by (inf_result) (count_over_time(" + selector + " | keep namespace, app, pod, container " + pipe +
+            ' | inf_result != "skip" | drop __error__, __error_details__ | keep inf_result [1m]))')
+
+
+QUERIES.update({source: connector_query(source) for source in CONNECT_SOURCES})
 
 
 def unique(pairs):
@@ -421,12 +490,64 @@ def project(source, labels, stamp, line, key):
     return row
 
 
+def bucket_id(source, action, stamp):
+    # No source material, count, secret or external identifier in this key.
+    return hashlib.sha256(f"inf01/bucket/{source}/{action}/{stamp}".encode()).hexdigest()
+
+
+def bucket_end(end):
+    # Allow at least 30 seconds for ingestion before reading a closed minute.
+    return (end - 30 * SECOND) // MINUTE * MINUTE
+
+
+def connector_batch(source, matrix, end):
+    """One immutable sample per source, outcome and closed UTC minute."""
+    until = bucket_end(end)
+    rows, seen = [], set()
+    healthy = False
+    rejected = 0
+    if not isinstance(matrix, list):
+        raise ValueError
+    for series in matrix:
+        metric = series["metric"]
+        if not isinstance(metric, dict) or metric.keys() != {"inf_result"}:
+            raise ValueError
+        action = metric["inf_result"]
+        if action == "unknown":
+            rejected += 1
+            continue
+        for seconds, count in series["values"]:
+            if type(seconds) is not int or not until - 3 * MINUTE <= seconds * SECOND <= until:
+                raise ValueError
+            stamp = str(seconds * SECOND)
+            row = dict(source=source, action=action, observed_ns=stamp, minute_count=count,
+                       event=bucket_id(source, action, stamp))
+            validate(row, end)
+            if row["event"] in seen:
+                raise ValueError
+            seen.add(row["event"])
+            if action == "probe_ok":
+                healthy = True
+                if seconds % 300:
+                    continue  # One successful probe bucket every five minutes.
+            rows.append(row)
+    return rows, len(seen), rejected + int(not healthy)
+
+
 def validate(row, now):
     if not isinstance(row, dict) or not all(type(v) is str for v in row.values()):
         raise ValueError
     source, action = row["source"], row["action"]
     fields = {"source", "action", "observed_ns", "event"}
-    if source == "authentik" and action in AUTHENTIK_ACTIONS:
+    if source in CONNECT_SOURCES:
+        fields.add("minute_count")
+        stamp = row["observed_ns"]
+        if (action not in (RUNTIME if source == "open_connector" else CONNECT)
+                or not re.fullmatch("[1-9][0-9]{0,5}", row["minute_count"])
+                or not re.fullmatch("[0-9]{19}", stamp) or int(stamp) % MINUTE
+                or row["event"] != bucket_id(source, action, stamp)):
+            raise ValueError
+    elif source == "authentik" and action in AUTHENTIK_ACTIONS:
         if action != "login_failed" and "subject" in row:
             fields.add("subject")
     elif source == "openbao" and action == MISSED:
@@ -459,8 +580,14 @@ def context(server):
 
 def query(source, end, *, window=WINDOW):
     lookback, limit = (window + GRACE, BAO_LIMIT) if source == "openbao" else (WINDOW, LIMIT)
-    params = urlencode(dict(query=QUERIES[source], start=end-lookback, end=end, direction="forward", limit=limit+1))
-    conn = http.client.HTTPConnection("loki.observability.svc", 3100, timeout=10)
+    if source in CONNECT_SOURCES:
+        until = bucket_end(end)
+        params = urlencode(dict(query=QUERIES[source], start=until-3*MINUTE, end=until, step=60))
+        kind, timeout = "matrix", 4
+    else:
+        params = urlencode(dict(query=QUERIES[source], start=end-lookback, end=end, direction="forward", limit=limit+1))
+        kind, timeout = "streams", 10
+    conn = http.client.HTTPConnection("loki.observability.svc", 3100, timeout=timeout)
     try:
         conn.request("GET", "/loki/api/v1/query_range?" + params, headers={"X-Scope-OrgID": "1"})
         response = conn.getresponse()
@@ -468,7 +595,7 @@ def query(source, end, *, window=WINDOW):
         if response.status != 200 or len(body) > 1024 * 1024:
             raise ValueError
         result = json.loads(body, object_pairs_hook=unique)
-        if result["status"] != "success" or result.get("warnings") or result["data"]["resultType"] != "streams":
+        if result["status"] != "success" or result.get("warnings") or result["data"]["resultType"] != kind:
             raise ValueError
         return result["data"]["result"]
     finally:
@@ -495,10 +622,14 @@ def poll(key):
     for source in QUERIES:
         if source == "openbao" and os.environ.get("OPENBAO_AUDIT") != "enabled":
             continue
+        if source in CONNECT_SOURCES and os.environ.get("CONNECTOR_AUDIT") != "enabled":
+            continue
         end = time.time_ns() - 5 * SECOND
         try:
             streams = query(source, end)
-            if source == "openbao":
+            if source in CONNECT_SOURCES:
+                batch, scanned, rejected = connector_batch(source, streams, end)
+            elif source == "openbao":
                 batch, scanned, rejected = bao_batch(streams, end, key)
             else:
                 batch = []
