@@ -54,6 +54,7 @@ tp add /observe.yaml
 [ "$(count monitor_notify_enforcer)" = 3 ]
 [ "$(count notify_enforcer)" = 0 ]
 echo LAB monitor
+if [ -f /pilot.yaml ]; then /pilot deny; fi
 if [ -f /observer.yaml ]; then echo "LAB observed $(count post detect-cryptominers)"; fi
 tp set-mode "$guard" enforce
 /probe deny

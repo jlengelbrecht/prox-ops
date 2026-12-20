@@ -30,6 +30,7 @@ trial /control allow
 [ "$(count monitor_override)" = 2 ]
 [ "$(count override)" = 0 ]
 echo LAB monitor
+if [ -f /pilot.yaml ]; then trial /pilot deny; fi
 tp set-mode "$guard" enforce
 trial /probe deny
 trial /control allow
