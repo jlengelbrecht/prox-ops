@@ -23,6 +23,8 @@ def samples(fault=None):
         add(f'kube_tetragon_policy_info{{policy_namespace="media",policy="sonarr-runtime-socket",'
             f'policy_mode="{mode}",selector_name="sonarr",selector_instance="sonarr",'
             f'selector_controller="{controller}"}}')
+    if fault == "duplicate":
+        add('kube_tetragon_policy_info{policy_namespace="other",policy="sonarr-runtime-socket"}')
     # Move between two workers at minute 3. The old worker keeps its probe.
     add('kube_deployment_spec_replicas{namespace="media",deployment="sonarr"}')
     add('kube_deployment_status_replicas_available{namespace="media",deployment="sonarr"}')
@@ -53,6 +55,10 @@ def samples(fault=None):
             amount = "0x19 1x5"
         name = POLICY.replace('socket"', 'socket-preview"') if problem == "preview" else POLICY
         add(f'tetragon_tracingpolicy_kernel_memory_bytes{{{name},node="{node}",policy_namespace="media"}}', amount)
+        # A foreign hook has identical labels even if the media hook is absent.
+        if problem in ("foreign", "cluster"):
+            suffix = ',policy_namespace="other"' if problem == "foreign" else ""
+            add(f'tetragon_tracingpolicy_kernel_memory_bytes{{{POLICY},node="{node}"{suffix}}}')
         for kind in ("link", "prog"):
             if problem != kind:
                 add(f'tetragon_missed_{kind}_probes_total{{{HOOK},node="{node}"}}', "0x25")
@@ -75,10 +81,10 @@ def run():
     tests = []
     for fault in (None, "inventory", "maps", "link", "prog", "control", "app", "exportarr",
                   "down", "recovery", "preview", "phase", "monitor", "policy-selector",
-                  "policy-missing", "labels", "labels-missing"):
+                  "policy-missing", "labels", "labels-missing", "duplicate", "foreign", "cluster"):
         checks = []
         for minute, count in ((2, 0), (7, 0), (8, 1), (17, 1), (18, 2), (21, 2)):
-            if fault in ("monitor", "policy-selector", "policy-missing"):
+            if fault in ("monitor", "policy-selector", "policy-missing", "duplicate"):
                 count = int(minute >= 5) + int(minute >= 15)
             if fault in (None, "phase") or (fault == "recovery" and minute >= 20):
                 count = 0

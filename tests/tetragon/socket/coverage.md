@@ -26,6 +26,11 @@ source confirms the in-kernel mode or every selector and action. A rollback
 to monitor intentionally reports a gap. If reverting the metrics integration,
 revert the dependent queries together.
 
+Hook counters lack a policy namespace. Another policy with the same name
+in namespaced inventory or a conflicting kernel allocation on the worker
+makes attachment ambiguous and triggers the same coverage check. Keep the
+guard name unique across the cluster.
+
 On a gap check the current Sonarr ReplicaSet and containers, the live
 `media/sonarr-runtime-socket` policy, Flux, node labels, and Tetragon
 scrapes on the new worker. Confirm the reviewed mode, selectors and hook
