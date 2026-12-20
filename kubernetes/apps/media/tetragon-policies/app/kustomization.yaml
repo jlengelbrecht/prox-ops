@@ -7,7 +7,6 @@ resources:
   - detect-cryptominers.yaml
   - sonarr-xmrig.yaml
   - sonarr-runtime-socket.yaml
-  - sonarr-runtime-socket-preview.yaml
   - fileflows-privilege-monitor.yaml
   # file-access removed - K8s-critical paths covered by cluster-wide policies
   # (/etc/passwd, /etc/shadow removed as low-value in Talos containers)
