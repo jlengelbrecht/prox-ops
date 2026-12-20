@@ -43,8 +43,13 @@ spec:
     # Track completed VolSync runs across namespaces. The chart also grants
     # CRD list/watch for discovery when custom resource state is enabled.
     kube-state-metrics:
+      metricLabelsAllowlist:
+        - "pods=[app.kubernetes.io/name,app.kubernetes.io/instance,app.kubernetes.io/controller]"
       rbac:
         extraRules:
+          - apiGroups: ["cilium.io"]
+            resources: ["tracingpoliciesnamespaced"]
+            verbs: ["list", "watch"]
           - apiGroups: ["volsync.backube"]
             resources: ["replicationsources"]
             verbs: ["list", "watch"]
@@ -54,6 +59,28 @@ spec:
           kind: CustomResourceStateMetrics
           spec:
             resources:
+              # Declared mode and workload labels. Agent attachment is measured separately.
+              - groupVersionKind:
+                  group: cilium.io
+                  version: v1alpha1
+                  kind: TracingPolicyNamespaced
+                resourcePlural: tracingpoliciesnamespaced
+                metricNamePrefix: kube_tetragon
+                labelsFromPath:
+                  policy_mode: [spec, options, "[name=policy-mode]", value]
+                  selector_name: [spec, podSelector, matchLabels, app.kubernetes.io/name]
+                  selector_instance: [spec, podSelector, matchLabels, app.kubernetes.io/instance]
+                  selector_controller: [spec, podSelector, matchLabels, app.kubernetes.io/controller]
+                metrics:
+                  - name: policy_info
+                    help: Configured namespaced Tetragon policy mode and application selectors.
+                    each:
+                      type: Info
+                      info:
+                        path: [metadata]
+                        labelsFromPath:
+                          policy_namespace: [namespace]
+                          policy: [name]
               - groupVersionKind:
                   group: volsync.backube
                   version: v1alpha1
