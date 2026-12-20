@@ -181,6 +181,9 @@ spec:
   jobTemplate:
     spec:
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: tautulli-newsletter-sync
         spec:
           serviceAccountName: tautulli-newsletter-sync
           restartPolicy: OnFailure
