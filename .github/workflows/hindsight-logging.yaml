@@ -8,6 +8,9 @@ on:
       - .github/workflows/hindsight-logging.yaml
       - tests/hindsight-observability/test_alloy_native.py
       - tests/hindsight-observability/test_alloy_audit.py
+      - tests/hindsight-observability/test_alloy_loki_ingress.py
+      - kubernetes/apps/observability/loki/app/ingress.yaml
+      - kubernetes/apps/observability/loki/app/kustomization.yaml
       - kubernetes/apps/observability/loki/app/alloy-audit-helmrelease.yaml
       - kubernetes/apps/ai/hermes-hindsight/app/hindsight.yaml
       - kubernetes/apps/observability/loki/app/alloy-helmrelease.yaml

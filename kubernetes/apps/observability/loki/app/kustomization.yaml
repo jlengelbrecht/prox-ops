@@ -13,4 +13,5 @@ resources:
   - ./alloy-rbac.yaml
   - ./audit-networkpolicy.yaml
   - ./upgrade-snapshots.yaml
+  - ./ingress.yaml
   - ./ingress-check.yaml
