@@ -150,7 +150,20 @@ jobs:
           tar -xzf "$work/kustomize.tar.gz" -C "$work" kustomize
           python3 -m venv "$work/venv"
           "$work/venv/bin/pip" install PyYAML==6.0.3
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_audit.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_krt.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_identity.py -v
+          # Exercise the connector queries against synthetic logs via stdin only.
+          curl -fsSL -o "$work/logcli.zip" https://github.com/grafana/loki/releases/download/v3.7.8/logcli-linux-amd64.zip
+          echo "44b790601963193df9cc496f0c8d6782e5d28c90754ca7a697e3f5683dad2588  $work/logcli.zip" | sha256sum -c
+          unzip -p "$work/logcli.zip" logcli-linux-amd64 > "$work/logcli"
+          chmod 700 "$work/logcli"
+          LOGCLI="$work/logcli" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_connect.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_counts.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_daily.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_pilot.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_backup.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_restore.py -v
 
       - name: Test the diff comment builder
         run: python3 -m unittest discover -s tests/flate -p 'test*.py'

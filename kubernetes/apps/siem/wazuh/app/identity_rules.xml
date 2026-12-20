@@ -1,0 +1,361 @@
+<group name="identity_access,">
+  <rule id="100500" level="0">
+    <decoded_as>json</decoded_as>
+    <location type="pcre2">^/identity/events[.]json$</location>
+    <field name="identity.event" type="pcre2">^[a-f0-9]{64}$</field>
+    <field name="identity.observed_ns" type="pcre2">^[0-9]{19}$</field>
+    <description>Selected identity audit outcome</description>
+  </rule>
+  <rule id="100501" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^authentik$</field>
+    <field name="identity.action" type="pcre2">^login$</field>
+    <options>no_full_log</options>
+    <description>Authentik login</description>
+    <group>authentik,</group>
+  </rule>
+  <rule id="100502" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^authentik$</field>
+    <field name="identity.action" type="pcre2">^login_failed$</field>
+    <options>no_full_log</options>
+    <description>Authentik login failed</description>
+    <group>authentik,</group>
+  </rule>
+  <rule id="100503" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^authentik$</field>
+    <field name="identity.action" type="pcre2">^logout$</field>
+    <options>no_full_log</options>
+    <description>Authentik logout</description>
+    <group>authentik,</group>
+  </rule>
+  <rule id="100510" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^authenticated$</field>
+    <options>no_full_log</options>
+    <description>Warpgate authentication succeeded</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100511" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^authentication_failed$</field>
+    <options>no_full_log</options>
+    <description>Warpgate authentication failed</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100512" level="4">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^requested$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval requested</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100513" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^approved$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval granted</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100514" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^rejected$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval rejected</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100515" level="4">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^timed_out$</field>
+    <options>no_full_log</options>
+    <description>Warpgate session approval timed out</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100516" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^started$</field>
+    <options>no_full_log</options>
+    <description>Warpgate target session started</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100517" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^ended$</field>
+    <options>no_full_log</options>
+    <description>Warpgate target session ended</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100518" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^access_granted$</field>
+    <options>no_full_log</options>
+    <description>Warpgate access role granted</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100519" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^access_revoked$</field>
+    <options>no_full_log</options>
+    <description>Warpgate access role revoked</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100520" level="8">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^admin_granted$</field>
+    <options>no_full_log</options>
+    <description>Warpgate administrative role granted</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100521" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^warpgate$</field>
+    <field name="identity.action" type="pcre2">^admin_revoked$</field>
+    <options>no_full_log</options>
+    <description>Warpgate administrative role revoked</description>
+    <group>warpgate,</group>
+  </rule>
+  <rule id="100530" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^login_issued$</field>
+    <options>no_full_log</options>
+    <description>OpenBao login issued a token</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100531" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^login_error$</field>
+    <options>no_full_log</options>
+    <description>OpenBao login error</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100532" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^renew_issued$</field>
+    <options>no_full_log</options>
+    <description>OpenBao token renewal returned a token</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100533" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^renew_error$</field>
+    <options>no_full_log</options>
+    <description>OpenBao token renewal error</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100534" level="7">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^denied$</field>
+    <options>no_full_log</options>
+    <description>OpenBao access denied</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100535" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^operation_error$</field>
+    <options>no_full_log</options>
+    <description>OpenBao operation error</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100536" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^revoke_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao token revocation response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100537" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^admin_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao administrative write response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100538" level="4">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^write_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao write response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100539" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^read_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao read or list response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100540" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^other_response$</field>
+    <options>no_full_log</options>
+    <description>OpenBao other operation response</description>
+    <group>openbao,</group>
+  </rule>
+  <rule id="100541" level="9">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^openbao$</field>
+    <field name="identity.action" type="pcre2">^warpgate_recovery_missed$</field>
+    <field name="identity.reference" type="pcre2">^[0-9a-f]{64}$</field>
+    <options>no_full_log</options>
+    <description>Warpgate OpenBao renewal error without a matching login within two minutes</description>
+    <group>openbao,warpgate_recovery,</group>
+  </rule>
+  <rule id="100550" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^action_completed$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector actions completed in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100551" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^action_failed$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector actions failed in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100552" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^action_cancelled$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector actions cancelled in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100553" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^action_rejected$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector unknown actions rejected in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100554" level="8">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^audit_failure$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector audit persistence or retention failures in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100555" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^http_denied$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector HTTP 401 or 403 responses in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100556" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^http_failure$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector HTTP server failures in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100557" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^probe_ok$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector successful health probes in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100558" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^open_connector$</field>
+    <field name="identity.action" type="pcre2">^probe_failed$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>Open Connector unsuccessful health probes in one minute</description>
+    <group>open_connector,</group>
+  </rule>
+  <rule id="100560" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^onepassword_(?:homelab|lumose|eso)$</field>
+    <field name="identity.action" type="pcre2">^read_ok$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>1Password Connect successful API GET responses in one minute</description>
+    <group>onepassword_connect,</group>
+  </rule>
+  <rule id="100561" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^onepassword_(?:homelab|lumose|eso)$</field>
+    <field name="identity.action" type="pcre2">^write_ok$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>1Password Connect successful API mutation responses in one minute</description>
+    <group>onepassword_connect,</group>
+  </rule>
+  <rule id="100562" level="7">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^onepassword_(?:homelab|lumose|eso)$</field>
+    <field name="identity.action" type="pcre2">^access_denied$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>1Password Connect API 401 or 403 responses in one minute</description>
+    <group>onepassword_connect,</group>
+  </rule>
+  <rule id="100563" level="5">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^onepassword_(?:homelab|lumose|eso)$</field>
+    <field name="identity.action" type="pcre2">^request_failed$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>1Password Connect other unsuccessful API responses in one minute</description>
+    <group>onepassword_connect,</group>
+  </rule>
+  <rule id="100564" level="3">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^onepassword_(?:homelab|lumose|eso)$</field>
+    <field name="identity.action" type="pcre2">^probe_ok$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>1Password Connect successful health probes in one minute</description>
+    <group>onepassword_connect,</group>
+  </rule>
+  <rule id="100565" level="6">
+    <if_sid>100500</if_sid>
+    <field name="identity.source" type="pcre2">^onepassword_(?:homelab|lumose|eso)$</field>
+    <field name="identity.action" type="pcre2">^probe_failed$</field>
+    <field name="identity.minute_count" type="pcre2">^[1-9][0-9]{0,5}$</field>
+    <options>no_full_log</options>
+    <description>1Password Connect unsuccessful health probes in one minute</description>
+    <group>onepassword_connect,</group>
+  </rule>
+</group>

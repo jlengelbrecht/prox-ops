@@ -3,20 +3,118 @@
     <decoded_as>json</decoded_as>
     <location type="pcre2">^/feed/kubernetes-audit[.]json$</location>
     <field name="auditID" type="pcre2">^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$</field>
-    <field name="stage" type="pcre2">^ResponseComplete$</field>
-    <description>Kubernetes completed API request</description>
+    <field name="stage" type="pcre2">^(ResponseComplete|ResponseStarted)$</field>
+    <description>Kubernetes API request evidence</description>
   </rule>
   <rule id="100101" level="5">
     <if_sid>100100</if_sid>
+    <field name="stage" type="pcre2">^ResponseComplete$</field>
     <field name="code" type="pcre2">^(401|403)$</field>
     <description>Kubernetes API request denied</description>
   </rule>
   <rule id="100102" level="8">
     <if_sid>100100</if_sid>
+    <field name="stage" type="pcre2">^ResponseComplete$</field>
     <field name="code" type="pcre2">^2[0-9]{2}$</field>
     <field name="apiGroup" type="pcre2">^rbac\.authorization\.k8s\.io$</field>
     <field name="resource" type="pcre2">^clusterrolebindings$</field>
     <field name="verb" type="pcre2">^(create|update|patch|delete|deletecollection)$</field>
     <description>Kubernetes accepted a ClusterRoleBinding mutation request</description>
+  </rule>
+  <rule id="100110" level="6">
+    <if_sid>100100</if_sid>
+    <field name="signal" type="pcre2">^access$</field>
+    <options>no_full_log</options>
+    <description>Kubernetes pod exec, attach or port forwarding request accepted</description>
+  </rule>
+  <rule id="100111" level="8">
+    <if_sid>100100</if_sid>
+    <field name="signal" type="pcre2">^pod$</field>
+    <options>no_full_log</options>
+    <description>Pod Security audit violation or ephemeral container operation accepted</description>
+  </rule>
+  <rule id="100112" level="7">
+    <if_sid>100100</if_sid>
+    <field name="signal" type="pcre2">^rbac$</field>
+    <options>no_full_log</options>
+    <description>Kubernetes role or namespaced binding mutation request accepted</description>
+  </rule>
+  <rule id="100130" level="3">
+    <if_sid>100112</if_sid>
+    <field name="baseline" type="pcre2">^reconcile$</field>
+    <options>no_full_log</options>
+    <description>Flux Operator dry-run patch matched a known RBAC target</description>
+    <group>kubernetes_routine,</group>
+  </rule>
+  <rule id="100113" level="6">
+    <if_sid>100100</if_sid>
+    <field name="signal" type="pcre2">^sensitive$</field>
+    <options>no_full_log</options>
+    <description>Kubernetes sensitive read or service account token request accepted</description>
+  </rule>
+  <rule id="100131" level="3">
+    <if_sid>100113</if_sid>
+    <field name="baseline" type="pcre2">^(?:token|watch|config|storage)$</field>
+    <options>no_full_log</options>
+    <description>Sensitive API request matched a known controller pattern</description>
+    <group>kubernetes_routine,</group>
+  </rule>
+  <rule id="100114" level="6">
+    <if_sid>100100</if_sid>
+    <field name="signal" type="pcre2">^gitops$</field>
+    <options>no_full_log</options>
+    <description>Flux reconciliation resource mutation request accepted</description>
+  </rule>
+  <rule id="100115" level="8">
+    <if_sid>100100</if_sid>
+    <field name="signal" type="pcre2">^proxy$</field>
+    <options>no_full_log</options>
+    <description>Kubernetes node proxy request accepted</description>
+  </rule>
+</group>
+
+<group name="kubernetes_audit,kubernetes_review,">
+  <rule id="100120" level="0">
+    <decoded_as>json</decoded_as>
+    <location type="pcre2">^/feed/kubernetes-audit[.]json$</location>
+    <field name="reviewKind" type="pcre2">^(rbac_access|access_sensitive|denied_access|gitops_rbac|runtime)$</field>
+    <description>Kubernetes review context</description>
+  </rule>
+  <rule id="100121" level="6">
+    <if_sid>100120</if_sid>
+    <field name="reviewKind" type="pcre2">^rbac_access$</field>
+    <options>no_full_log</options>
+    <description>Review role or binding request followed by interactive pod access</description>
+  </rule>
+  <rule id="100122" level="6">
+    <if_sid>100120</if_sid>
+    <field name="reviewKind" type="pcre2">^access_sensitive$</field>
+    <options>no_full_log</options>
+    <description>Review interactive pod access followed by sensitive access</description>
+  </rule>
+  <rule id="100123" level="6">
+    <if_sid>100120</if_sid>
+    <field name="reviewKind" type="pcre2">^denied_access$</field>
+    <options>no_full_log</options>
+    <description>Review forbidden pod operation followed by accepted access to the same subresource type</description>
+  </rule>
+  <rule id="100132" level="3">
+    <if_sid>100123</if_sid>
+    <field name="baseline" type="pcre2">^possible_retry$</field>
+    <options>no_full_log</options>
+    <description>Possible scheduled newsletter exec transport retry after denial</description>
+    <group>kubernetes_routine,</group>
+  </rule>
+  <rule id="100124" level="6">
+    <if_sid>100120</if_sid>
+    <field name="reviewKind" type="pcre2">^gitops_rbac$</field>
+    <options>no_full_log</options>
+    <description>Review Flux resource mutation request followed by an RBAC request</description>
+  </rule>
+  <rule id="100125" level="6">
+    <if_sid>100120</if_sid>
+    <field name="reviewKind" type="pcre2">^runtime$</field>
+    <options>no_full_log</options>
+    <description>Review Tetragon observation near pod activity in media, identity unverified</description>
   </rule>
 </group>

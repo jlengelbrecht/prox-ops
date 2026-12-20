@@ -1,0 +1,13 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: wazuh-restore-drill
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: wazuh-restore-drill
+  ingressDeny:
+    - fromEntities: [all]
+  egressDeny:
+    - toEntities: [all]

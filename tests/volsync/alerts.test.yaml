@@ -1,0 +1,118 @@
+---
+# Copy this file to a temporary directory alongside rules.yaml (the .spec
+# of volsync-alerts.yaml). Run promtool test rules alerts.test.yaml there.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: two and four intervals since success, duplicate scrapes, recovery
+    interval: 1m
+    input_series:
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="siem",backup="wazuh-manager-backup",schedule="0 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="siem",backup="wazuh-manager-backup",schedule="0 */6 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="siem",backup="wazuh-snapshots",schedule="0 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="siem",backup="wazuh-snapshots",schedule="0 */6 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="access",backup="warpgate",schedule="0 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="access",backup="warpgate",schedule="0 */6 * * *"}'
+        values: '60x1441 86520x8'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="access",backup="warpgate",schedule="0 */6 * * *",pod="old"}'
+        values: '0x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '0+60x1450'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 12h
+        exp_samples: []
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",severity="warning",namespace="access",backup="warpgate",pager="",alertstate="firing"})
+        eval_time: 12h1m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",severity="critical",namespace="access",backup="warpgate",pager="true",alertstate="firing"})
+        eval_time: 24h1m
+        exp_samples: [{labels: "{}", value: 1}]
+      # Alertmanager inhibits this warning while the page is firing.
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",severity="warning",alertstate="firing"})
+        eval_time: 24h1m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 24h2m
+        exp_samples: []
+
+  - name: never succeeded, source missing, unknown schedule, component default
+    interval: 1m
+    input_series:
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '60x125'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '0x125'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="example",backup="daily",schedule="0 3 * * *"}'
+        values: '0x125'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="example",backup="other",schedule="0 4 * * *"}'
+        values: '0x125'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="VolSyncBackupMetricsMissing",namespace="access",alertstate="firing"})
+        eval_time: 11m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupScheduleUnknown",backup="other",alertstate="firing"})
+        eval_time: 6m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",namespace="volsync-test",alertstate="firing"})
+        eval_time: 61m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",pager="true",alertstate="firing"})
+        eval_time: 121m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: volsync:backup_age_intervals{backup="daily"}
+        eval_time: 120m
+        exp_samples:
+          - labels: 'volsync:backup_age_intervals{backup_namespace="example",backup="daily",schedule="0 3 * * *"}'
+            value: 0.08333333333333333
+  - name: missing exporter
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="VolSyncBackupMetricsMissing",alertstate="firing"})
+        eval_time: 11m
+        exp_samples: [{labels: "{}", value: 4}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",alertstate="firing",pager="true"})
+        eval_time: 2h
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",alertstate="firing",pager="true"})
+        eval_time: 24h
+        exp_samples: [{labels: "{}", value: 4}]
+
+  - name: an overdue source disappears, still pages, then returns with a new success
+    interval: 1m
+    input_series:
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '0x75 stale _x53 0x5'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '60x75 stale _x53 7800x5'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",namespace="volsync-test",alertstate="firing"})
+        eval_time: 80m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",pager="true",alertstate="firing"})
+        eval_time: 121m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: ALERTS{namespace="volsync-test",alertstate="firing"}
+        eval_time: 132m
+        exp_samples: []
+
+  - name: recreation cannot clear the last success until a new backup succeeds
+    interval: 1m
+    input_series:
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '0x75 stale _x23 6000x40'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="volsync-test",backup="volsync-test",schedule="0,30 * * * *"}'
+        values: '60x75 stale _x23 0x25 7560x14'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",pager="true",alertstate="firing"})
+        eval_time: 121m
+        exp_samples: [{labels: "{}", value: 1}]
+      - expr: ALERTS{namespace="volsync-test",alertstate="firing"}
+        eval_time: 129m
+        exp_samples: []

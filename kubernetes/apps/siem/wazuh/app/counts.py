@@ -3,9 +3,10 @@ import base64
 import http.client
 import json
 import ssl
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Thread
 
 RULES = ("100101", "100102")
 WINDOWS = ("now-5m", "now-15m", "now-30m", "now-1h", "now-6h", "now-12h", "now-24h")
@@ -17,10 +18,14 @@ def query(body):
     if (body.get("size") != 0 or period["gte"] not in WINDOWS or period.get("lte") != "now"
             or body["aggs"]["by_rule"]["terms"]["size"] < 2):
         raise ValueError
+    return fixed_query(period["gte"])
+
+
+def fixed_query(start):
     return {
         "size": 0, "track_total_hits": True, "timeout": "4s",
         "query": {"bool": {"filter": [
-            {"range": {"timestamp": {"gte": period["gte"], "lte": "now"}}},
+            {"range": {"timestamp": {"gte": start, "lte": "now"}}},
             {"terms": {"rule.id": list(RULES)}},
         ]}},
         "aggs": {"by_rule": {"terms": {"field": "rule.id", "size": 2}}},
@@ -51,7 +56,7 @@ def counts(source):
                 {"key": key, "doc_count": n} for key, n in result.items()]}}}
 
 
-def search(request):
+def _search(request):
     token = base64.b64encode(b"mcp_audit_counts:" + Path("/run/counts/password").read_bytes()).decode()
     client = http.client.HTTPSConnection("127.0.0.1", 9200, timeout=6,
                                          context=ssl.create_default_context(cafile="/tls/ca.crt"))
@@ -61,9 +66,46 @@ def search(request):
         response = client.getresponse()
         if response.status != 200:
             raise ValueError
-        return counts(json.loads(response.read(65536)))
+        data = response.read(65537)
+        if len(data) > 65536:
+            raise ValueError
+        return json.loads(data)
     finally:
         client.close()
+
+
+def search(request):
+    return counts(_search(request))
+
+
+def index_metrics():
+    # This fixed local query is never available through the MCP handler.
+    request = fixed_query("now-24h")
+    request["aggs"]["by_rule"]["aggs"] = {"latest": {"max": {"field": "timestamp"}}}
+    source = _search(request)
+    counts(source)  # Require complete shards, exact totals and only the two expected rules.
+    now = int(time.time())
+    latest = dict.fromkeys(RULES, 0)
+    for bucket in source["aggregations"]["by_rule"]["buckets"]:
+        millis = bucket["latest"]["value"]
+        if type(millis) not in (int, float) or not (now - 86460 <= millis / 1000 <= now + 30):
+            raise ValueError
+        latest[bucket["key"]] = int(millis / 1000)
+    return "".join(f'wazuh_audit_index_timestamp_seconds{{signal="{rule}"}} {stamp}\n'
+                   for rule, stamp in latest.items()) + f"wazuh_audit_index_success_timestamp_seconds {now}\n"
+
+
+def monitor():
+    target = Path("/indexed/indexed.prom")
+    temp = target.with_suffix(".tmp")
+    while True:
+        try:
+            temp.write_text(index_metrics())
+            temp.replace(target)
+        except Exception:
+            # Preserve last success on failure and never log a response or exception text.
+            print("audit index metrics unavailable", flush=True)
+        time.sleep(60)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -130,4 +172,5 @@ if __name__ == "__main__":
         server.context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile="/tls/ca.crt")
         server.context.verify_mode = ssl.CERT_REQUIRED
         server.context.load_cert_chain("/tls/tls.crt", "/tls/tls.key")
+        Thread(target=monitor, daemon=True).start()
         server.serve_forever()

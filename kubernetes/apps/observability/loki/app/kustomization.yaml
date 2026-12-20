@@ -9,6 +9,9 @@ resources:
   - ./alloy-helmrelease.yaml
   - ./alloy-audit-helmrelease.yaml
   - ./audit-alerts.yaml
+  - ./exposure-alerts.yaml
   - ./alloy-rbac.yaml
   - ./audit-networkpolicy.yaml
   - ./upgrade-snapshots.yaml
+  - ./ingress.yaml
+  - ./ingress-check.yaml

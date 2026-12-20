@@ -182,3 +182,35 @@ tests:
             exp_annotations:
               summary: Privilege utility executed in media
               description: Review sudo or su activity for demo and correlate with expected startup tasks.
+
+  - name: failed exports without policy hits, idle peers and resumed Alloy delivery
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_condition{condition="Ready",status="true",node="a"}'
+        values: '1x16'
+      - series: 'up{job="tetragon",node="a"}'
+        values: '1x16'
+      - series: 'tetragon_events_exported_total{job="tetragon",node="a"}'
+        values: '0x7 1+1x8'
+      - series: 'tetragon_events_export_failed_total{job="tetragon",node="a"}'
+        values: '0+1x7 7x8'
+      - series: 'loki_process_custom_tetragon_events_total{node_name="a"}'
+        values: '0x7 1+1x8'
+      - series: 'kube_node_status_condition{condition="Ready",status="true",node="quiet"}'
+        values: '1x16'
+      - series: 'up{job="tetragon",node="quiet"}'
+        values: '1x16'
+      - series: 'tetragon_events_exported_total{job="tetragon",node="quiet"}'
+        values: '0x16'
+      - series: 'tetragon_events_export_failed_total{job="tetragon",node="quiet"}'
+        values: '7x16'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TetragonExportFeedMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TetragonExportFeedMissing
+        exp_alerts: *silent
+      - eval_time: 10m
+        alertname: TetragonExportFeedMissing
+        exp_alerts: []

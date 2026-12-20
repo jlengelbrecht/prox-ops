@@ -40,6 +40,71 @@ spec:
     # Never evicted when a large model wakes (kubernetes/apps/kube-system/priorityclasses).
     prometheus-node-exporter:
       priorityClassName: homelab-critical
+    # Track completed VolSync runs across namespaces. The chart also grants
+    # CRD list/watch for discovery when custom resource state is enabled.
+    kube-state-metrics:
+      metricLabelsAllowlist:
+        - "pods=[app.kubernetes.io/name,app.kubernetes.io/instance,app.kubernetes.io/controller]"
+      rbac:
+        extraRules:
+          - apiGroups: ["cilium.io"]
+            resources: ["tracingpoliciesnamespaced"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["volsync.backube"]
+            resources: ["replicationsources"]
+            verbs: ["list", "watch"]
+      customResourceState:
+        enabled: true
+        config:
+          kind: CustomResourceStateMetrics
+          spec:
+            resources:
+              # Declared mode and workload labels. Agent attachment is measured separately.
+              - groupVersionKind:
+                  group: cilium.io
+                  version: v1alpha1
+                  kind: TracingPolicyNamespaced
+                resourcePlural: tracingpoliciesnamespaced
+                metricNamePrefix: kube_tetragon
+                labelsFromPath:
+                  policy_mode: [spec, options, "[name=policy-mode]", value]
+                  selector_name: [spec, podSelector, matchLabels, app.kubernetes.io/name]
+                  selector_instance: [spec, podSelector, matchLabels, app.kubernetes.io/instance]
+                  selector_controller: [spec, podSelector, matchLabels, app.kubernetes.io/controller]
+                metrics:
+                  - name: policy_info
+                    help: Configured namespaced Tetragon policy mode and application selectors.
+                    each:
+                      type: Info
+                      info:
+                        path: [metadata]
+                        labelsFromPath:
+                          policy_namespace: [namespace]
+                          policy: [name]
+              - groupVersionKind:
+                  group: volsync.backube
+                  version: v1alpha1
+                  kind: ReplicationSource
+                metricNamePrefix: kube_volsync
+                labelsFromPath:
+                  backup_namespace: [metadata, namespace]
+                  backup: [metadata, name]
+                  schedule: [spec, trigger, schedule]
+                metrics:
+                  - name: created_timestamp_seconds
+                    help: Creation time of the VolSync source, including before its first backup.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
+                  - name: last_success_timestamp_seconds
+                    help: Last successful sync completion reported by VolSync, zero before first success.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, lastSyncTime]
+                        nilIsZero: true
+
     # Prometheus configuration
     prometheus:
       enabled: true

@@ -1,0 +1,113 @@
+---
+# Deliberately unrelated to any Loki client. Limit this short-lived test
+# to DNS and the exact backend ports it compares before/after enforcement.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-ingress-check
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: loki-ingress-check}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+              app.kubernetes.io/component: single-binary
+      ports: [{port: 3100, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [memcached-chunks-cache, memcached-results-cache]
+      ports: [{port: 11211, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+              app.kubernetes.io/component: canary
+      ports: [{port: 3500, protocol: TCP}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loki-ingress-check-after
+  namespace: observability
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 150
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: loki-ingress-check}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: probe
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          command:
+            - python3
+            - -IBu
+            - -c
+            - |
+              import socket
+              import sys
+              import time
+
+              expected = sys.argv[1]
+              targets = [('loki', 3100), ('loki-headless', 3100),
+                         ('loki-chunks-cache', 11211), ('loki-results-cache', 11211),
+                         ('loki-canary', 3500)]
+
+              def check(service, port):
+                  try:
+                      addr = socket.gethostbyname(service + '.observability.svc.cluster.local.')
+                  except OSError:
+                      return 'dns-error'
+                  with socket.socket() as sock:
+                      sock.settimeout(3)
+                      try:
+                          sock.connect((addr, port))
+                          return 'connected'
+                      except TimeoutError:
+                          return 'timeout'
+                      except OSError:
+                          return 'other-error'
+
+              time.sleep(15)
+              streak = 0
+              for attempt in range(4):
+                  states = [check(*target) for target in targets]
+                  print('TCP', *states)
+                  streak = streak + 1 if all(state == expected for state in states) else 0
+                  if streak == 2:
+                      sys.exit(0)
+                  time.sleep(5)
+              sys.exit(1)
+          args: ["timeout"]

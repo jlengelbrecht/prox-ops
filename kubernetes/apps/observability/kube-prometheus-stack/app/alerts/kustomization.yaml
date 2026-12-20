@@ -16,3 +16,4 @@ resources:
   - open-flow-approval-alerts.yaml
   - object-store-alerts.yaml
   - plex-proxy-alerts.yaml
+  - volsync-alerts.yaml

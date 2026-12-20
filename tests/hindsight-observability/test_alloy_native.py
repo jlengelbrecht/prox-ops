@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 import zipfile
 from unittest import mock
 
@@ -341,13 +342,16 @@ def push_entries(payload):
 class Receiver:
     def __init__(self):
         self.entries, self.tenants, self.errors = [], set(), []
+        self.payloads = []
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
                 try:
-                    owner.entries += list(push_entries(unsnappy(body)))
+                    payload = unsnappy(body)
+                    owner.payloads.append(payload)
+                    owner.entries += list(push_entries(payload))
                     owner.tenants.add(self.headers.get('X-Scope-OrgID'))
                     self.send_response(204)
                 except ValueError as exc:
@@ -386,7 +390,7 @@ def run_until(command, output, progress, done, settle=2.0, timeout=40):
         log.seek(0)
         return log.read()
 
-def run_alloy(config, work, done, root, targets):
+def run_alloy(config, work, done, root, targets, *, scrape=False):
     work.mkdir(parents=True, exist_ok=True)
     receiver = Receiver()
     try:
@@ -395,9 +399,17 @@ def run_alloy(config, work, done, root, targets):
             with socket.socket() as probe:  # memberlist needs a concrete port even with clustering off
                 probe.bind(('127.0.0.1', 0))
                 port = probe.getsockname()[1]
+            def complete(entries):
+                if not done(entries):
+                    return False
+                if scrape:
+                    with urllib.request.urlopen(f'http://127.0.0.1:{port}/metrics', timeout=3) as response:
+                        receiver.metrics = response.read().decode()
+                return True
+
             log = run_until([ALLOY, 'run', '--disable-reporting', f'--storage.path={work / "data"}',
                              f'--server.http.listen-addr=127.0.0.1:{port}', str(path)],
-                            work / 'alloy.log', lambda: list(receiver.entries), done)
+                            work / 'alloy.log', lambda: list(receiver.entries), complete)
             if 'address already in use' not in log:
                 break
     finally:
@@ -578,6 +590,167 @@ class NativeAlloyTests(unittest.TestCase):
                             for labels, _, _ in safe))
         self.assertFalse([line for labels, _, line in run.entries
                           if 'synthetic-secret' in line or (uid(95) in labels.get('filename', '') and 'pod_uid' not in labels)])
+
+class ExposureTests(unittest.TestCase):
+    def test_outgoing_lines_only_and_no_stream_labels(self):
+        config = next(d['data']['config.alloy'] for d in rendered() if 'config.alloy' in d.get('data', {}))
+        marker = 'syntheticMarker0123456789'
+        fixtures = {
+            'credential': ['Authorization: Bearer ' + marker, 'Basic ' + marker,
+                           '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----', 'ghp_' + marker,
+                           'postgres://user:' + marker + '@db/', 'eyJ' + marker + '.eyJ' + marker + '.' + marker],
+            'parameter': ['?X-Plex-Token=' + marker, '?apikey=' + marker, 'api_key%3D' + marker,
+                          json.dumps(dict(password=marker)), 'access_token=' + marker],
+            'metadata': ['/v1/vaults/' + marker, '/items?filter=title%20eq%20' + marker],
+            'benign': [SENTINEL, 'password: [REDACTED]', 'secret://reference', 'token=hmac-sha256:' + '0'*64,
+                       'Scan starting sessionId=' + uid(400), 'filter=title', '/v1/ completed (200: -) in 0s'],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / 'pods'
+            source = pod('other', 'demo-xyzbc', 'demo', 'demo', 'demo', 'server', 'demo', uid(401))
+            lines = [line for rows in fixtures.values() for line in rows]
+            write_pod(root, source, [cri(line) for line in lines] + [
+                f'{CRI_TS} stdout P Authoriz', cri('ation: Bearer ' + marker)])
+            # Existing drops and projected JSON must not count as exposures.
+            write_pod(root, ORDINARY, [cri('?X-Plex-Token=' + marker)])
+            api = pod('identity-system', 'demo-api', 'demo', 'demo', 'demo', 'server', 'connect-api', uid(402))
+            write_pod(root, api, [cri(json.dumps(dict(log_message=(
+                f'client GET /v1/vaults/{marker} completed (200: OK) in 1ms'))))])
+            safe = hindsight(uid(403))
+            write_pod(root, safe, [cri(event(UUID, EVENTS[0], 'Bearer ' + marker))])
+            run = run_alloy(config, pathlib.Path(tmp) / 'run', has_sentinel, root,
+                            [source, ORDINARY, api, safe], scrape=True)
+            self.assertCountEqual([line for labels, _, line in run.entries if labels.get('namespace') == 'other'],
+                                  lines + [fixtures['credential'][0]])
+            self.assertEqual(len(run.entries), len(lines) + 3)
+            self.assertNotIn(marker, run.metrics)
+            samples = [line for line in run.metrics.splitlines() if line.startswith('loki_process_custom_exposure_')]
+            expected = dict(scanned=len(run.entries), credential=len(fixtures['credential']) + 1,
+                            parameter=len(fixtures['parameter']), metadata=len(fixtures['metadata']))
+            self.assertCountEqual(samples, [
+                f'loki_process_custom_exposure_{key}_total{{component_id="loki.process.exposure",component_path="/",scan="exposure"}} {value}'
+                for key, value in expected.items()])
+
+
+class CredentialContainmentTests(unittest.TestCase):
+    def test_broad_pipeline(self):
+        config = next(d['data']['config.alloy'] for d in rendered() if 'config.alloy' in d.get('data', {}))
+        private = 'synthetic-secret'
+        targets = [ORDINARY]
+        expected = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / 'pods'
+            write_pod(root, ORDINARY, [cri(SENTINEL)])
+
+            def add(namespace, app, container, lines):
+                controller = f'{app}-6d4c8f7b9'
+                meta = pod(namespace, controller + '-xyzbc', controller, app, app,
+                           'server', container, uid(200 + len(targets)))
+                targets.append(meta)
+                write_pod(root, meta, lines)
+
+            for namespace, app in [('network', 'envoy'), ('media', 'sonarr')]:
+                add(namespace, app, app, [
+                    cri('GET /health HTTP/1.1'),
+                    cri('GET /stream?x-PLEX-Token=' + private),
+                    cri('GET /stream%3FX%2DPlex%2DToken%3D' + private),
+                    cri('GET /stream?%61pikey=' + private),
+                    cri('https://prowlarr/api?t=search\\u0026APIKEY=' + private),
+                    cri('Api-Key: ' + private),
+                    f'{CRI_TS} stdout P X-Plex-To', cri('ken=' + private),
+                ])
+
+            def connector(source, namespace, app, container, cases):
+                lines = [cri(private), cri('{"msg":"action run completed",'), cri('{}')]
+                for record, _ in cases:
+                    lines.append(cri(json.dumps(dict(record, token=private, data={'password': private}))))
+                add(namespace, app, container, lines)
+                expected[source] = (namespace, app, container, [safe for _, safe in cases if safe])
+
+            runtime = 'runtime request completed'
+            actions = [
+                dict(msg='action run completed', ok=True, auditPersisted=True),
+                dict(msg='action run failed', ok=False, auditPersisted=False),
+                dict(msg='action run cancelled', ok=False, auditPersisted=True),
+                dict(msg='action run rejected'), dict(msg='run audit persistence failed'),
+                dict(msg='run audit retention failed'),
+            ]
+            cases = [(dict(a, actionId=private, error=private), a) for a in actions]
+            cases += [
+                (dict(msg=private), None),
+                (dict(msg='action run failed ' + private), None),
+                (dict(msg='action run failed', ok=private, auditPersisted=private), dict(msg='action run failed')),
+                (dict(msg=runtime, method=private, path=private, status=private), dict(msg=runtime)),
+                (dict(msg=runtime, method='GET', path='/health', status=200, cancelled=False),
+                 dict(msg=runtime, method='GET', path='/health', status='200', cancelled=False)),
+                (dict(msg=runtime, method=private, path='/health', status=503, cancelled=True),
+                 dict(msg=runtime, path='/health', status='503')),
+            ]
+            cases.extend((dict(msg=runtime, path=private, method=private, status=s),
+                          dict(msg=runtime, status=str(s))) for s in (401, 503, 200))
+            connector('open_connector', 'mcp', 'open-connector', 'open-connector', cases)
+
+            cases = [(dict(log_message=private), None),
+                     (dict(log_message=private + ' completed ('), dict(log_message='unknown completed ('))]
+            for method, path, status in [('GET', '/health', 200), ('GET', '/heartbeat', 503),
+                                         ('GET', '/v1/', 200), ('POST', '/v1/', 201),
+                                         ('PATCH', '/v1/', 403), ('DELETE', '/v1/', 404)]:
+                url = path + (f'vaults/{private}/items?filter=title%20eq%20{private}' if path == '/v1/' else '')
+                message = f'{private} {method} {url} completed ({status}: {private}) in 1.2ms'
+                safe = f'- {method} {path} completed ({status}: -) in 0s'
+                cases.append((dict(log_message=message), dict(log_message=safe)))
+            for source, namespace, app in [('onepassword_eso', 'external-secrets', 'onepassword-connect'),
+                                           ('onepassword_entra', 'identity-system', 'onepassword-connect'),
+                                           ('onepassword_homelab', 'mcp', 'onepassword-connect'),
+                                           ('onepassword_lumose', 'mcp', 'onepassword-connect-lumose')]:
+                connector(source, namespace, app, 'connect-api', cases)
+
+            receiver = run_alloy(config, pathlib.Path(tmp) / 'run', has_sentinel, root, targets)
+            entries = receiver.entries
+            self.assertFalse(any(private.encode() in payload for payload in receiver.payloads))
+            self.assertNotIn('connector_valid', repr(entries))
+            self.assertEqual(sum(line == SENTINEL for _, _, line in entries), 1)
+            for app in ('sonarr', 'envoy'):
+                self.assertEqual([line for labels, _, line in entries if labels['app'] == app],
+                                 ['GET /health HTTP/1.1'])
+            for source, (namespace, app, container, safe) in expected.items():
+                lines = [line for labels, _, line in entries
+                         if (labels['namespace'], labels['app'], labels['container']) == (namespace, app, container)]
+                self.assertCountEqual([json.loads(line) for line in lines], safe, source)
+                # Entra uses the same collector projection without an INF-01 feed.
+                if source != 'onepassword_entra' and os.environ.get('LOGCLI'):
+                    self.check_wazuh(source, lines)
+
+    def test_missing_projection_drops_original(self):
+        config = next(d['data']['config.alloy'] for d in rendered() if 'config.alloy' in d.get('data', {}))
+        broken = without(config, 'loki.process "broad"', 'stage.template', 'connector_summary')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / 'pods'
+            write_pod(root, ORDINARY, [cri(SENTINEL)])
+            targets = [ORDINARY]
+            sources = [('mcp', 'connect-api'), ('mcp', 'open-connector'),
+                       ('external-secrets', 'connect-api'), ('identity-system', 'connect-api')]
+            for n, (namespace, container) in enumerate(sources):
+                meta = pod(namespace, 'changed-name-' + str(n), 'changed', '', '', '', container, uid(300 + n))
+                targets.append(meta)
+                write_pod(root, meta, [cri('{"msg":"action run rejected","key":"synthetic-secret"}')])
+            run = run_alloy(broken, pathlib.Path(tmp) / 'broken', has_sentinel, root, targets)
+            self.assertEqual([line for _, _, line in run.entries], [SENTINEL])
+
+    def check_wazuh(self, source, lines):
+        path = ROOT / 'kubernetes/apps/siem/wazuh/app/identity.py'
+        spec = importlib.util.spec_from_file_location('identity', path)
+        identity = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(identity)
+        pipeline = identity.QUERIES[source].split('"}', 1)[1].removesuffix(' [1m]))')
+        result = subprocess.run([os.environ['LOGCLI'], 'query', '--stdin', '--quiet', '-o', 'raw',
+                                 '{job="stdin"}' + pipeline + ' | line_format `{{.inf_result}}`'],
+                                input=''.join(line + '\n' for line in lines), text=True,
+                                capture_output=True, timeout=15, check=True)
+        outcomes = (list(identity.RUNTIME) + ['audit_failure', 'unknown', 'unknown']
+                    if source == 'open_connector' else list(identity.CONNECT) + ['unknown'])
+        self.assertCountEqual(result.stdout.splitlines(), outcomes, source)
+
 
 class StaticLoggingTests(unittest.TestCase):
     """Checks that need neither the Alloy binary nor the chart."""

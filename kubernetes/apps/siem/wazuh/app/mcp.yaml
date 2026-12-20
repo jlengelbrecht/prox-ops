@@ -136,7 +136,7 @@ spec:
         runAsGroup: 1000
       containers:
         - name: gensecai
-          image: ghcr.io/gensecaihq/wazuh-mcp-server:5.1.1@sha256:67399dcecde249e16678be74cc66e69578a3d36f938ac866ae7b95216fef55bf
+          image: ghcr.io/gensecaihq/wazuh-mcp-server:v5.2.2@sha256:ef344bc800c90f715084e33e4cb3a341dde67ab8161fab3a45d7df7c4b04857d
           securityContext: &restricted
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -159,6 +159,8 @@ spec:
             - {name: WAZUH_PORT, value: "1"}
             - {name: WAZUH_USER, value: disabled}
             - {name: WAZUH_PASS, value: disabled}
+            # The manager is intentionally unreachable. The counts adapter accepts only 4.x alerts.
+            - {name: WAZUH_API_VERSION, value: "4"}
             - {name: WAZUH_INDEXER_HOST, value: "127.0.0.1"}
             - {name: WAZUH_INDEXER_PORT, value: "9200"}
             - {name: WAZUH_INDEXER_SSL, value: "false"}

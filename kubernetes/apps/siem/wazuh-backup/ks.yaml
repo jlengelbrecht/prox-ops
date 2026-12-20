@@ -1,0 +1,67 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: wazuh-snapshots-backup
+  namespace: flux-system
+spec:
+  targetNamespace: siem
+  dependsOn:
+    - name: wazuh
+    - {name: volsync, namespace: volsync-system}
+    - name: cluster-secret-store
+  path: ./kubernetes/apps/siem/wazuh-backup/app
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  prune: true
+  wait: false
+  sourceRef: {kind: GitRepository, name: flux-system}
+  postBuild:
+    substitute:
+      APP: wazuh-snapshots
+      APP_NS: siem
+      VOLSYNC_SCHEDULE: "0 */6 * * *"
+      VOLSYNC_CACHE_CAPACITY: "5Gi"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: wazuh-manager-stage
+  namespace: flux-system
+spec:
+  targetNamespace: siem
+  dependsOn:
+    - name: wazuh
+  path: ./kubernetes/apps/siem/wazuh-backup/stage
+  interval: 1h
+  retryInterval: 2m
+  timeout: 25m
+  prune: true
+  wait: true
+  sourceRef: {kind: GitRepository, name: flux-system}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: wazuh-state-backup
+  namespace: flux-system
+spec:
+  targetNamespace: siem
+  dependsOn:
+    - name: wazuh-manager-stage
+    - {name: volsync, namespace: volsync-system}
+    - name: cluster-secret-store
+  path: ./kubernetes/apps/siem/wazuh-backup/app
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  prune: true
+  wait: false
+  sourceRef: {kind: GitRepository, name: flux-system}
+  postBuild:
+    substitute:
+      APP: wazuh-manager-backup
+      APP_NS: siem
+      VOLSYNC_SCHEDULE: "0 */6 * * *"
+      VOLSYNC_CACHE_CAPACITY: "5Gi"

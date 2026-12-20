@@ -28,7 +28,7 @@ spec:
     spec:
       chart: tetragon
       # renovate: datasource=helm registryUrl=https://helm.cilium.io
-      version: 1.6.0
+      version: 1.8.0
       sourceRef:
         kind: HelmRepository
         name: cilium-charts
@@ -48,6 +48,17 @@ spec:
     cleanupOnFail: true
     recreate: true
   values:
+    # Use the chart’s matching agent and operator images for every upgrade.
+    # Keep the existing bounded log rotation on the runtime filesystem.
+    exportDirectory: /var/run/cilium/tetragon
+    # This chart also uses DaemonSet labels as the metrics Service selector.
+    # Keep old and new agents visible throughout mixed-version rolls.
+    daemonSetLabelsOverride:
+      app.kubernetes.io/name: tetragon
+      app.kubernetes.io/instance: tetragon
+      app.kubernetes.io/component: agent
+      app.kubernetes.io/part-of: tetragon
+      app.kubernetes.io/managed-by: Helm
     # One unavailable worker can otherwise consume the entire rollout budget.
     updateStrategy:
       type: RollingUpdate
@@ -84,10 +95,6 @@ spec:
     # =============================================================================
     tetragon:
       enabled: true
-      image:
-        repository: quay.io/cilium/tetragon
-        # renovate: datasource=docker depName=quay.io/cilium/tetragon
-        tag: v1.6.1
 
       # -------------------------------------------------------------------------
       # SAFETY: OBSERVABILITY-ONLY MODE
@@ -108,14 +115,23 @@ spec:
           enabled: true
           scrapeInterval: 60s
 
-      # Resource limits to prevent DoS from excessive event processing
+      # Wait for the agent to finish loading policies before starting liveness.
+      startupProbe:
+        grpc:
+          port: 6789
+          service: startup
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 12
+
+      # One busy worker exceeded the previous 512Mi limit during startup.
       resources:
         limits:
           cpu: 500m
-          memory: 512Mi
+          memory: 1Gi
         requests:
           cpu: 100m
-          memory: 256Mi
+          memory: 512Mi
 
       # -------------------------------------------------------------------------
       # EVENT EXPORT CONFIGURATION
@@ -123,9 +139,9 @@ spec:
       # The chart prefixes both filenames with its shared exportDirectory.
       # The export-stdout sidecar tails this rotating file for Alloy.
       exportFilename: tetragon.log
-      # Busy agents sustain ~42 events/s. Keep a bounded 50/s average
-      # with the field mask below and alert on sustained byte volume.
-      exportRateLimit: 3000  # events per minute per agent
+      # Per-agent token bucket. CI bursts reached ~175 events/s for several
+      # scrapes. Allow 200/s sustained and retain the drop and byte alarms.
+      exportRateLimit: 12000  # events per minute per agent
       # Filter before file and stdout. Keep event time and node (envelope),
       # workload identity and policy context. Omit argv, ancestors and probe args.
       fieldFilters: |-
@@ -165,10 +181,6 @@ spec:
     # =============================================================================
     tetragonOperator:
       enabled: true
-      image:
-        repository: quay.io/cilium/tetragon-operator
-        # renovate: datasource=docker depName=quay.io/cilium/tetragon-operator
-        tag: v1.6.1
       resources:
         limits:
           cpu: 100m
@@ -190,7 +202,7 @@ spec:
     # Runtime hooks (NRI/OCI) are disabled because:
     # 1. Talos containerd has NRI disabled by default
     # 2. Enabling NRI requires additional Talos machine config changes
-    # 3. Tetragon works fine without them (falls back to cgroup scanning)
+    # 3. API-based filtering is best effort at container startup.
     # =============================================================================
     rthooks:
       enabled: false

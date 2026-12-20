@@ -5,3 +5,5 @@ resources:
   - namespace.yaml
   - wazuh/ks.yaml
   - dashboard/ks.yaml
+  - unifi-monitor/ks.yaml
+  - wazuh-backup/ks.yaml

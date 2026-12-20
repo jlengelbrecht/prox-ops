@@ -1,0 +1,66 @@
+---
+rule_files: [krt.yaml]
+evaluation_interval: 1m
+tests:
+  - name: missing reader and first policy sample followed by journal recovery
+    interval: 1m
+    input_series:
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",policy="detect-cryptominers",pod="private"}'
+        values: '_ 1x7'
+      - series: 'wazuh_krt_journal_timestamp_seconds{job="wazuh-notify",namespace="siem",signal="fileflows-privilege-monitor"}'
+        values: '30x8'
+      - series: 'wazuh_krt_journal_timestamp_seconds{job="wazuh-notify",namespace="siem",signal="detect-cryptominers"}'
+        values: '0x4 300x3'
+      - series: 'kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-krt-reader"}'
+        values: '_ _ _ 0 0 1x3'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhTetragonDeliveryFailed",alertstate="firing"})
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing",component="tetragon",severity="warning",signal="detect-cryptominers"}'
+            value: 1
+      - expr: ALERTS{alertname=~"WazuhTetragon.+"}
+        eval_time: 6m
+        exp_samples: []
+  - name: journal warns at half the hard limit
+    interval: 1m
+    input_series:
+      - series: 'wazuh_krt_journal_bytes{namespace="siem",job="wazuh-notify"}'
+        values: '1572863 1572864 1572864'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhTetragonJournalCapacity",alertstate="firing"})
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+  - name: independent guard evidence and privacy across a first hit and a counter increase
+    interval: 1m
+    input_series:
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",policy="sonarr-xmrig",pod="private"}'
+        values: '_ 1x7'
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",policy="media-runtime-socket",binary="private"}'
+        values: '0 1x7'
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="other",policy="media-xmrig"}'
+        values: '_ 1x7'
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",policy="other-xmrig"}'
+        values: '_ 1x7'
+      - series: 'wazuh_krt_journal_timestamp_seconds{job="wazuh-notify",namespace="siem",signal="sonarr-xmrig"}'
+        values: '0x4 300x3'
+    promql_expr_test:
+      - expr: ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing",component="tetragon",severity="warning",signal="sonarr-xmrig"}'
+            value: 1
+          - labels: 'ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing",component="tetragon",severity="warning",signal="media-runtime-socket"}'
+            value: 1
+      - expr: ALERTS{alertname="WazuhTetragonJournalGap"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing",component="tetragon",severity="warning",signal="media-runtime-socket"}'
+            value: 1

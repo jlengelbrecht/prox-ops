@@ -1,0 +1,107 @@
+---
+# Same worker and policy selector as the restore. No volumes or credentials.
+# Check enforcement on this endpoint before enabling the database Job.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: authentik-restore-preflight
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: authentik-restore-drill
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-work-1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: preflight
+          image: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              # Give the new policy time to propagate. Require repeated
+              # timeouts bracketed by successful lookups in the control.
+              sleep 20
+              for i in 1 2 3; do
+                start=$(date +%s)
+                if nslookup -type=a kubernetes.default.svc.cluster.local. >/dev/null 2>&1; then
+                  echo 'unexpected DNS access'
+                  exit 1
+                fi
+                end=$(date +%s)
+                test "$((end - start))" -ge 3
+                echo "blocked $start $end"
+                sleep 5
+              done
+              sleep 1400
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: authentik-restore-control
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: authentik-restore-control
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-work-1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: control
+          image: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              # Same hostname, image and worker, outside the deny selector.
+              for i in $(seq 1 20); do
+                nslookup -type=a kubernetes.default.svc.cluster.local. >/dev/null 2>&1
+                echo "resolved $(date +%s)"
+                sleep 5
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi

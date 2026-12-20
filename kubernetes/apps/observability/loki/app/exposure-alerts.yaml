@@ -1,0 +1,64 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: loki-exposure
+  namespace: observability
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: loki-exposure
+      interval: 30s
+      rules:
+        # The first event creates a counter at 1. An increase alone misses it.
+        # Match series expire after two idle minutes. Keep the notification
+        # window open across collector reloads and brief scrape interruptions.
+        - alert: LokiCredentialExposure
+          expr: |
+            max(max_over_time(loki_process_custom_exposure_credential_total{namespace="observability",component_id="loki.process.exposure",scan="exposure"}[5m])) > 0
+            or max(max_over_time(loki_process_custom_exposure_parameter_total{namespace="observability",component_id="loki.process.exposure",scan="exposure"}[5m])) > 0
+          labels:
+            severity: critical
+            component: loki-exposure
+            namespace: observability
+            pager: "true"
+          annotations:
+            summary: "Possible credential in logs sent toward Loki"
+            description: "Alloy matched a credential pattern after filtering. Treat the credential as potentially exposed."
+            action: "Check aggregate counts, contain the source and plan rotation. Never paste values into searches or tickets."
+        - alert: LokiVaultMetadataExposure
+          expr: |
+            max(max_over_time(loki_process_custom_exposure_metadata_total{namespace="observability",component_id="loki.process.exposure",scan="exposure"}[5m])) > 0
+          labels:
+            severity: warning
+            pager: "true"
+            component: loki-exposure
+            namespace: observability
+          annotations:
+            summary: "Possible vault metadata in logs sent toward Loki"
+            description: "Alloy matched a vault path or title filter after sanitization."
+            action: "Check connector coverage and aggregate counts without retrieving titles or identifiers."
+        - alert: LokiExposureMonitorMissing
+          expr: |
+            count(
+              kube_pod_owner{namespace="observability",owner_kind="DaemonSet",owner_name="alloy"}
+              unless on (pod) (
+                (up{namespace="observability",pod=~"alloy-[a-z0-9]{5}"} == 1)
+                and on (pod) (alloy_config_last_load_successful{namespace="observability"} == 1)
+                and on (pod) (increase(loki_process_custom_exposure_scanned_total{namespace="observability",component_id="loki.process.exposure",scan="exposure"}[5m]) > 0)
+              )
+            ) > 0
+            or (count(kube_pod_owner{namespace="observability",owner_kind="DaemonSet",owner_name="alloy"}) or vector(0))
+              < max(kube_daemonset_status_desired_number_scheduled{namespace="observability",daemonset="alloy"})
+            or (max(kube_daemonset_status_desired_number_scheduled{namespace="observability",daemonset="alloy"}) or vector(0)) == 0
+          for: 5m
+          labels:
+            severity: warning
+            component: loki-exposure
+            namespace: observability
+          annotations:
+            summary: "Loki credential monitoring coverage is incomplete"
+            description: "A collector is missing, unhealthy or quiet. A lack of matches cannot establish safety."
+            action: "Check Alloy inventory, scrape health, configuration load and recent scanned counts."

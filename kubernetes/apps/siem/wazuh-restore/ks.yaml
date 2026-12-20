@@ -1,0 +1,15 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: wazuh-restore-drill
+  namespace: flux-system
+spec:
+  interval: 1h
+  targetNamespace: siem
+  path: ./kubernetes/apps/siem/wazuh-restore/app
+  wait: false
+  prune: true
+  deletionPolicy: WaitForTermination
+  timeout: 10m
+  sourceRef: {kind: GitRepository, name: flux-system}

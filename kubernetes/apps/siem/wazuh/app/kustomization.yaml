@@ -4,13 +4,19 @@ kind: Kustomization
 namespace: siem
 resources:
   - isolation.yaml
+  - snapshot-store.yaml
   - syslog.yaml
   - certificates.yaml
   - credentials.yaml
   - metadata.yaml
   - statefulset.yaml
   - audit-feed.yaml
+  - krt-feed.yaml
+  - identity-feed.yaml
+  - freshness.yaml
   - notifications.yaml
+  - correlation.yaml
+  - daily.yaml
   - mcp.yaml
 configMapGenerator:
   - name: wazuh-config
@@ -24,12 +30,19 @@ configMapGenerator:
       - custom-notify
       - notify-web.yaml
       - kubernetes_rules.xml
+      - krt_rules.xml
+      - identity_rules.xml
       - unifi_decoders.xml
       - unifi_rules.xml
       - manager-rbac.py
       - sync.sh
+      - snapshots.py
       - SecuritySync.java
       - saml.yml
+  - name: wazuh-identity-code
+    files: [identity.py]
+  - name: wazuh-krt-code
+    files: [krt.py]
   - name: wazuh-audit-code
     files:
       - audit.py
@@ -37,3 +50,7 @@ configMapGenerator:
     files: [counts.py]
   - name: wazuh-mcp-envoy
     files: [mcp-envoy.yaml]
+  - name: wazuh-repeat-code
+    files: [correlation.py, unifi-repeat.http]
+  - name: wazuh-daily-code
+    files: [daily.py]

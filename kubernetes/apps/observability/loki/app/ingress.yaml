@@ -1,0 +1,125 @@
+---
+# Only the backend, not the other pods in the Loki Helm release.
+# Preserve local kubelet probes under Cilium's existing host policy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: loki-backend-ingress
+  namespace: observability
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: loki
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/component: single-binary
+  ingress:
+    # Query, ingestion and the metrics endpoint share the same HTTP port.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: alloy
+            app.kubernetes.io/instance: alloy
+            io.cilium.k8s.policy.serviceaccount: alloy
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: alloy
+            app.kubernetes.io/instance: alloy-audit
+            io.cilium.k8s.policy.serviceaccount: alloy-audit
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: grafana
+            app.kubernetes.io/instance: kube-prometheus-stack
+            io.cilium.k8s.policy.serviceaccount: kube-prometheus-stack-grafana
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: grafana-upgrade-rehearsal
+            io.cilium.k8s.policy.serviceaccount: default
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+            app.kubernetes.io/instance: kube-prometheus-stack-prometheus
+            io.cilium.k8s.policy.serviceaccount: kube-prometheus-stack-prometheus
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/instance: loki
+            app.kubernetes.io/name: loki
+            app.kubernetes.io/component: canary
+            io.cilium.k8s.policy.serviceaccount: loki-canary
+        - matchLabels:
+            io.kubernetes.pod.namespace: siem
+            io.cilium.k8s.policy.serviceaccount: default
+          matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: In
+              values: [wazuh-audit-reader, wazuh-krt-reader, wazuh-identity-reader]
+      toPorts:
+        - ports: [{port: "3100", protocol: TCP}]
+    # Only other backend instances may use internal RPC and membership.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/instance: loki
+            app.kubernetes.io/name: loki
+            app.kubernetes.io/component: single-binary
+            io.cilium.k8s.policy.serviceaccount: loki
+      toPorts:
+        - ports:
+            - {port: "3100", protocol: TCP}
+            - {port: "9095", protocol: TCP}
+            - {port: "9096", protocol: TCP}
+            - {port: "7946", protocol: TCP}
+            - {port: "7946", protocol: UDP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: loki-cache-ingress
+  namespace: observability
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: loki
+      app.kubernetes.io/name: loki
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [memcached-chunks-cache, memcached-results-cache]
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/instance: loki
+            app.kubernetes.io/name: loki
+            app.kubernetes.io/component: single-binary
+            io.cilium.k8s.policy.serviceaccount: loki
+      toPorts:
+        - ports: [{port: "11211", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+            app.kubernetes.io/instance: kube-prometheus-stack-prometheus
+            io.cilium.k8s.policy.serviceaccount: kube-prometheus-stack-prometheus
+      toPorts:
+        - ports: [{port: "9150", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: loki-canary-ingress
+  namespace: observability
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: loki
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/component: canary
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+            app.kubernetes.io/instance: kube-prometheus-stack-prometheus
+            io.cilium.k8s.policy.serviceaccount: kube-prometheus-stack-prometheus
+      toPorts:
+        - ports: [{port: "3500", protocol: TCP}]

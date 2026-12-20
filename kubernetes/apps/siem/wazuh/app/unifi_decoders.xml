@@ -12,9 +12,12 @@
   <order>unifi.event_class,unifi.severity</order>
 </decoder>
 
+<!-- BSD pre-decoding can leave the model after the first hostname token.
+     Allow only the known console suffixes before CEF, never a free-text search. -->
+<var name="CONSOLE_PREFIX">^(?:(?:[A-Za-z0-9_.-]{1,32} )?(?:U?NVR Pro|U?NAS Pro(?: 8)?) )?CEF:0\|Ubiquiti\|UniFi</var>
 <decoder name="unifi-console-cef">
-  <prematch type="pcre2">^CEF:0\|Ubiquiti\|UniFi (OS|Protect|Drive)\|</prematch>
-  <regex type="pcre2">^CEF:0\|Ubiquiti\|UniFi (OS|Protect|Drive)\|[0-9.]{1,32}\|([0-9]{1,8})\|[^|\r\n]{1,160}\|(10|[0-9])\|</regex>
+  <prematch type="pcre2">$CONSOLE_PREFIX (OS|Protect|Drive)\|</prematch>
+  <regex type="pcre2">$CONSOLE_PREFIX (OS|Protect|Drive)\|[0-9.]{1,32}\|([0-9]{1,8})\|[^|\r\n]{1,160}\|(10|[0-9])\|</regex>
   <order>unifi.product,unifi.event_class,unifi.severity</order>
 </decoder>
 <!-- With a BSD syslog header Wazuh predecodes CEF as the program name. -->
@@ -41,4 +44,125 @@
 </decoder>
 <decoder name="unifi-ap-driver">
   <prematch type="pcre2">(?:^|\s)(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+(?:[^\r\n]{1,160}\s)?driver initialization failed[.]?\s*$</prematch>
+</decoder>
+
+<!-- Direct device formats. Keep these narrow and ahead of the stock Symantec
+     prematch. The optional hostname covers messages without a BSD timestamp. -->
+<var name="USW_PREFIX">^(?:[A-Za-z0-9_.-]{1,64}\s+)?[0-9A-Fa-f]{12},USW-[A-Za-z0-9_.+-]{1,64}:\s+switch:</var>
+<decoder name="unifi-switch-component">
+  <prematch type="pcre2">$USW_PREFIX \s*(?=(?:LOOP_PROT|DOT1X|DOT1S):\s+)</prematch>
+  <regex type="pcre2" offset="after_prematch">^(LOOP_PROT|DOT1X|DOT1S):\s+</regex>
+  <order>unifi.component</order>
+</decoder>
+<decoder name="unifi-switch-link">
+  <prematch type="pcre2">$USW_PREFIX \s*[Pp]ort:?\s*(?=[0-9]{1,3}\s+link (?:up|down)(?:,|\s|\z))</prematch>
+  <regex type="pcre2" offset="after_prematch">^([0-9]{1,3})\s+link (up|down)(?:,|\s|\z)</regex>
+  <order>unifi.port,unifi.link</order>
+</decoder>
+
+<!-- Support MAC-first and model-first APs. Never extract the prefix, station,
+     network, process arguments or free-form details. -->
+<var name="AP_PREFIX">^(?:[A-Za-z0-9_.-]{1,64}\s+)?(?:[0-9A-Fa-f]{12},(?:UAP|U[67]|E7)[A-Za-z0-9_.+-]{0,64}|(?:UAP|U[67]|E7)[A-Za-z0-9_.+-]{0,32},(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2},[0-9.+-]{1,32}):</var>
+<var name="AP_DNS">\[STA_TRACKER\] DNS request timed out(?:\s|\z)</var>
+<var name="AP_VLAN">unable to assign vlan tag [0-9]{1,4} to node\s+</var>
+<decoder name="unifi-ap-dns">
+  <prematch type="pcre2">$AP_PREFIX \s*kernel:\s+$AP_DNS</prematch>
+</decoder>
+<decoder name="unifi-ap-vlan">
+  <prematch type="pcre2">$AP_PREFIX \s*kernel:\s+$AP_VLAN</prematch>
+</decoder>
+<!-- A BSD header has already selected the stock kernel parent. -->
+<decoder name="unifi-ap-dns">
+  <parent>kernel</parent>
+  <use_own_name>true</use_own_name>
+  <prematch type="pcre2">^$AP_DNS</prematch>
+</decoder>
+<decoder name="unifi-ap-vlan">
+  <parent>kernel</parent>
+  <use_own_name>true</use_own_name>
+  <prematch type="pcre2">^$AP_VLAN</prematch>
+</decoder>
+
+<var name="AP_AUTH">(?:[A-Za-z0-9_.-]{1,32}:\s+)?(?=(?:AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+)</var>
+<var name="AP_STA">[A-Za-z0-9_.-]{1,32}:\s+STA (?:[A-Fa-f0-9]{2}:){5}[A-Fa-f0-9]{2} IEEE 802[.]11: (?:associated|disassociated)\b</var>
+<decoder name="unifi-ap-auth">
+  <program_name type="pcre2">^(?:/usr/sbin/)?hostapd$</program_name>
+  <prematch type="pcre2">^$AP_AUTH</prematch>
+  <regex type="pcre2" offset="after_prematch">^(AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+</regex>
+  <order>unifi.auth</order>
+</decoder>
+<decoder name="unifi-ap-station">
+  <program_name type="pcre2">^(?:/usr/sbin/)?hostapd$</program_name>
+  <prematch type="pcre2">^$AP_STA</prematch>
+</decoder>
+<decoder name="unifi-ap-auth">
+  <prematch type="pcre2">$AP_PREFIX \s*(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_AUTH</prematch>
+  <regex type="pcre2" offset="after_prematch">^(AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+</regex>
+  <order>unifi.auth</order>
+</decoder>
+<decoder name="unifi-ap-station">
+  <prematch type="pcre2">$AP_PREFIX \s*(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_STA</prematch>
+</decoder>
+<decoder name="unifi-ap-dns">
+  <prematch type="pcre2">^kernel:\s+$AP_DNS</prematch>
+</decoder>
+<decoder name="unifi-ap-vlan">
+  <prematch type="pcre2">^kernel:\s+$AP_VLAN</prematch>
+</decoder>
+<decoder name="unifi-ap-auth">
+  <prematch type="pcre2">^(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_AUTH</prematch>
+  <regex type="pcre2" offset="after_prematch">^(AP-STA-POSSIBLE-PSK-MISMATCH|CTRL-EVENT-EAP-FAILURE)\s+</regex>
+  <order>unifi.auth</order>
+</decoder>
+<decoder name="unifi-ap-station">
+  <prematch type="pcre2">^(?:/usr/sbin/)?hostapd(?:\[[0-9]{1,10}\])?:\s+$AP_STA</prematch>
+</decoder>
+
+<!-- Gateway system logs. BSD syslog can pre-decode the program, or leave
+     a repeated hostname and program in the message. Never capture paths,
+     service arguments, client data or arbitrary list names. -->
+<var name="GW_CHECKSUM">File checksum failed for \S</var>
+<var name="GW_LOW_MEMORY">mem avail:\s+[0-9]{1,9} of\s+[1-9][0-9]{0,8} MiB \(\s*[0-9](?:[.][0-9]{1,3})?%\)</var>
+<var name="GW_SERVICE_FAILURE">(?:[A-Za-z0-9_@.-]{1,128}[.]service: Failed with result '[a-z0-9-]{1,32}'[.]?|Failed to start [^\r\n]{1,256})\z</var>
+
+<decoder name="unifi-gateway-ips">
+  <program_name type="pcre2">^ips-update[.]sh$</program_name>
+  <prematch type="pcre2">^$GW_CHECKSUM</prematch>
+  <regex type="pcre2">^File checksum failed for (?:/run/ips/rules/)?(tor|alien)[.]list[.]gz[.]?\z</regex>
+  <order>unifi.ips_list</order>
+</decoder>
+<decoder name="unifi-gateway-ips">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?ips-update[.]sh(?:\[[0-9]{1,10}\])?:\s+$GW_CHECKSUM</prematch>
+  <regex type="pcre2">File checksum failed for (?:/run/ips/rules/)?(tor|alien)[.]list[.]gz[.]?\z</regex>
+  <order>unifi.ips_list</order>
+</decoder>
+<decoder name="unifi-gateway-memory">
+  <program_name type="pcre2">^earlyoom$</program_name>
+  <prematch type="pcre2">^$GW_LOW_MEMORY</prematch>
+</decoder>
+<decoder name="unifi-gateway-memory">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?earlyoom(?:\[[0-9]{1,10}\])?:\s+$GW_LOW_MEMORY</prematch>
+</decoder>
+<decoder name="unifi-gateway-service">
+  <program_name type="pcre2">^systemd$</program_name>
+  <prematch type="pcre2">^$GW_SERVICE_FAILURE</prematch>
+</decoder>
+<decoder name="unifi-gateway-service">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?systemd(?:\[[0-9]{1,10}\])?:\s+$GW_SERVICE_FAILURE</prematch>
+</decoder>
+<var name="GW_DHCP">no address range available for DHCP request\s+</var>
+<var name="GW_DNS">Maximum number of concurrent DNS queries(?: to \S{1,253})? reached \(max: [0-9]{1,9}\)\z</var>
+<decoder name="unifi-gateway-dhcp">
+  <program_name type="pcre2">^dnsmasq-dhcp$</program_name>
+  <prematch type="pcre2">^$GW_DHCP</prematch>
+</decoder>
+<decoder name="unifi-gateway-dhcp">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?dnsmasq-dhcp(?:\[[0-9]{1,10}\])?:\s+$GW_DHCP</prematch>
+</decoder>
+<decoder name="unifi-gateway-dns">
+  <program_name type="pcre2">^dnsmasq$</program_name>
+  <prematch type="pcre2">^$GW_DNS</prematch>
+</decoder>
+<decoder name="unifi-gateway-dns">
+  <prematch type="pcre2">^(?:[A-Za-z0-9_.-]{1,64}\s+)?dnsmasq(?:\[[0-9]{1,10}\])?:\s+$GW_DNS</prematch>
 </decoder>

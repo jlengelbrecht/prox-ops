@@ -12,6 +12,18 @@ The collector selects ResponseComplete, ResponseStarted and Panic records with a
 
 Positions in an emptyDir survive container restarts. A new pod starts at the end of the current file to avoid replaying historical data. Replacement downtime can leave a gap. No rotated archives are backfilled. Keep the local audit policy and rotation in place.
 
+## Review-only signals
+
+Deploy the [Wazuh receiver and review rules](../../kubernetes/apps/siem/README.md#kubernetes-audit-detections) first. Alloy adds five fixed fields to selected events. Other audit records retain the original nine fields. These fields stay out of stream labels.
+
+- `signal` selects denials, accepted binding and other RBAC mutations, interactive pod operations, selected pod writes, node proxy requests, selected sensitive reads or token creation, and changes to Flux reconciliation resources. Count a 101 upgrade at ResponseStarted and ordinary 2xx successes at ResponseComplete. Long-running watches may only be visible on completion.
+- `actorClass` distinguishes the Helm and Kustomize controller identities from other service accounts, node identities, anonymous, missing, delegated and other callers. Impersonation takes precedence. Flux patch and update requests on its own resource types are excluded from the GitOps signal. Controller identity does not establish that an operation was approved.
+- `podSecurity` is normally `none`. On core Pod writes and ephemeral container changes, a nonempty `pod-security.kubernetes.io/audit-violations` value yields `violation` or `privileged` when it contains an explicit `privileged=true` marker. The annotation stays in the collector. An audit violation can accompany an accepted request. A denial alone does not establish its cause, and absence of the annotation does not establish safety.
+- `dryRun` is `yes` for a single literal `dryRun=All` query parameter, `no` for an ordinary path without this parameter, and `unknown` for missing, ambiguous or unsupported forms. A lack of dry-run evidence does not prove a change persisted.
+- `targetClass` describes a limited set of controller targets. No URI, target name, client string, delegated identity or selector is copied. The receiver separately matches actor hashes, including Flux Operator, before lowering severity. The built-in controller token list follows Kubernetes v1.37.2 [controller RBAC definitions](https://github.com/kubernetes/kubernetes/blob/v1.37.2/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/controller_policy.go). Recheck it on upgrades. Unrecognized targets keep their original severity.
+
+The receiver checks this projection independently. Test synthetic inputs against both components before changing the selection. For rollback, revert this collector first, confirm three healthy senders, and allow six minutes for the receiver window to drain before reverting the receiver. No change to the API server audit level is needed.
+
 ## Checks
 
 Run the logging fixtures with the versions and environment variables from the Hindsight logging workflow. The native test renders the pinned chart and checks a real Alloy process against a loopback Loki receiver.

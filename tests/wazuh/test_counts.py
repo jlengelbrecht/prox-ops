@@ -4,7 +4,7 @@ from pathlib import Path
 import ssl
 import subprocess
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import yaml
 
@@ -80,7 +80,7 @@ class Counts(unittest.TestCase):
                    if any(v["name"] == "counts" for v in c["volumeMounts"])}
         self.assertEqual(readers, {"security-sync", "audit-counts"})
         server = next(c for c in core["containers"] if c["name"] == "audit-counts")
-        self.assertEqual({v["name"] for v in server["volumeMounts"]}, {"counts-code", "counts", "counts-tls"})
+        self.assertEqual({v["name"] for v in server["volumeMounts"]}, {"counts-code", "counts", "counts-tls", "indexed-signals"})
 
     def test_only_open_connector(self):
         objects = render(APP)
@@ -113,16 +113,37 @@ class Counts(unittest.TestCase):
         server.finish_request(socket, ("127.0.0.1", 1234))
         server.RequestHandlerClass.assert_called_once_with(client, ("127.0.0.1", 1234), server)
 
-    def test_real_tool_inventory(self):
+    def test_real_tool_inventory_and_counts(self):
         # Check each image update against the actual MCP server with no external network.
         pod = render(APP)["Deployment", "wazuh-read-mcp"]["template"]["spec"]
         gen = pod["containers"][0]
         env = [arg for e in gen["env"] for arg in ("-e", f"{e['name']}={e['value']}")]
         script = """
+import json
+import sys
+import threading
+from contextlib import ExitStack
+from http.server import HTTPServer
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
 from wazuh_mcp_server.server import app
 
-with TestClient(app, base_url="http://127.0.0.1:3000") as client:
+sys.path.insert(0, "/probe")
+import counts
+
+# Use the real adapter over loopback. Substitute only the indexer response.
+sample = {"hits": {"total": {"value": 5, "relation": "eq"}},
+          "aggregations": {"by_rule": {"buckets": [
+              {"key": "100101", "doc_count": 3}, {"key": "100102", "doc_count": 2}]}}}
+with (
+    HTTPServer(("127.0.0.1", 9200), counts.Handler) as server,
+    patch.object(counts, "search", return_value=sample) as search,
+    TestClient(app, base_url="http://127.0.0.1:3000") as client,
+    ExitStack() as cleanup,
+):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cleanup.callback(server.shutdown)
     headers = {"Accept": "application/json, text/event-stream"}
     def call(method, params):
         body = {"jsonrpc": "2.0", "method": method, "params": params}
@@ -141,10 +162,70 @@ with TestClient(app, base_url="http://127.0.0.1:3000") as client:
     tools = call("tools/list", {})["tools"]
     assert [t["name"] for t in tools] == ["get_alerts_aggregated"]
     assert tools[0]["annotations"]["readOnlyHint"] is True
+    for args, window in [({"timestamp_start": "now-15m"}, "now-15m"), ({}, "now-24h")]:
+        result = call("tools/call", {"name": "get_alerts_aggregated", "arguments": args})
+        assert not result.get("isError"), result
+        text = result["content"][0]["text"]
+        data = json.loads(text[text.index("{"):])
+        assert data["total_alerts"] == 5
+        assert {r["rule_id"]: r["count"] for r in data["top_rules"]} == {"100101": 3, "100102": 2}
+        assert not data["by_level"] and not data["top_agents"]
+        search.assert_called_once()
+        filters = search.call_args.args[0]["query"]["bool"]["filter"]
+        assert filters[0] == {"range": {"timestamp": {"gte": window, "lte": "now"}}}
+        search.reset_mock()
     refusal = call("tools/call", {"name": "get_wazuh_alerts", "arguments": {}})
     assert refusal["isError"] is True
     assert "Tool 'get_wazuh_alerts' is disabled on this server" in refusal["content"][0]["text"]
 """
         subprocess.run(["podman", "run", "--rm", "-i", "--network", "none", "--cap-drop", "ALL",
-                        "--security-opt", "no-new-privileges", "--read-only", *env, gen["image"], "python", "-"],
+                        "--security-opt", "no-new-privileges", "--read-only",
+                        "-v", f"{APP}/counts.py:/probe/counts.py:ro", *env, gen["image"], "python", "-"],
                        input=script, text=True, check=True, timeout=90)
+
+
+class IndexMetrics(unittest.TestCase):
+    @patch.object(adapter.time, "time", return_value=1797206400)
+    @patch.object(adapter, "_search")
+    def test_only_complete_fixed_aggregates_advance_the_probe(self, search, clock):
+        shard = {"total": 1, "successful": 1, "failed": 0}
+        bucket = {"key": "100101", "doc_count": 3, "latest": {"value": 1797206399012.0}}
+        data = {"timed_out": False, "_shards": shard, "hits": {"total": 3},
+                "aggregations": {"by_rule": {"buckets": [bucket]}}}
+        search.return_value = data
+        self.assertEqual(adapter.index_metrics(), (
+            'wazuh_audit_index_timestamp_seconds{signal="100101"} 1797206399\n'
+            'wazuh_audit_index_timestamp_seconds{signal="100102"} 0\n'
+            'wazuh_audit_index_success_timestamp_seconds 1797206400\n'
+        ))
+        expected = adapter.query(request("now-24h"))
+        expected["aggs"]["by_rule"]["aggs"] = {"latest": {"max": {"field": "timestamp"}}}
+        search.assert_called_once_with(expected)
+        self.assertNotIn("latest", str(adapter.search(adapter.query(request()))))
+        for change in ({"timed_out": True}, {"_shards": shard | {"failed": 1}}, {"hits": {"total": 4}}):
+            search.return_value = data | change
+            with self.assertRaises(ValueError):
+                adapter.index_metrics()
+        search.return_value = data
+        for bad in (None, "text", float("nan"), 0, 1797206400, 1797206578000):
+            bucket["latest"]["value"] = bad
+            with self.assertRaises(ValueError):
+                adapter.index_metrics()
+        search.side_effect = OSError
+        with self.assertRaises(OSError):
+            adapter.index_metrics()
+
+    def test_isolated_export_and_heartbeat(self):
+        objects = render(APP)
+        pod = objects["StatefulSet", "wazuh-core"]["template"]["spec"]
+        monitor = objects["PodMonitor", "wazuh-notify"]["podMetricsEndpoints"][0]
+        drop, keep, labels = monitor["metricRelabelings"]
+        self.assertRegex("signal", "^(" + labels["regex"] + ")$")
+        for name, owner, prefix in [("journal", "audit-receiver", "journal"), ("indexed", "audit-counts", "index")]:
+            volume = name + "-signals"
+            mounts = {c["name"]: m.get("readOnly", False) for c in pod["containers"] + pod["initContainers"]
+                      for m in c["volumeMounts"] if m["name"] == volume}
+            self.assertEqual(mounts, {owner: False, "notify": True})
+            self.assertRegex(f"node_textfile_mtime_seconds;/{name}/{name}.prom", drop["regex"])
+            for suffix in ("", "_success"):
+                self.assertRegex(f"wazuh_audit_{prefix}{suffix}_timestamp_seconds", "^(" + keep["regex"] + ")$")

@@ -1,0 +1,33 @@
+---
+# Temporary read-only view. The kubelet uses the same NFSv3 export as
+# security/authentik-backup. Never reuse or modify its live claim.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: authentik-restore-drill-nfs
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions: [nfsvers=3, hard, noatime, ro]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/proxmox
+    readOnly: true
+  claimRef:
+    name: authentik-restore-drill-nfs
+    namespace: flux-system
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: authentik-restore-drill-nfs
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: authentik-restore-drill-nfs
+  resources:
+    requests:
+      storage: 20Gi
