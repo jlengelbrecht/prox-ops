@@ -425,8 +425,9 @@ response contributes an event. Its tag uses the request ID, and an optional
 subject tag uses the authenticated entity on non-error responses. This can
 identify automation. Neither upstream digests nor client addresses, tokens,
 accessors, paths, bodies, errors or policy names are sent to Wazuh.
-A response category indicates a policy-allowed operation without a detected
-error. It cannot prove that a secret was read, changed or revoked. Check
+A response category indicates a policy-allowed operation with no top-level
+audit error, including writes with no content. The reader ignores payload
+fields, including any application errors present only there. It cannot prove that a secret was read, changed or revoked. Check
 the source separately when investigating. Do not infer compromise from a
 renewal error alone.
 

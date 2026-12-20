@@ -78,7 +78,7 @@ def bao_cases():
         dict(path="auth/demo/login", error="private-marker"),
         dict(path="auth/token/renew-self", result=ISSUED),
         dict(path="auth/token/renew-self", error="private-marker"),
-        dict(error="permission denied"), dict(result={"data": {"error": "private-marker"}}),
+        dict(error="permission denied"), dict(error="private-marker"),
         dict(path="auth/token/revoke-self"), dict(path="sys/policies/acl/private-marker"),
         dict(op="delete"), dict(op="list"), dict(op="help"),
     ]
@@ -103,6 +103,21 @@ class OpenBao(unittest.TestCase):
                 feed.validate(bad, NOW)
         self.assertNotEqual(rows[0]["subject"], sample("TargetSessionStarted1")["subject"])
 
+    def test_no_content_and_untrusted_payload(self):
+        for body in ({}, {"response": None}, {"response": {}}):
+            record = {"auth": {"policy_results": {"allowed": True}}, **body}
+            self.assertEqual(feed.bao_action("auth/token/revoke-self", "update", record), ("revoke_response", None))
+            self.assertEqual(feed.bao_action("private-marker", "delete", record), ("write_response", None))
+            with self.assertRaises(ValueError):
+                feed.bao_action("auth/demo/login", "update", record)
+            with self.assertRaises(ValueError):
+                feed.bao_action("private-marker", "delete", body)
+        for field in ("error", "errors", "http_status_code"):
+            rows, _, bad = batch(bao_pair(op="read", result={"data": {field: "private-marker"}}))
+            self.assertEqual(bad, 0)
+            self.assertEqual(rows[0]["action"], "read_response")
+            self.assertIn("subject", rows[0])
+
     def test_pairing_and_margins(self):
         first, last = bao_pair()
         normal = batch([first, last])[0]
@@ -115,8 +130,8 @@ class OpenBao(unittest.TestCase):
         for bad in ([last], [first, last, conflict], [first, bao_pair(path="other")[1]],
                     [first, bao_pair(op="read")[1]], [[str(NOW+1), first[1]], last],
                     [[str(NOW-feed.GRACE-1), first[1]], last], [first, [str(NOW), last[1][:-1]+',"type":"response"}']],
-                    bao_pair(path="auth/demo/login"), bao_pair(result={"data": {"http_status_code": 200}}),
-                    bao_pair(result={"auth": []}), bao_pair(result={}), bao_pair(error=123)):
+                    bao_pair(path="auth/demo/login"), bao_pair(path="auth/token/renew-self", result={}),
+                    bao_pair(result={"auth": []}), bao_pair(op="read", result={}), bao_pair(error=123)):
             rows, _, bad_count = batch(bad)
             self.assertFalse(rows)
             self.assertGreater(bad_count, 0)

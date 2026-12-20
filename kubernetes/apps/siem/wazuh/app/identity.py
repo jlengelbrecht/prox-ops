@@ -137,7 +137,6 @@ def bao_action(path, operation, record):
     response = section(record, "response")
     auth = section(record, "auth")
     decision = section(auth, "policy_results")
-    data = section(response, "data")
     issued = section(response, "auth")
     # A failed login never establishes the identity supplied in the request.
     login = operation == "update" and re.fullmatch(r"auth/.+/login(?:/[^/]+)?", path)
@@ -146,13 +145,15 @@ def bao_action(path, operation, record):
     denied = decision.get("allowed") is False or error == "permission denied"
     if error is not None and not isinstance(error, str):
         raise ValueError
-    if denied or error or any(k in obj for obj in (response, data) for k in ("error", "errors")):
+    # Payload keys (even "error") can be user supplied. Classify the audit
+    # envelope only, never interpret or forward response.data.
+    if denied or error:
         if login:
             return "login_error", None
         if renew:
             return "renew_error", None
         return ("denied" if denied else "operation_error"), None
-    if not response or "http_status_code" in data:
+    if not response and operation not in ("create", "update", "patch", "delete"):
         raise ValueError
     subject = auth.get("entity_id")
     if subject and (not isinstance(subject, str) or not re.fullmatch(UUID, subject)):
@@ -222,7 +223,8 @@ def bao_batch(streams, end, key):
             if (origin != pod or not 0 <= int(stamp) - int(before) <= GRACE
                     or not all(isinstance(req[k], str) and req[k] and req[k] == resp[k]
                                for k in ("operation", "path"))
-                    or not req["namespace"]["id"] or req["namespace"]["id"] != resp["namespace"]["id"]):
+                    or not isinstance(req["namespace"]["id"], str) or not req["namespace"]["id"]
+                    or req["namespace"]["id"] != resp["namespace"]["id"]):
                 raise ValueError
             action, subject = bao_action(req["path"], req["operation"], record)
             row = {"source": "openbao", "action": action, "observed_ns": stamp,
