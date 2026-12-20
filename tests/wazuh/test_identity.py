@@ -145,6 +145,55 @@ class Recovery(unittest.TestCase):
             self.assertIn("renew_error", [r["action"] for r in rows])
             self.assertNotIn(feed.MISSED, [r["action"] for r in rows])
 
+    def test_unresolved_self_renewal_uses_only_verified_prior_read(self):
+        token = "hmac-sha256:" + "b"*64
+        end = NOW+200*feed.SECOND
+        failure = wg_audit(1, 0)
+        for item in failure:
+            record = json.loads(item[1])
+            record.pop("auth", None)
+            record["request"]["client_token"] = token
+            item[1] = json.dumps(record)
+
+        def history(offset=-330, address="private-address", accessor="old", digest=token, i=8):
+            pair = bao_pair(i, op="read")
+            for index, item in enumerate(pair):
+                record = json.loads(item[1])
+                record["request"].update(remote_address=address, client_token=digest)
+                if index:
+                    record["auth"].update(policies=["openbao-warpgate"], accessor=accessor)
+                item[:] = [str(NOW+offset*feed.SECOND+index-1), json.dumps(record)]
+            return pair
+
+        late = wg_audit(2, 125, login=True)
+        with patch.object(feed, "query", return_value=[dict(stream=BAO, values=history())]) as lookup:
+            rows, _, bad = batch(failure+late, end)
+            self.assertEqual((bad, len(rows)), (0, 3))
+            self.assertIn(missed_case(), rows)
+            self.assertNotIn(token, json.dumps(rows))
+            self.assertNotIn("subject", rows[0])
+            lookup.assert_called_once_with("openbao", end, window=feed.WINDOW+feed.HISTORY)
+            rows, _, bad = batch(failure+wg_audit(2, 120, login=True), end)
+            self.assertEqual((bad, len(rows)), (0, 2))
+        for prior in ([], history(-601), history(1), history(address="other"), history(digest="opaque"),
+                      history()[:1], history()+history(i=9, accessor="different")):
+            with patch.object(feed, "query", return_value=[dict(stream=BAO, values=prior)]):
+                rows, _, bad = batch(failure+late, end)
+                self.assertEqual((bad, len(rows)), (1, 2))
+                self.assertNotIn(feed.MISSED, [r["action"] for r in rows])
+
+        with patch.object(feed, "query", side_effect=TimeoutError) as lookup:
+            values = failure+wg_audit(3, 1, entity=ROLE)+late
+            rows, _, bad = batch(values, end)
+            self.assertEqual(bad, 1)
+            self.assertEqual([r["action"] for r in rows], ["renew_error", "renew_error", feed.MISSED, "login_issued"])
+            self.assertEqual(rows[2]["reference"], rows[1]["event"])
+            lookup.assert_called_once()
+        with patch.object(feed, "query") as lookup:
+            failure[1][1] = failure[1][1].replace(token, "opaque")
+            self.assertEqual(batch(failure+late, end)[2], 1)
+            lookup.assert_not_called()
+
     def test_replay_and_journal_restart(self):
         end = NOW+200*feed.SECOND
         rows, _, bad = batch(wg_audit(1, 0)+wg_audit(2, 121, login=True), end)

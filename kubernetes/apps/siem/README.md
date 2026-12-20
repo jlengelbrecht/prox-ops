@@ -472,9 +472,20 @@ and addresses are compared only in memory. A restarted pod at a new address
 can miss this match. Check deployments and later logins when investigating.
 Successful login alone cannot establish successful secret access.
 
+If an unresolved token leaves the renewal without policies, the reader
+can make one additional bounded Loki query per poll. It looks for a
+paired, allowed read in the ten minutes before that error with the same
+OpenBao namespace, address and audit HMAC of the presented token. Only
+consistent prior policy, entity and accessor evidence can identify the
+caller. No historical rows or token digests leave the reader. The query
+covers the five-minute window plus ten minutes and the usual pairing
+margin, with the same 256-record and 1 MiB limits. An unattributed
+renewal stays searchable and signals a Discord coverage gap without
+preventing decisions for other renewals.
+
 - A complete window must include another valid OpenBao response at or
   beyond the deadline. Without that evidence, allow another minute before
-  signalling a coverage gap. A rejected or overflowing batch suppresses new
+  signalling a coverage gap. An ambiguous login, invalid base pair or overflow suppresses new
   findings for that poll. Later complete polls can still detect the miss.
   After five minutes the original error leaves the lookback. Lost or late
   records can hide a miss or create a false alarm. A quiet feed beyond
@@ -484,8 +495,8 @@ Successful login alone cannot establish successful secret access.
   commits the derived finding. Notification does not depend on indexing.
   The reader polls about every 30 seconds. Allow for scrape, evaluation
   and Alertmanager's one-minute group wait after detection. Discord and
-  priority-1 Pushover share a ten-minute notification window. A cleared
-  notification marks the end of the alert window. Verify recovery separately.
+  priority-1 Pushover share a ten-minute notification window. Both channels
+  mark the end of the alert window. Verify recovery separately.
 - Check subsequent login issuance and read outcomes, Warpgate readiness,
   service account token projection, OpenBao health and audit coverage.
   Preserve ordinary access checks. Never copy tokens or raw records into

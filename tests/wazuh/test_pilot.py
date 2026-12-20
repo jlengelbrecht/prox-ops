@@ -252,6 +252,13 @@ exec framework/python/bin/python3 -
         config = yaml.safe_load(template.replace("{{`", "").replace("`}}", ""))
         routes = config["route"]["routes"]
         names = [route["receiver"] for route in routes]
+        for name in ("discord", "pushover"):
+            receiver, = [r for r in config["receivers"] if r["name"] == name]
+            item, = receiver[name + "_configs"]
+            self.assertIn('eq .CommonLabels.alertname "WazuhWarpgateOpenBaoRecoveryMissed"', item["message"])
+            self.assertIn("Window ended", item["title"])
+            self.assertIn("Verify Warpgate access to OpenBao", item["message"])
+            self.assertIn("Nothing to do.", item["message"])
         self.assertLess(names.index("wazuh-threat"), names.index("pushover"))
         match = routes[names.index("wazuh-threat")]["matchers"]
         self.assertIn('alertname =~ "WazuhUniFiThreatDetected|WazuhNotificationTest"', match)
