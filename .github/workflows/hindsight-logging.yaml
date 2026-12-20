@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - kubernetes/apps/siem/wazuh/app/identity.py
       - scripts/hindsight-logging-ci-assets.py
       - .github/workflows/hindsight-logging.yaml
       - tests/hindsight-observability/test_alloy_native.py
@@ -46,4 +47,10 @@ jobs:
           echo "HINDSIGHT_HELM=$work/bin/helm" >> "$GITHUB_ENV"
           echo "ALLOY_CHART=$work/alloy-$alloy_chart_version.tgz" >> "$GITHUB_ENV"
           echo "ALLOY_BIN=$work/bin/alloy-linux-amd64" >> "$GITHUB_ENV"
+          # Exercise the current Wazuh count pipelines on the actual local pushes.
+          curl -fsSL --max-time 180 --max-filesize 80000000 -o "$work/logcli.zip" https://github.com/grafana/loki/releases/download/v3.7.8/logcli-linux-amd64.zip
+          echo "44b790601963193df9cc496f0c8d6782e5d28c90754ca7a697e3f5683dad2588  $work/logcli.zip" | sha256sum -c
+          unzip -p "$work/logcli.zip" logcli-linux-amd64 > "$work/bin/logcli"
+          chmod 700 "$work/bin/logcli"
+          echo "LOGCLI=$work/bin/logcli" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tests/hindsight-observability -p 'test_alloy_*.py' -v

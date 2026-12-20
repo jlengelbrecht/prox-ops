@@ -205,6 +205,89 @@ spec:
           loki.process "broad" {
             forward_to = [loki.write.default.receiver]
             stage.cri {}
+            // Drop whole records after CRI reassembly. Both proxy access logs
+            // and upstream errors can repeat credentials or escape delimiters.
+            stage.match {
+              selector = `{namespace=~"media|network"}`
+              stage.drop {
+                expression          = `(?i)(x[-_]?plex[-_]?token|api[-_]?key)`
+                drop_counter_reason = "credential_parameter"
+              }
+            }
+            // Cover encoded parameter names on the known URL surfaces too.
+            stage.match {
+              selector = `{namespace=~"media|network",app=~"envoy|sonarr"}`
+              stage.drop {
+                expression          = `(?i)([?]|%3f|\\u003f)`
+                drop_counter_reason = "sensitive_query"
+              }
+            }
+            // Keep only the shapes used by the INF-01 count queries. Select
+            // containers independently of app labels. Never copy URL tails,
+            // vault filters, callers, tool data, status text or error details.
+            stage.match {
+              selector = `{namespace=~"mcp|external-secrets",container=~"open-connector|connect-api"}`
+              stage.json {
+                drop_malformed = true
+                expressions = {
+                  oc_kind = "msg", oc_ok = "ok", oc_saved = "auditPersisted",
+                  oc_status = "status", oc_method = "method", oc_path = "path",
+                  oc_cancelled = "cancelled", op_message = "log_message",
+                }
+              }
+              stage.regex {
+                source     = "op_message"
+                expression = `^\S+ (?P<op_method>GET|POST|PUT|PATCH|DELETE) (?:(?P<op_probe>/heartbeat|/health)|/v1/\S*) completed \((?P<op_status>[1-5][0-9]{2}): [a-zA-Z0-9 .'-]+\) in [0-9.]+(s|ms|µs|ns)$`
+              }
+              stage.template {
+                source   = "connector_summary"
+                template = `{{`{{- if eq .container "connect-api" -}}
+                  {{- if .op_status -}}
+                    {{- $route := default "/v1/" .op_probe -}}
+                    {{- $message := printf "- %s %s completed (%s: -) in 0s" .op_method $route .op_status -}}
+                    {{- dict "log_message" $message | toJson -}}
+                  {{- else if contains " completed (" (default "" .op_message) -}}
+                    {"log_message":"unknown completed ("}
+                  {{- else -}}drop{{- end -}}
+                {{- else if and (eq .container "open-connector")
+                      (regexMatch "^(action run (completed|failed|cancelled|rejected)|run audit (persistence|retention) failed|runtime request completed)$" (default "" .oc_kind)) -}}
+                  {{- $record := dict "msg" .oc_kind -}}
+                  {{- if eq .oc_kind "runtime request completed" -}}
+                    {{- if regexMatch "^[1-5][0-9]{2}$" (default "" .oc_status) -}}
+                      {{- $_ := set $record "status" .oc_status -}}
+                    {{- end -}}
+                    {{- if eq .oc_path "/health" -}}
+                      {{- $_ := set $record "path" "/health" -}}
+                      {{- if eq .oc_method "GET" -}}{{- $_ := set $record "method" "GET" -}}{{- end -}}
+                      {{- if eq .oc_cancelled "false" -}}{{- $_ := set $record "cancelled" false -}}{{- end -}}
+                    {{- end -}}
+                  {{- else if hasPrefix "action run " .oc_kind -}}
+                    {{- if eq .oc_ok "true" "false" -}}{{- $_ := set $record "ok" (eq .oc_ok "true") -}}{{- end -}}
+                    {{- if eq .oc_saved "true" "false" -}}{{- $_ := set $record "auditPersisted" (eq .oc_saved "true") -}}{{- end -}}
+                  {{- end -}}
+                  {{- $record | toJson -}}
+                {{- else -}}drop{{- end -}}`}}`
+              }
+              // A missing or failed template must never fall back to input.
+              stage.regex {
+                source     = "connector_summary"
+                expression = "^(?P<connector_valid>[{])"
+              }
+              stage.labels {
+                values = {connector_valid = ""}
+              }
+              stage.match {
+                selector            = `{namespace=~"mcp|external-secrets",connector_valid!="{"}`
+                action              = "drop"
+                drop_counter_reason = "connector_unselected"
+              }
+              stage.output {
+                source = "connector_summary"
+              }
+              stage.label_drop {
+                values = ["connector_valid"]
+              }
+            }
             // Count process records after CRI decoding, before the Loki write.
             // Keep the existing node_name label. Never label process data.
             stage.match {
