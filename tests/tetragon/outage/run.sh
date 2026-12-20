@@ -35,6 +35,15 @@ ln -s busybox "$root/bin/sh"
 install -m755 guest.sh "$root/init"
 touch "$root/krt05-vm"
 case ${1:-} in
+    --media-socket|--media-sonarr)
+        kind=${1#--media-}
+        "${PYTHON:-python3}" -IB ../media/render.py "$root" "$kind"
+        if [[ $kind == socket ]]; then
+            install -m644 ../socket/guest.sh "$root/socket-test.sh"
+        fi
+        reader=../$kind/reader.c
+        ;;
+
     --socket)
         "${PYTHON:-python3}" -IB ../socket/render.py "$root"
         install -m644 ../socket/guest.sh "$root/socket-test.sh"
@@ -49,12 +58,18 @@ case ${1:-} in
 esac
 cc -Wall -Wextra -Werror -static -O2 "$reader" -o "$root/probe"
 cp "$root/probe" "$root/control"
+if [[ -f $root/pilot.yaml ]]; then cp "$root/probe" "$root/pilot"; fi
 (cd "$root" && find . -print0 | cpio --null -o -H newc --quiet) >"$work/initrd"
 timeout 90 qemu-system-x86_64 -machine pc,accel=kvm -cpu host -m 2048 -smp 2 \
     -nic none -nodefaults -no-reboot -display none -serial stdio -monitor none \
     -kernel "$KERNEL" -initrd "$work/initrd" \
     -append 'console=ttyS0 quiet panic=1 rdinit=/init' >"$work/serial"
 tr -d '\r' <"$work/serial" | grep '^LAB ' >"$work/result"
+if [[ ${1:-} == --media-* ]]; then
+    diff -u "../media/$kind.txt" "$work/result"
+    cat "$work/result"
+    exit 0
+fi
 if [[ ${1:-} == --socket ]]; then
     diff -u ../socket/expected.txt "$work/result"
     cat "$work/result"

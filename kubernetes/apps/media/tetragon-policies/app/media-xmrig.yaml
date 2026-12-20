@@ -1,0 +1,78 @@
+---
+# Sonarr has its own guards. Keep both scopes disjoint and test changes in tests/tetragon/media.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: media-xmrig
+  namespace: media
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/os: linux
+    matchExpressions:
+      - key: node-role.kubernetes.io/control-plane
+        operator: DoesNotExist
+      - key: node-role.kubernetes.io/master
+        operator: DoesNotExist
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - bookstack
+          - bookstack-mariadb-dbdump
+          - bookstack-mariadb-standalone
+          - cleanuparr
+          - fileflows
+          - maintainerr
+          - notifiarr
+          - overseerr
+          - plex
+          - prowlarr
+          - radarr
+          - tautulli
+          - tautulli-newsletter-sync
+          - uptime-kuma
+          - wizarr
+  containerSelector:
+    matchExpressions:
+      - key: name
+        operator: In
+        values:
+          - app
+          - backup
+          - bookstack
+          - copy-script
+          - dump
+          - exportarr
+          - gluetun
+          - sync
+          - uptime-kuma
+          - vpn-exporter
+  options:
+    - name: policy-mode
+      value: monitor
+    - name: override-method
+      value: fmod-ret
+  enforcers:
+    - calls: [sys_execve]
+  tracepoints:
+    - subsystem: syscalls
+      event: sys_enter_execve
+      args:
+        - index: 5
+          type: string
+      selectors:
+        - matchArgs:
+            - index: 5
+              operator: Postfix
+              values: [/xmrig]
+          matchActions:
+            - action: NotifyEnforcer
+              argError: -13
+    - subsystem: syscalls
+      event: sys_exit_execve
+      selectors:
+        - matchActions:
+            - action: CleanupEnforcerNotification
+            - action: NoPost

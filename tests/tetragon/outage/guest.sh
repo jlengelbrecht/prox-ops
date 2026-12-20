@@ -44,12 +44,17 @@ if [ -f /socket-test.sh ]; then
     exit 1
 fi
 if [ -f /observer.yaml ]; then tp add /observer.yaml; fi
+if [ -f /pilot.yaml ]; then
+    guard=media-xmrig
+    tp add /pilot.yaml
+fi
 tp add /observe.yaml
 /probe allow
 /control allow
 [ "$(count monitor_notify_enforcer)" = 3 ]
 [ "$(count notify_enforcer)" = 0 ]
 echo LAB monitor
+if [ -f /pilot.yaml ]; then /pilot deny; fi
 if [ -f /observer.yaml ]; then echo "LAB observed $(count post detect-cryptominers)"; fi
 tp set-mode "$guard" enforce
 /probe deny
@@ -66,7 +71,14 @@ if [ -f /observer.yaml ]; then
         *) exit 1 ;;
     esac
 fi
+if [ -f /pilot.yaml ]; then
+    /pilot deny
+    tp set-mode "$guard" monitor
+    /probe allow
+    /pilot deny
+fi
 tp delete "$guard"
+if [ -f /pilot.yaml ]; then /pilot deny; fi
 /probe allow
 /control allow
 [ "$(count notify_enforcer)" = 0 ]
