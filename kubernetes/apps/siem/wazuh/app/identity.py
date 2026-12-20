@@ -52,6 +52,8 @@ QUERIES = {
     "warpgate": (r'{namespace="access",app="warpgate",container="warpgate"}'
                  r' |= "audit:" | decolorize |~ `audit: [A-Za-z ]+ _type="('
                  + "|".join(WARPGATE) + r')"`'),
+    "openbao": (r'{namespace="openbao",app="openbao",container="openbao"}'
+                r' |~ `"type"\s*:\s*"(request|response)"`'),
 }
 
 
@@ -113,6 +115,139 @@ def warpgate(line):
     return action, None if action == "authentication_failed" else ref("user_id"), change
 
 
+# Request context never leaves this process. Correlate before projecting a single
+# response, including failures. Do not interpret a policy decision as execution.
+BAO_LIMIT = 256
+BAO_ACTIONS = (
+    "login_issued", "login_error", "renew_issued", "renew_error", "denied",
+    "operation_error", "revoke_response", "admin_response", "write_response",
+    "read_response", "other_response",
+)
+
+
+def bao_action(path, operation, record):
+    def section(parent, name):
+        obj = parent.get(name)
+        if obj is None:
+            return {}
+        if not isinstance(obj, dict):
+            raise ValueError
+        return obj
+
+    response = section(record, "response")
+    auth = section(record, "auth")
+    decision = section(auth, "policy_results")
+    issued = section(response, "auth")
+    # A failed login never establishes the identity supplied in the request.
+    login = operation == "update" and re.fullmatch(r"auth/.+/login(?:/[^/]+)?", path)
+    renew = operation == "update" and path in ("auth/token/renew", "auth/token/renew-self")
+    error = record.get("error")
+    if error is not None and not isinstance(error, str):
+        raise ValueError
+    # Go multierror lists each underlying error as a separate bullet.
+    wrapped = (re.match(r"^[0-9]+ errors? occurred:\s*\* ", error or "")
+               and re.search(r"(?m)^[ \t]*\* permission denied[ \t]*\r?$", error))
+    denied = decision.get("allowed") is False or error == "permission denied" or wrapped
+    # Payload keys (even "error") can be user supplied. Classify the audit
+    # envelope only, never interpret or forward response.data.
+    if denied or error:
+        if login:
+            return "login_error", None
+        if renew:
+            return "renew_error", None
+        return ("denied" if denied else "operation_error"), None
+    if not response and operation not in ("create", "update", "patch", "delete"):
+        raise ValueError
+    subject = auth.get("entity_id")
+    if subject and (not isinstance(subject, str) or not re.fullmatch(UUID, subject)):
+        raise ValueError
+    if login or renew:
+        if (not isinstance(issued.get("client_token"), str) or not issued["client_token"]
+                or (login and subject != issued.get("entity_id"))):
+            raise ValueError
+        return ("login_issued" if login else "renew_issued"), subject
+    if decision.get("allowed") is not True:
+        raise ValueError
+    if operation in ("read", "list"):
+        return "read_response", subject
+    if operation == "update" and path in ("auth/token/revoke", "auth/token/revoke-self",
+                                         "auth/token/revoke-accessor", "auth/token/revoke-orphan"):
+        return "revoke_response", subject
+    if operation in ("create", "update", "patch", "delete"):
+        if path.startswith(("sys/", "auth/", "identity/")):
+            return "admin_response", subject
+        return "write_response", subject
+    return "other_response", subject
+
+
+def bao_batch(streams, end, key):
+    pairs = {}
+    scanned = rejected = 0
+    rows = []
+    for stream in streams:
+        labels = stream.get("stream") if isinstance(stream, dict) else None
+        if (not isinstance(labels, dict)
+                or any(labels.get(k) != "openbao" for k in ("namespace", "app", "container"))
+                or not isinstance(labels.get("pod"), str)
+                or not re.fullmatch(r"openbao-[0-9]+", labels["pod"])):
+            return [], scanned, rejected + 1
+        pod = labels["pod"]
+        for stamp, line in stream["values"]:
+            scanned += 1
+            if scanned > BAO_LIMIT:
+                return [], scanned, 1  # Partial results could hide a conflicting half.
+            try:
+                if not end - WINDOW - GRACE <= int(stamp) <= end:
+                    raise ValueError
+                record = json.loads(line, object_pairs_hook=unique)
+                request = record["request"]
+                uid, kind = request["id"], record["type"]
+                if not re.fullmatch(UUID, uid) or kind not in ("request", "response"):
+                    raise ValueError
+                pair = pairs.setdefault(uid, {})
+                value = pod, stamp, record
+                if pair.setdefault(kind, value) != value:
+                    pair["conflict"] = True
+            except (KeyError, ValueError, TypeError, RecursionError):
+                rejected += 1
+
+    for uid, pair in pairs.items():
+        try:
+            if "conflict" in pair:
+                raise ValueError
+            if "response" not in pair:
+                # Allow time for an in-flight request, ignoring the left lookback margin.
+                if end - WINDOW <= int(pair["request"][1]) <= end - GRACE:
+                    raise ValueError
+                continue
+            pod, stamp, record = pair["response"]
+            if int(stamp) < end - WINDOW:
+                continue
+            origin, before, first = pair["request"]
+            req, resp = first["request"], record["request"]
+            if (origin != pod or not 0 <= int(stamp) - int(before) <= GRACE
+                    or not all(isinstance(req[k], str) and req[k] and req[k] == resp[k]
+                               for k in ("operation", "path"))
+                    or not isinstance(req["namespace"]["id"], str) or not req["namespace"]["id"]
+                    or req["namespace"]["id"] != resp["namespace"]["id"]):
+                raise ValueError
+            action, subject = bao_action(req["path"], req["operation"], record)
+            row = {"source": "openbao", "action": action, "observed_ns": stamp,
+                   "event": tag(key, "openbao", "event", uid)}
+            if subject:
+                row["subject"] = tag(key, "openbao", "subject", subject)
+            validate(row, end)
+            rows.append(row)
+        except (KeyError, ValueError, TypeError, RecursionError):
+            rejected += 1
+    rows.sort(key=lambda row: row["observed_ns"])
+    return rows, scanned, rejected
+
+
+def tag(key, source, kind, value):
+    return hmac.digest(key, f"inf01/{source}/{kind}/{value}".encode(), "sha256").hex()
+
+
 def project(source, labels, stamp, line, key):
     if labels["app"] != source:
         raise ValueError
@@ -129,17 +264,14 @@ def project(source, labels, stamp, line, key):
     else:
         raise ValueError
 
-    def tag(kind, value):
-        return hmac.digest(key, f"inf01/{source}/{kind}/{value}".encode(), "sha256").hex()
-
     row = dict(source=source, action=action, observed_ns=stamp,
-               event=tag("event", f'{labels["pod"]}/{stamp}/{action}/{subject}/{change}'))
+               event=tag(key, source, "event", f'{labels["pod"]}/{stamp}/{action}/{subject}/{change}'))
     if subject:
-        row["subject"] = tag("subject", subject)
+        row["subject"] = tag(key, source, "subject", subject)
     if change:
         kind = ("target" if action in ("started", "ended") else "role" if action.endswith(("_granted", "_revoked"))
                 else "approval" if action in ("requested", "approved", "rejected", "timed_out") else "auth")
-        row["reference"] = tag(kind, change)
+        row["reference"] = tag(key, source, kind, change)
     return row
 
 
@@ -150,6 +282,9 @@ def validate(row, now):
     fields = {"source", "action", "observed_ns", "event"}
     if source == "authentik" and action in AUTHENTIK_ACTIONS:
         if action != "login_failed" and "subject" in row:
+            fields.add("subject")
+    elif source == "openbao" and action in BAO_ACTIONS:
+        if action not in ("login_error", "renew_error", "denied", "operation_error") and "subject" in row:
             fields.add("subject")
     elif source == "warpgate" and action in ACTIONS:
         fields.add("reference")
@@ -175,7 +310,8 @@ def context(server):
 
 
 def query(source, end):
-    params = urlencode(dict(query=QUERIES[source], start=end-WINDOW, end=end, direction="forward", limit=LIMIT+1))
+    lookback, limit = (WINDOW + GRACE, BAO_LIMIT) if source == "openbao" else (WINDOW, LIMIT)
+    params = urlencode(dict(query=QUERIES[source], start=end-lookback, end=end, direction="forward", limit=limit+1))
     conn = http.client.HTTPConnection("loki.observability.svc", 3100, timeout=10)
     try:
         conn.request("GET", "/loki/api/v1/query_range?" + params, headers={"X-Scope-OrgID": "1"})
@@ -209,22 +345,29 @@ def send(rows, gap=None):
 def poll(key):
     complete = True
     for source in QUERIES:
+        if source == "openbao" and os.environ.get("OPENBAO_AUDIT") != "enabled":
+            continue
         end = time.time_ns() - 5 * SECOND
         try:
-            batch = []
-            scanned = rejected = 0
-            for stream in query(source, end):
-                for stamp, line in stream["values"]:
-                    scanned += 1
-                    try:
-                        if not end - WINDOW <= int(stamp) <= end:
-                            raise ValueError
-                        row = project(source, stream["stream"], stamp, line, key)
-                        validate(row, end)
-                        batch.append(row)
-                    except (KeyError, ValueError, TypeError, RecursionError):
-                        rejected += 1
-            gap = source if rejected or scanned > LIMIT else None
+            streams = query(source, end)
+            if source == "openbao":
+                batch, scanned, rejected = bao_batch(streams, end, key)
+            else:
+                batch = []
+                scanned = rejected = 0
+                for stream in streams:
+                    for stamp, line in stream["values"]:
+                        scanned += 1
+                        try:
+                            if not end - WINDOW <= int(stamp) <= end:
+                                raise ValueError
+                            row = project(source, stream["stream"], stamp, line, key)
+                            validate(row, end)
+                            batch.append(row)
+                        except (KeyError, ValueError, TypeError, RecursionError):
+                            rejected += 1
+            overflow = len(batch) > LIMIT if source == "openbao" else scanned > LIMIT
+            gap = source if rejected or overflow else None
             written = send(batch[:LIMIT], gap=gap)
             print(f"{source} scanned={scanned} rejected={rejected} written={written}", flush=True)
             if gap:

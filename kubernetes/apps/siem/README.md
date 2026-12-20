@@ -333,7 +333,7 @@ connecting to a live cluster.
 ## Identity and administrative access
 
 In Threat Hunting use `rule.groups: "identity_access"`, then filter on
-`data.identity.source` or `data.identity.action`. Rule IDs are fixed.
+`data.identity.source` or `data.identity.action`. Rule IDs are fixed. See also [OpenBao](#openbao-audit-feed).
 
 | Rules in order | Source | Actions in order |
 | --- | --- | --- |
@@ -388,10 +388,72 @@ recovery because a manager reread can duplicate alerts.
   even during quiet periods. Compare `wazuh_identity_latest_seconds` by
   signal with source activity and indexed events. The heartbeat alone
   cannot detect silent upstream loss or prove indexing.
-- Roll back by reverting the feed through Flux. Preserve the journal and
-  key. Verify Wazuh readiness and fresh UniFi and Kubernetes receipt after
-  the single-pod restart. UDP during replacement can be lost. No changes
-  to login, authorization, active response or threat notification routes.
+- To stop all identity forwarding, scale the reader to zero through Flux.
+  Preserve the journal and key. Expect `WazuhIdentityDeliveryFailed` to
+  fire after two minutes without a ready replica. A sustained stop also
+  triggers `WazuhIdentityHeartbeatMissing` about four minutes after the
+  last successful receiver POST. Allow time for scraping and evaluation
+  plus Alertmanager's one-minute wait for a new group. Both are Discord
+  warnings with cleared messages after recovery. Neither pages.
+- After the single-pod Wazuh replacement, verify readiness and fresh
+  UniFi and Kubernetes receipt. UDP during replacement can be lost.
+  No changes to login, authorization, active response or threat routes.
+
+### OpenBao audit feed
+
+Use `rule.groups: "openbao"` or `data.identity.source: "openbao"` in Threat Hunting.
+Filter by `rule.id: "100533"` for renewal errors. These are review signals
+without an active response or a threat notification route.
+
+| ID | Action | Meaning |
+| --- | --- | --- |
+| 100530 | login_issued | Login returned a token |
+| 100531 | login_error | Login error, including denied login |
+| 100532 | renew_issued | Token renewal returned a token |
+| 100533 | renew_error | Token renewal error, including denied renewal |
+| 100534 | denied | Other explicit permission denial |
+| 100535 | operation_error | Other error response |
+| 100536 | revoke_response | Token revocation response |
+| 100537 | admin_response | Write response under system, authentication or identity endpoints |
+| 100538 | write_response | Other create, update, patch or delete response |
+| 100539 | read_response | Read or list response |
+| 100540 | other_response | Other authorized operation response |
+
+The existing [stdout audit device](https://openbao.org/docs/audit/) supplies
+request and response records through Alloy and Loki. No direct OpenBao
+connection, new credential, change to the audit device or operational log
+collection is required. Several endpoints such as seal status and health
+are outside the audit stream. Silent upstream loss needs separate checking.
+
+The reader joins a unique request and response on the same OpenBao pod by
+request ID and verifies matching namespace ID, path and operation. Only the
+response contributes an event. Its tag uses the request ID, and an optional
+subject tag uses the authenticated entity on non-error responses. This can
+identify automation. Neither upstream digests nor client addresses, tokens,
+accessors, paths, bodies, errors or policy names are sent to Wazuh.
+A response category indicates a policy-allowed operation with no top-level
+audit error, including writes with no content. The reader ignores payload
+fields, including any application errors present only there. It cannot prove that a secret was read, changed or revoked. Check
+the source separately when investigating. Do not infer compromise from a
+renewal error alone.
+
+For each five-minute response window the query fetches one extra minute
+of request history. Missing responses get one minute of grace. Conflicts,
+unmatched responses, excessive delay or unsupported formats flag gaps.
+Above 256 input records the reader rejects the whole OpenBao batch to
+avoid joining partial data. The Loki reply limit is 1 MiB. More than 64
+projected events in one window flags overflow and sends the oldest 64.
+Compare paired Loki counts with distinct journal and indexed event tags
+by response timestamp, using a closed window. Check the OpenBao gap and
+latest metrics alongside reader health. The shared journal can fill faster
+with read activity. Check growth at least weekly and act on its capacity
+warning before all three feeds stall.
+
+For an OpenBao-only rollback set `OPENBAO_AUDIT` to `disabled` in the
+reader Deployment through Flux and confirm the other polls continue.
+Keep the new receiver, rules and journal. A receiver predating this feed
+cannot recover a journal containing OpenBao rows. Confirm no additional
+OpenBao writes after rollout. Re-enabling replays only the overlap.
 
 ## Tetragon policy observations
 
