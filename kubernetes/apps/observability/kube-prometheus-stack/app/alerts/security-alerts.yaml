@@ -163,6 +163,12 @@ spec:
             and on (node) tetragon_missed_link_probes_total{job="tetragon",policy="sonarr-runtime-socket",attach="security_socket_connect"}
             and on (node) tetragon_missed_prog_probes_total{job="tetragon",policy="sonarr-runtime-socket",attach="security_socket_connect"}
             unless on (node) kube_node_role{role=~"control-plane|master"} == 1
+        - record: sonarr:socket_guard_configured
+          expr: |
+            max(kube_tetragon_policy_info{
+              policy_namespace="media",policy="sonarr-runtime-socket",policy_mode="enforce",
+              selector_name="sonarr",selector_instance="sonarr",selector_controller="sonarr"
+            } == 1)
         - record: sonarr:socket_guard_covered
           expr: |
             max by (namespace, pod, uid, node) (
@@ -171,7 +177,12 @@ spec:
             and on (namespace, pod, uid) sonarr:running_pod
             and on (namespace, pod, uid) kube_pod_container_info{namespace="media",container="app"}
             and on (namespace, pod, uid) kube_pod_container_info{namespace="media",container="exportarr"}
+            and on (namespace, pod, uid) kube_pod_labels{
+              namespace="media",label_app_kubernetes_io_name="sonarr",
+              label_app_kubernetes_io_instance="sonarr",label_app_kubernetes_io_controller="sonarr"
+            } == 1
             and on (node) sonarr:socket_guard_attached
+            and on () sonarr:socket_guard_configured
         # Drop pod and node labels on the alert to keep the timer running
         # through repeated moves. Check available replicas if pod data vanishes.
         - record: sonarr:socket_guard_gap

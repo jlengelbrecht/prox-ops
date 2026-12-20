@@ -17,6 +17,12 @@ def samples(fault=None):
     def add(series, values="1x25"):
         rows.append(dict(series=series, values=values))
 
+    mode = "monitor" if fault == "monitor" else "enforce"
+    controller = "other" if fault == "policy-selector" else "sonarr"
+    if fault != "policy-missing":
+        add(f'kube_tetragon_policy_info{{policy_namespace="media",policy="sonarr-runtime-socket",'
+            f'policy_mode="{mode}",selector_name="sonarr",selector_instance="sonarr",'
+            f'selector_controller="{controller}"}}')
     # Move between two workers at minute 3. The old worker keeps its probe.
     add('kube_deployment_spec_replicas{namespace="media",deployment="sonarr"}')
     add('kube_deployment_status_replicas_available{namespace="media",deployment="sonarr"}')
@@ -31,6 +37,10 @@ def samples(fault=None):
                 add(f'kube_pod_status_phase{{{pod},phase="Running"}}', running)
             add(f'kube_pod_info{{{pod},node="{node}",host_network="false",'
                 'created_by_kind="ReplicaSet",created_by_name="sonarr-abc123"}', running)
+        instance = "other" if problem == "labels" else "sonarr"
+        if problem != "labels-missing":
+            add(f'kube_pod_labels{{{pod},label_app_kubernetes_io_name="sonarr",'
+                f'label_app_kubernetes_io_instance="{instance}",label_app_kubernetes_io_controller="sonarr"}}', running)
         for c in ("app", "exportarr"):
             if problem != c:
                 add(f'kube_pod_container_info{{{pod},container="{c}"}}', running)
@@ -64,9 +74,12 @@ def run():
 
     tests = []
     for fault in (None, "inventory", "maps", "link", "prog", "control", "app", "exportarr",
-                  "down", "recovery", "preview", "phase"):
+                  "down", "recovery", "preview", "phase", "monitor", "policy-selector",
+                  "policy-missing", "labels", "labels-missing"):
         checks = []
         for minute, count in ((2, 0), (7, 0), (8, 1), (17, 1), (18, 2), (21, 2)):
+            if fault in ("monitor", "policy-selector", "policy-missing"):
+                count = int(minute >= 5) + int(minute >= 15)
             if fault in (None, "phase") or (fault == "recovery" and minute >= 20):
                 count = 0
             checks.append(dict(eval_time=f"{minute}m", alertname=ALERT, exp_alerts=expected[:count]))
@@ -76,6 +89,20 @@ def run():
         dict(series=f'kube_deployment_{metric}{{namespace="media",deployment="sonarr"}}', values="0x20")
         for metric in ("spec_replicas", "status_replicas_available")
     ], alert_rule_test=[dict(eval_time="18m", alertname=ALERT, exp_alerts=[])]))
+    inv = next(r for r in group["rules"] if r.get("alert") == "TetragonSonarrInventoryMissing")
+    tests.append(dict(name="unknown inventory", interval="1m", input_series=[], alert_rule_test=[
+        dict(alertname=inv["alert"], eval_time="4m", exp_alerts=[]),
+        dict(alertname=inv["alert"], eval_time="6m", exp_alerts=[dict(
+            exp_labels=dict(inv["labels"], namespace="media", deployment="sonarr"),
+            exp_annotations=inv["annotations"])]),
+    ]))
+    inputs = samples("link")
+    for row in inputs.copy():
+        if 'uid="new"' in row["series"]:
+            row["values"] = "_ _ _ 1x6 stale"
+            inputs.append(dict(series=row["series"].replace("new", "third"), values="_ _ _ _ _ _ _ _ _ _ 1x12"))
+    tests.append(dict(name="repeat move", interval="1m", input_series=inputs, alert_rule_test=[
+        dict(alertname=ALERT, eval_time="18m", exp_alerts=expected)]))
     # Preserve the real routing and inhibition logic, replacing every destination with a sink.
     secret = yaml.safe_load((STACK / "alertmanager-externalsecret.yaml").read_text())
     config = secret["spec"]["target"]["template"]["data"]["alertmanager.yaml"]

@@ -8,7 +8,8 @@ connections to containerd or establish that an individual call was denied.
 | --- | --- |
 | `sonarr:running_pod` | Running Sonarr Deployment pod name and UID, including a running container during startup. |
 | `sonarr:socket_guard_attached` | Ready node with a responding agent, positive map allocation for the media guard, socket link and program. Control-plane roles are excluded. |
-| `sonarr:socket_guard_covered` | Current pod UID, placement, both container names and a matching attachment. |
+| `sonarr:socket_guard_configured` | Guard resource requests enforcement and selects all three expected Sonarr labels. |
+| `sonarr:socket_guard_covered` | Current pod UID, placement, all three labels, both container names, declared enforcement and a matching attachment. |
 | `sonarr:socket_guard_gap` | An uncovered running pod or more available replicas than covered pods. Absent in steady state. |
 
 The alerts keep one timer across pod and node changes. A gap lasting five
@@ -17,6 +18,13 @@ Discord and priority-1 Pushover. The existing Alertmanager inhibition rule
 suppresses the warning during escalation. Allow for scrape, evaluation and
 grouping delays. A missing deployment inventory warns separately. Scaling
 to zero intentionally does not page.
+
+Kube-state-metrics lists and watches namespaced policies and exports the three
+application labels for pods in all namespaces. The configured mode comes
+from the Kubernetes resource. Agent metrics establish attachment. Neither
+source confirms the in-kernel mode or every selector and action. A rollback
+to monitor intentionally reports a gap. If reverting the metrics integration,
+revert the dependent queries together.
 
 On a gap check the current Sonarr ReplicaSet and containers, the live
 `media/sonarr-runtime-socket` policy, Flux, node labels, and Tetragon
