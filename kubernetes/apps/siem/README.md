@@ -388,12 +388,16 @@ recovery because a manager reread can duplicate alerts.
   even during quiet periods. Compare `wazuh_identity_latest_seconds` by
   signal with source activity and indexed events. The heartbeat alone
   cannot detect silent upstream loss or prove indexing.
-- To stop all identity forwarding, scale the reader to zero through Flux. Preserve the journal and
-  key. After two minutes at zero replicas expect a Discord warning for
-  `WazuhIdentityDeliveryFailed` and a cleared message after recovery.
-  This warning does not page. Verify Wazuh readiness and fresh UniFi and Kubernetes receipt after
-  the single-pod restart. UDP during replacement can be lost. No changes
-  to login, authorization, active response or threat notification routes.
+- To stop all identity forwarding, scale the reader to zero through Flux.
+  Preserve the journal and key. Expect `WazuhIdentityDeliveryFailed` to
+  fire after two minutes without a ready replica. A sustained stop also
+  triggers `WazuhIdentityHeartbeatMissing` about four minutes after the
+  last successful receiver POST. Allow time for scraping and evaluation
+  plus Alertmanager's one-minute wait for a new group. Both are Discord
+  warnings with cleared messages after recovery. Neither pages.
+- After the single-pod Wazuh replacement, verify readiness and fresh
+  UniFi and Kubernetes receipt. UDP during replacement can be lost.
+  No changes to login, authorization, active response or threat routes.
 
 ### OpenBao audit feed
 
