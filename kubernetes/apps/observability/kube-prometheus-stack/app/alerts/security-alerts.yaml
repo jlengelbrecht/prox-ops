@@ -141,3 +141,75 @@ spec:
           annotations:
             summary: "Miner policy matched in {{ $labels.namespace }}"
             description: "Investigate the executable match for {{ $labels.workload }}. This policy only observes activity."
+
+    # Match the current replica by UID. A previous pod, another worker or
+    # the non-blocking preview must never satisfy the new replica's check.
+    - name: sonarr-runtime-coverage
+      interval: 1m
+      rules:
+        - record: sonarr:running_pod
+          expr: |
+            max by (namespace, pod, uid) (
+              (kube_pod_status_phase{namespace="media",pod=~"sonarr-[a-z0-9]+-[a-z0-9]+",phase="Running"} == 1)
+              or
+              (kube_pod_container_status_running{namespace="media",pod=~"sonarr-[a-z0-9]+-[a-z0-9]+",container=~"app|exportarr"} == 1)
+            )
+        - record: sonarr:socket_guard_attached
+          expr: |
+            max by (node) (
+              (tetragon_tracingpolicy_kernel_memory_bytes{job="tetragon",policy_namespace="media",policy="sonarr-runtime-socket"} > bool 0) == 1
+            )
+            and on (node) node:tetragon_agent_up:max
+            and on (node) tetragon_missed_link_probes_total{job="tetragon",policy="sonarr-runtime-socket",attach="security_socket_connect"}
+            and on (node) tetragon_missed_prog_probes_total{job="tetragon",policy="sonarr-runtime-socket",attach="security_socket_connect"}
+            unless on (node) kube_node_role{role=~"control-plane|master"} == 1
+        - record: sonarr:socket_guard_covered
+          expr: |
+            max by (namespace, pod, uid, node) (
+              kube_pod_info{namespace="media",created_by_kind="ReplicaSet",created_by_name=~"sonarr-[a-z0-9]+",node!="",host_network="false"} == 1
+            )
+            and on (namespace, pod, uid) sonarr:running_pod
+            and on (namespace, pod, uid) kube_pod_container_info{namespace="media",container="app"}
+            and on (namespace, pod, uid) kube_pod_container_info{namespace="media",container="exportarr"}
+            and on (node) sonarr:socket_guard_attached
+        # Drop pod and node labels on the alert to keep the timer running
+        # through repeated moves. Check available replicas if pod data vanishes.
+        - record: sonarr:socket_guard_gap
+          expr: |
+            max(
+              sonarr:running_pod
+              unless on (namespace, pod, uid) sonarr:socket_guard_covered
+            )
+            or
+            (max(kube_deployment_status_replicas_available{namespace="media",deployment="sonarr"})
+             > (count(sonarr:socket_guard_covered) or vector(0)))
+        - alert: TetragonSonarrSocketCoverageMissing
+          expr: sonarr:socket_guard_gap > 0
+          for: 5m
+          labels:
+            severity: warning
+            component: tetragon
+            namespace: media
+          annotations:
+            summary: Sonarr runtime socket coverage unverified
+            description: Check Sonarr and Exportarr placement, policy selectors and the Tetragon socket probe on the current worker.
+        - alert: TetragonSonarrSocketCoverageMissing
+          expr: sonarr:socket_guard_gap > 0
+          for: 15m
+          labels:
+            severity: critical
+            pager: "true"
+            component: tetragon
+            namespace: media
+          annotations:
+            summary: Sonarr runtime socket coverage unverified for 15 minutes
+            description: Verify the current worker and restore the Sonarr socket guard through Flux. Avoid production socket tests.
+        - alert: TetragonSonarrInventoryMissing
+          expr: absent(kube_deployment_spec_replicas{namespace="media",deployment="sonarr"})
+          for: 5m
+          labels:
+            severity: warning
+            component: tetragon
+          annotations:
+            summary: Sonarr deployment inventory unavailable
+            description: Check kube-state-metrics and the Sonarr deployment before relying on socket coverage.
