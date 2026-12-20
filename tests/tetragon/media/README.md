@@ -51,3 +51,36 @@ or launch test executables in the cluster.
    load problems remove just the two new policy references and verify
    pruning. Keep both Sonarr guards, original observations and access
    services intact. Allow for a reload gap and GitOps review latency.
+
+## Coverage after activation
+
+One shared alert warns in Discord after a continuous five-minute gap.
+At fifteen minutes Discord and priority-1 Pushover receive the critical
+alert. The timer survives pod moves. Sonarr keeps its own socket alert.
+A short Job can finish between scrapes or before the warning delay.
+Inventory includes running media pods outside the Sonarr deployment,
+so a new app or container outside the approved lists needs review.
+
+Use these queries in Prometheus.
+
+- `media:guard_running unless on(namespace,pod,uid) media:guard_covered`
+  lists running pods missing coverage.
+- `media:guards_attached` identifies Ready workers reporting both sets of
+  probes. Compare with node roles and the new pod's worker. Hook metrics
+  lack policy namespaces, so a name collision invalidates the evidence.
+- `media:guards_configured` is one when both resources declare enforcement.
+  A monitoring rollback should clear the coverage signal.
+- `media:guard_gap` also compares available non-Sonarr replicas with the
+  number of covered ReplicaSet pods. Check kube-state-metrics if the gap
+  appears without an attributable pod. The existing inventory warning
+  detects loss of the Sonarr deployment series.
+
+The signals indicate configuration and attachment. They cannot verify
+kernel mode, every selector, or attribution of an individual operation.
+Compare both live specs with Git and check actual workload owner chains,
+pod labels, host access, container names and policy actions separately.
+Keep the existing Wazuh detector independent. Coverage alerts contain
+no event or pod details.
+
+Run `python3 -B tests/tetragon/socket/test_coverage.py` from the root
+to test both groups with simulated telemetry and empty receivers.
