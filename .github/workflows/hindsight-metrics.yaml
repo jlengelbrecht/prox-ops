@@ -3,6 +3,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - kubernetes/apps/observability/loki/app/exposure-alerts.yaml
+      - tests/hindsight-observability/check_loki_exposure.py
       - scripts/hindsight-metrics-ci-assets.py
       - .github/workflows/hindsight-metrics.yaml
       - tests/hindsight-observability/test_manifests.py
@@ -66,6 +68,7 @@ jobs:
       - run: python -m unittest discover -s tests/hindsight-observability -p test_worker_topology.py -v
       - run: python -m unittest discover -s tests/hindsight-observability -p test_promtool_assets.py -v
       - run: python tests/hindsight-observability/run_promtool_fixtures.py
+      - run: python tests/hindsight-observability/check_loki_exposure.py
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
