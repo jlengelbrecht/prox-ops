@@ -1,0 +1,54 @@
+---
+rule_files: [identity.yaml]
+evaluation_interval: 1m
+tests:
+  - name: absent receiver and reader
+    interval: 1m
+    promql_expr_test:
+      - expr: count(ALERTS{component="identity",alertstate="firing"})
+        eval_time: 3m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+  - name: silent healthy inputs, missed heartbeat, recovery
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-identity-reader"}'
+        values: '1x7'
+      - series: 'wazuh_identity_heartbeat_seconds{job="wazuh-notify",namespace="siem"}'
+        values: '0x5 360 420'
+    promql_expr_test:
+      - expr: ALERTS{component="identity"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="WazuhIdentityHeartbeatMissing",alertstate="firing"})
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{component="identity"}
+        eval_time: 7m
+        exp_samples: []
+  - name: late rejection remains visible after successful polls and capacity warns early
+    interval: 1m
+    input_series:
+      - series: 'wazuh_identity_gap_seconds{job="wazuh-notify",namespace="siem",signal="warpgate"}'
+        values: '0 60x12'
+      - series: 'wazuh_identity_gap_seconds{job="wazuh-notify",namespace="siem",signal="authentik"}'
+        values: '0x13'
+      - series: 'wazuh_identity_journal_bytes{job="wazuh-notify",namespace="siem"}'
+        values: '67108863 67108864x12'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="WazuhIdentityWindowIncomplete",alertstate="firing"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ALERTS{alertname="WazuhIdentityWindowIncomplete"}
+        eval_time: 11m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="WazuhIdentityJournalCapacity",alertstate="firing"})
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 1

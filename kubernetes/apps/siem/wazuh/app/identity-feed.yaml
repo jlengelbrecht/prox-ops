@@ -1,0 +1,209 @@
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: wazuh-identity-key
+spec:
+  length: 64
+  digits: 16
+  symbols: 0
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: wazuh-identity-key
+spec:
+  refreshPolicy: CreatedOnce
+  target:
+    name: wazuh-identity-key
+    creationPolicy: Orphan
+    immutable: true
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: wazuh-identity-key
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-identity-server
+spec:
+  secretName: wazuh-identity-server
+  issuerRef: {name: wazuh-core-ca}
+  dnsNames: [wazuh-identity.siem.svc]
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, key encipherment, server auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wazuh-identity-reader
+spec:
+  secretName: wazuh-identity-reader
+  issuerRef: {name: wazuh-core-ca}
+  dnsNames: [wazuh-identity-reader.siem.svc]
+  privateKey: {algorithm: RSA, size: 2048, rotationPolicy: Always}
+  duration: 2160h
+  renewBefore: 720h
+  usages: [digital signature, client auth]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-identity
+spec:
+  selector: {app.kubernetes.io/name: wazuh-core}
+  ports:
+    - {name: https, port: 8447, targetPort: 8447}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-identity-receive
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-core}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: wazuh-identity-reader}
+      ports: [{port: 8447, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wazuh-identity-reader
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: wazuh-identity-reader}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+              app.kubernetes.io/component: single-binary
+      ports: [{port: 3100, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: wazuh-core}
+      ports: [{port: 8447, protocol: TCP}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wazuh-identity-reader
+  annotations:
+    secret.reloader.stakater.com/reload: wazuh-identity-reader,wazuh-identity-key
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: wazuh-identity-reader}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wazuh-identity-reader}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: reader
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          command: [python, -IB, /app/identity.py, read]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: client, mountPath: /tls, readOnly: true}
+            - {name: key, mountPath: /key, readOnly: true}
+            - {name: health, mountPath: /health}
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -IBc
+                - "import os,time,sys; sys.exit(time.time()-os.stat('/health/delivered').st_mtime > 105)"
+            periodSeconds: 15
+            timeoutSeconds: 4
+            failureThreshold: 1
+      volumes:
+        - name: code
+          configMap: {name: wazuh-identity-code}
+        - name: client
+          secret: {secretName: wazuh-identity-reader, defaultMode: 0440}
+        - name: key
+          secret: {secretName: wazuh-identity-key, defaultMode: 0440}
+        - name: health
+          emptyDir: {sizeLimit: 1Mi}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: wazuh-identity
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: wazuh-identity
+      rules:
+        - alert: WazuhIdentityDeliveryFailed
+          expr: |
+            (kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-identity-reader"} < 1)
+            or absent(kube_deployment_status_replicas_available{namespace="siem",deployment="wazuh-identity-reader"})
+          for: 2m
+          labels: {severity: warning, component: identity}
+          annotations:
+            summary: Wazuh identity reader has incomplete coverage
+            description: Check reader health, rejection counts, query limits, certificates and Loki before the five-minute window expires.
+        - alert: WazuhIdentityHeartbeatMissing
+          expr: |
+            absent(wazuh_identity_heartbeat_seconds{namespace="siem",job="wazuh-notify"})
+            or abs(time() - wazuh_identity_heartbeat_seconds{namespace="siem",job="wazuh-notify"}) > 120
+          for: 2m
+          labels: {severity: warning, component: identity}
+          annotations:
+            summary: Wazuh identity journal heartbeat missing
+            description: Check the identity receiver, textfile exporter, storage and reader. Quiet sources still send heartbeats.
+        - alert: WazuhIdentityWindowIncomplete
+          expr: |
+            (wazuh_identity_gap_seconds{namespace="siem",job="wazuh-notify"} > 0)
+            and (time() - wazuh_identity_gap_seconds{namespace="siem",job="wazuh-notify"} < 600)
+          labels: {severity: warning, component: identity}
+          annotations:
+            summary: Wazuh identity source had rejected rows or overflow
+            description: Compare aggregate counts, check the source format and review Loki replay coverage.
+        - alert: WazuhIdentityJournalCapacity
+          expr: wazuh_identity_journal_bytes{namespace="siem",job="wazuh-notify"} >= 67108864
+          for: 1m
+          labels: {severity: warning, component: identity}
+          annotations:
+            summary: Wazuh identity journal at least half full
+            description: Check indexed coverage and backups. Plan reviewed maintenance before the 128 MiB limit.
