@@ -38,3 +38,29 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 1
+  - name: independent guard evidence and privacy across a first hit and a counter increase
+    interval: 1m
+    input_series:
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",policy="sonarr-xmrig",pod="private"}'
+        values: '_ 1x7'
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",policy="media-runtime-socket",binary="private"}'
+        values: '0 1x7'
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="other",policy="media-xmrig"}'
+        values: '_ 1x7'
+      - series: 'tetragon_policy_events_total{job="tetragon",namespace="media",policy="other-xmrig"}'
+        values: '_ 1x7'
+      - series: 'wazuh_krt_journal_timestamp_seconds{job="wazuh-notify",namespace="siem",signal="sonarr-xmrig"}'
+        values: '0x4 300x3'
+    promql_expr_test:
+      - expr: ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing",component="tetragon",severity="warning",signal="sonarr-xmrig"}'
+            value: 1
+          - labels: 'ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing",component="tetragon",severity="warning",signal="media-runtime-socket"}'
+            value: 1
+      - expr: ALERTS{alertname="WazuhTetragonJournalGap"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="WazuhTetragonJournalGap",alertstate="firing",component="tetragon",severity="warning",signal="media-runtime-socket"}'
+            value: 1
