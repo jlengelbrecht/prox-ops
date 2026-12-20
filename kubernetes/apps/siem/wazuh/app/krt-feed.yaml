@@ -160,10 +160,10 @@ spec:
           expr: |
             sum by (signal) (
               label_replace(
-                increase(tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor"}[10m]) > 0
+                increase(tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor|(media|sonarr)-(runtime-socket|xmrig)"}[10m]) > 0
                 or (
-                  tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor"} > 0
-                  unless tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor"} offset 10m
+                  tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor|(media|sonarr)-(runtime-socket|xmrig)"} > 0
+                  unless tetragon_policy_events_total{job="tetragon",namespace="media",policy=~"detect-cryptominers|fileflows-privilege-monitor|(media|sonarr)-(runtime-socket|xmrig)"} offset 10m
                 ),
                 "signal", "$1", "policy", "(.+)"
               )

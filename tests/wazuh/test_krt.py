@@ -10,6 +10,7 @@ from threading import Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 import yaml
 
@@ -25,11 +26,18 @@ NOW = krt.timestamp("2026-12-19T04:00:00.123Z")[1]
 
 
 def source(policy=MINER, number=0):
-    pod = dict(workload="sentinel-index" if policy == PROBE else "worker",
-               namespace=krt.POLICIES[policy], name="private-marker")
+    workload = "sonarr" if policy.startswith("sonarr-") else "worker"
+    pod = dict(workload="sentinel-index" if policy == PROBE else workload,
+               namespace="siem" if policy == PROBE else "media", name="private-marker")
     probe = dict(action="KPROBE_ACTION_POST", process=dict(pod=pod, binary="private-marker"),
                  policy_name=policy, args=["private-marker"])
-    return dict(process_kprobe=probe, node_name="node-1", time=f"2026-12-19T04:00:00.{number:09d}Z")
+    key = "process_kprobe"
+    if policy.endswith("-xmrig"):
+        key = "process_tracepoint"
+        probe["action"] = "KPROBE_ACTION_NOTIFYENFORCER"
+    elif policy.endswith("-runtime-socket"):
+        probe["action"] = "KPROBE_ACTION_OVERRIDE"
+    return {key: probe, "node_name": "node-1", "time": f"2026-12-19T04:00:00.{number:09d}Z"}
 
 
 def row(policy=MINER, number=0):
@@ -60,7 +68,7 @@ def lab_identity(root):
 
 class Feed(unittest.TestCase):
     def test_boundary(self):
-        for policy in (MINER, PRIV, PROBE):
+        for policy in krt.POLICIES:
             item = row(policy)
             self.assertEqual(set(item["krt"]), krt.FIELDS)
             self.assertNotIn("private-marker", json.dumps(item))
@@ -84,6 +92,34 @@ class Feed(unittest.TestCase):
             krt.project(LABELS, json.dumps(source()), PRIV, NOW)
         with self.assertRaises(ValueError):
             json.loads('{"krt":1,"krt":2}', object_pairs_hook=krt.unique)
+
+    def test_guard_contracts(self):
+        for prefix in ("sonarr", "media"):
+            for suffix, action, key in (("xmrig", "notify_enforcer", "process_tracepoint"),
+                                        ("runtime-socket", "override", "process_kprobe")):
+                policy = f"{prefix}-{suffix}"
+                event = source(policy)
+                item = row(policy)["krt"]
+                self.assertEqual(item["action"], action)
+                other = "process_kprobe" if key == "process_tracepoint" else "process_tracepoint"
+                wrong = "sonarr" if prefix == "media" else "other"
+                for change in (dict(namespace="other"), dict(workload=wrong), dict(action="post"),
+                               dict(action="override" if suffix == "xmrig" else "notify_enforcer")):
+                    with self.assertRaises(ValueError):
+                        krt.canonical({"krt": item | change}, NOW)
+                for change in ({other: event[key]}, {key: event[key] | dict(action="KPROBE_ACTION_POST")},
+                               {key: event[key] | dict(action="KPROBE_ACTION_CLEANUPENFORCERNOTIFICATION")}):
+                    with self.assertRaises(ValueError):
+                        krt.project(LABELS, json.dumps(event | change), policy, NOW)
+                with patch.object(krt.http.client, "HTTPConnection") as conn:
+                    reply = conn.return_value.getresponse.return_value
+                    reply.status = 200
+                    reply.read.return_value = b'{"status":"success","data":{"resultType":"streams","result":[]}}'
+                    self.assertEqual(krt.query(policy, NOW), [])
+                    params = parse_qs(urlparse(conn.return_value.request.call_args.args[1]).query)
+                    self.assertIn(f'|= "{key}"', params["query"][0])
+                    self.assertIn(f'"{policy}"', params["query"][0])
+                    self.assertEqual(params["limit"], ["33"])
 
     def test_lost_ack_restart_partial_write_and_capacity(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -131,10 +167,10 @@ class Feed(unittest.TestCase):
 
         with patch.object(krt, "query", side_effect=streams), patch.object(krt, "send", return_value=0) as send:
             self.assertFalse(krt.poll(NOW))
-            self.assertEqual([len(call.args[0]) for call in send.call_args_list], [32, 1])
-        with patch.object(krt, "query", return_value=[]), patch.object(krt, "send", side_effect=[OSError(), 0, 0]) as send:
+            self.assertEqual([len(call.args[0]) for call in send.call_args_list], [32, 1, 1, 1, 1, 1])
+        with patch.object(krt, "query", return_value=[]), patch.object(krt, "send", side_effect=[OSError()] + [0] * 6) as send:
             self.assertFalse(krt.poll(NOW, True))
-            self.assertEqual(send.call_count, 3)
+            self.assertEqual(send.call_count, 7)
 
     def test_isolation(self):
         objects = {(d["kind"], d["metadata"]["name"]): d["spec"] for d in
@@ -209,11 +245,15 @@ class Feed(unittest.TestCase):
                     return connect("localhost", server.server_port, **kwargs)
 
                 def streams(policy, end):
+                    if end - krt.WINDOW > NOW:
+                        return []
+                    if policy != MINER:
+                        if policy not in ("sonarr-xmrig", "media-runtime-socket"):
+                            return []
+                        return [{"stream": LABELS, "values": [[str(NOW), json.dumps(source(policy))]]}]
                     events = [source(policy, i) for i in range(3)]
                     for event, workload in zip(events, ["one", "one", "two"]):
                         event["process_kprobe"]["process"]["pod"]["workload"] = workload
-                    if policy != MINER or end - krt.WINDOW > NOW:
-                        return []
                     return [{"stream": LABELS, "values": [[str(NOW), json.dumps(e)] for e in events]}]
 
                 with patch.object(krt, "query", side_effect=streams), patch.object(
@@ -235,7 +275,8 @@ class Feed(unittest.TestCase):
                             self.assertTrue(krt.poll(NOW + 270 * krt.SECOND))
                             self.assertEqual(first, journal.path.read_bytes())
                         rows = [json.loads(line)["krt"] for line in first.splitlines()]
-                        self.assertEqual([r["workload"] for r in rows], ["one", "one", "two"])
+                        self.assertEqual([r["workload"] for r in rows[:3]], ["one", "one", "two"])
+                        self.assertCountEqual([r["action"] for r in rows[3:]], ["override", "notify_enforcer"])
                         self.assertEqual(len({r["event_time"] for r in rows}), 3)
                         self.assertNotIn(b"private-marker", first)
                         # An empty successful poll beyond the replay window

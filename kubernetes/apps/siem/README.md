@@ -331,17 +331,27 @@ connecting to a live cluster.
 
 ## Tetragon policy observations
 
-Search Wazuh Threat Hunting for `rule.groups: "tetragon"`. For production use
-`rule.id: "100413" OR rule.id: "100414"`. The manager records observations only.
+Search Wazuh Threat Hunting for `rule.groups: "tetragon"`. Use
+`rule.groups: "tetragon_enforcement"` for just the four media guards.
+Pivot on `data.krt.policy`, `data.krt.workload`, `data.krt.node` and
+`data.krt.event_time`. The manager records observations only.
 
 | Rule | Scope | Interpretation |
 | --- | --- | --- |
 | 100413 | media, detect-cryptominers | An attempted execution matched a filename suffix. Confirm the binary independently. |
 | 100414 | media, fileflows-privilege-monitor | The caller matched the sudo or su selector. The policy covers media workloads regardless of the policy name. |
+| 100415 | media, sonarr-runtime-socket or media-runtime-socket | A socket kprobe reported Override on a guarded containerd path. |
+| 100416 | media, sonarr-xmrig or media-xmrig | An execve tracepoint reported NotifyEnforcer on a direct miner-name match. |
 | 100411 | siem, krt-sentinel, sentinel-index | Temporary scratch-file probe enabled on the reader only during a reviewed drill. |
 
-The two production policies use Post. Existing Prometheus runtime alerts
-own notification. The privilege utility alert observes execution separately
+The networkless Tetragon 1.8 VM reported the same actions in monitor
+and enforce modes. Treat `override` and `notify_enforcer` as guard matches.
+Check mode and coverage at event time and corroborate the outcome before
+claiming a denial. The miner Post rule and guard can report the same
+attempt. Count them separately. Rule 100125 can associate any of the six
+production policies with nearby media audit activity.
+
+Existing Prometheus runtime alerts own notification. The privilege utility alert observes execution separately
 and can differ from a caller match. Wazuh never pages or enforces these
 rules. Keep broad file, token, process and network streams in Loki.
 
@@ -350,8 +360,11 @@ The dedicated reader polls Loki tenant 1 every 30 seconds using the
 Loki access uses the existing internal HTTP trust boundary. NetworkPolicy
 restricts destinations, but a compromised reader could query other tenant
 data at that endpoint. Trust Alloy and Loki writers for origin. The
-reader checks exporter labels, node agreement, policy, namespace and
-explicit Post. Only policy, action, namespace, workload, node and UTC event
+reader checks exporter labels, node agreement, namespace and the exact
+policy, event type and action combination. The Sonarr pair requires the
+sonarr workload, including its sidecar. The media pair excludes sonarr.
+The two Post policies still require kprobes. Other events including
+cleanup actions cannot enter the journal. Only policy, action, namespace, workload, node and UTC event
 time cross mutual TLS to the dedicated receiver. Never forward command
 lines, probe arguments, binary paths, full logs or pod names. Cert-manager
 renews both identities and Reloader picks up replacements.
@@ -385,6 +398,11 @@ the same manager line. Check indexed counts separately.
   a missing record. Check exporter drops, Alloy and Loki, then compare
   journal timestamps with rule counts in Threat Hunting. The warning covers
   delivery to disk only. Neither check guarantees indexing.
+- After a rollout check all six reader results, per-policy journal signals
+  and warnings. With no guard hits, verify rule behavior offline and
+  leave live indexing unconfirmed until the first real match. For rollback
+  revert the feed change through Flux, preserve the journal and check the
+  two Post policies again. The independent guards remain loaded.
 - After recovery allow a full poll. Investigate longer gaps or overflow
   in Loki before expiry. Record the affected interval and obtain a reviewed
   bounded replay plan for older records. Never manually append to the feed.

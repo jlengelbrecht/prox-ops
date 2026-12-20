@@ -1,4 +1,4 @@
-"""Bounded Tetragon Post replay from Alloy's Loki streams to the local Wazuh journal."""
+"""Bounded Tetragon policy replay from Alloy's Loki streams to the local Wazuh journal."""
 import calendar
 import datetime
 import http.client
@@ -10,6 +10,7 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlencode
 
 SECOND = 10**9
@@ -20,10 +21,27 @@ ROW = 512
 JOURNAL_LIMIT = 3 * 1024 * 1024
 CLIENT = "wazuh-krt-reader.siem.svc"
 SERVER = "wazuh-krt.siem.svc"
+
+
+class Contract(NamedTuple):
+    namespace: str
+    event: str
+    exported: str
+    action: str
+
+
+# Tetragon 1.8 reports the same action in monitor mode. Never infer syscall outcome.
+POST = Contract("media", "process_kprobe", "KPROBE_ACTION_POST", "post")
+SOCKET = Contract("media", "process_kprobe", "KPROBE_ACTION_OVERRIDE", "override")
+EXEC = Contract("media", "process_tracepoint", "KPROBE_ACTION_NOTIFYENFORCER", "notify_enforcer")
 POLICIES = {
-    "detect-cryptominers": "media",
-    "fileflows-privilege-monitor": "media",
-    "krt-sentinel": "siem",
+    "detect-cryptominers": POST,
+    "fileflows-privilege-monitor": POST,
+    "krt-sentinel": POST._replace(namespace="siem"),
+    "sonarr-runtime-socket": SOCKET,
+    "media-runtime-socket": SOCKET,
+    "sonarr-xmrig": EXEC,
+    "media-xmrig": EXEC,
 }
 SOURCE = {"namespace": "kube-system", "app": "tetragon", "container": "export-stdout"}
 SELECTOR = '{namespace="kube-system",app="tetragon",container="export-stdout"}'
@@ -53,7 +71,11 @@ def canonical(record, now):
     e = record["krt"]
     if not isinstance(e, dict) or e.keys() != FIELDS or not all(type(v) is str for v in e.values()):
         raise ValueError
-    if POLICIES.get(e["policy"]) != e["namespace"] or e["action"] != "post":
+    contract = POLICIES.get(e["policy"])
+    if not contract or contract.namespace != e["namespace"] or contract.action != e["action"]:
+        raise ValueError
+    if (e["policy"].startswith("sonarr-") and e["workload"] != "sonarr"
+            or e["policy"].startswith("media-") and e["workload"] == "sonarr"):
         raise ValueError
     if e["policy"] == "krt-sentinel" and e["workload"] != "sentinel-index":
         raise ValueError
@@ -75,12 +97,15 @@ def project(labels, line, policy, end):
             r"tetragon-[a-z0-9]{5}", labels["pod"]):
         raise ValueError
     event = json.loads(line, object_pairs_hook=unique)
-    probe = event["process_kprobe"]
+    contract = POLICIES[policy]
+    if not isinstance(event, dict) or {key for key in event if key.startswith("process_")} != {contract.event}:
+        raise ValueError
+    probe = event[contract.event]
     pod = probe["process"]["pod"]
     if (event["node_name"] != labels["node_name"] or probe["policy_name"] != policy
-            or probe["action"] != "KPROBE_ACTION_POST"):
+            or probe["action"] != contract.exported):
         raise ValueError
-    record = {"krt": dict(policy=policy, action="post", node=event["node_name"],
+    record = {"krt": dict(policy=policy, action=contract.action, node=event["node_name"],
                           workload=pod["workload"], namespace=pod["namespace"],
                           event_time=timestamp(event["time"])[0])}
     return canonical(record, end)[0]
@@ -96,7 +121,7 @@ def context(server):
 
 def query(policy, end):
     # Filter the masked sidecar in Loki. Never interpolate values from events.
-    expression = SELECTOR + ' |= "process_kprobe" |= "' + policy + '"'
+    expression = SELECTOR + ' |= "' + POLICIES[policy].event + '" |= "' + policy + '"'
     expression += r' |~ `"policy_name"\s*:\s*"' + policy + '"`'
     params = urlencode(dict(query=expression, limit=LIMIT + 1, direction="forward",
                              start=end - WINDOW, end=end))
