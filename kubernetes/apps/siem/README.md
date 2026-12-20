@@ -485,7 +485,9 @@ preventing decisions for other renewals.
 
 - A complete window must include another valid OpenBao response at or
   beyond the deadline. Without that evidence, allow another minute before
-  signalling a coverage gap. An ambiguous login, invalid base pair or overflow suppresses new
+  signalling a coverage gap. Pending Kubernetes logins within the deadline
+  defer that decision until paired or the one-minute pairing grace expires.
+  An ambiguous login, invalid base pair or overflow suppresses new
   findings for that poll. Later complete polls can still detect the miss.
   After five minutes the original error leaves the lookback. Lost or late
   records can hide a miss or create a false alarm. A quiet feed beyond

@@ -119,6 +119,19 @@ class Recovery(unittest.TestCase):
         self.assertEqual((len(rows), bad), (1, 0))
         self.assertEqual(missed_case()["observed_ns"], str(NOW+120*feed.SECOND))
 
+    def test_pending_login_defers_only_decisions_it_could_change(self):
+        failure = wg_audit(1, 0)
+        other = wg_audit(2, 121, login=True, entity=ROLE)
+        request, response = wg_audit(3, 119, login=True)
+        pending = failure + other + [request]
+        for delay, extra, gaps in [(130, [], 0), (155, [response], 0), (181, [], 1)]:
+            rows, _, bad = batch(pending + extra, NOW+delay*feed.SECOND)
+            self.assertEqual(bad, gaps)
+            self.assertNotIn(feed.MISSED, [r["action"] for r in rows])
+        rows, _, bad = batch(failure+other+wg_audit(4, 122, login=True)[:1], NOW+130*feed.SECOND)
+        self.assertEqual(bad, 0)
+        self.assertIn(missed_case(), rows)
+
     def test_mismatches_and_scope(self):
         failure = wg_audit(1, 0)
         later = wg_audit(3, 130, login=True, entity=ROLE)

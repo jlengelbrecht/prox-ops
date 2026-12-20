@@ -250,7 +250,7 @@ def recovery_candidate(action, record, stamp, history):
     return (record["request"]["namespace"]["id"], entity, address), accessor
 
 
-def recovery_rows(candidates, latest, end, key):
+def recovery_rows(candidates, latest, end, key, pending_logins):
     """One replay-stable finding per missed deadline. Silence is inconclusive."""
     findings = []
     missing = 0
@@ -260,6 +260,10 @@ def recovery_rows(candidates, latest, end, key):
         deadline = stamp + RECOVERY
         if any(kind == "login_issued" and who == principal and new != old and stamp < when <= deadline
                for when, kind, _, who, new in candidates):
+            continue
+        # A timely login response could still be in transit. An unrelated
+        # newer response cannot resolve that uncertainty.
+        if any(stamp < when <= deadline for when in pending_logins):
             continue
         # Require evidence that the audit stream progressed through the deadline.
         # Allow one further minute for a quiet stream before reporting a gap.
@@ -272,7 +276,7 @@ def recovery_rows(candidates, latest, end, key):
     return findings, missing
 
 
-def bao_pairs(streams, end, window):
+def bao_pairs(streams, end, window, pending_logins=None):
     pairs = {}
     scanned = rejected = 0
     rows = []
@@ -309,8 +313,12 @@ def bao_pairs(streams, end, window):
                 raise ValueError
             if "response" not in pair:
                 # Allow time for an in-flight request, ignoring the left lookback margin.
-                if end - window <= int(pair["request"][1]) <= end - GRACE:
+                _, before, first = pair["request"]
+                if end - window <= int(before) <= end - GRACE:
                     raise ValueError
+                if (pending_logins is not None and int(before) > end - GRACE
+                        and first["request"]["path"] == "auth/kubernetes/login"):
+                    pending_logins.append(int(before))
                 continue
             pod, stamp, record = pair["response"]
             if int(stamp) < end - window:
@@ -331,7 +339,8 @@ def bao_pairs(streams, end, window):
 
 
 def bao_batch(streams, end, key):
-    pairs, scanned, rejected = bao_pairs(streams, end, WINDOW)
+    pending_logins = []
+    pairs, scanned, rejected = bao_pairs(streams, end, WINDOW, pending_logins)
     rows, candidates = [], []
     unresolved = 0
     reads = None
@@ -371,7 +380,7 @@ def bao_batch(streams, end, key):
                 rejected += 1
     if candidates and not rejected and len(rows) <= LIMIT:
         latest = max(int(r["observed_ns"]) for r in rows)
-        findings, missing = recovery_rows(candidates, latest, end, key)
+        findings, missing = recovery_rows(candidates, latest, end, key, pending_logins)
         unresolved += missing
         if len(rows) + len(findings) > LIMIT:
             rejected += 1
