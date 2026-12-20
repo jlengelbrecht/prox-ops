@@ -333,7 +333,7 @@ connecting to a live cluster.
 ## Identity and administrative access
 
 In Threat Hunting use `rule.groups: "identity_access"`, then filter on
-`data.identity.source` or `data.identity.action`. Rule IDs are fixed. See also [OpenBao](#openbao-audit-feed).
+`data.identity.source` or `data.identity.action`. Rule IDs are fixed. See also [OpenBao](#openbao-audit-feed) and [connector counts](#open-connector-and-1password-connect).
 
 | Rules in order | Source | Actions in order |
 | --- | --- | --- |
@@ -365,8 +365,8 @@ The existing Loki tenant and its writers remain trusted. The reader can
 reach that tenant over internal HTTP. NetworkPolicy restricts destinations,
 not which streams Loki will serve.
 
-Each source polls every 30 seconds plus processing, five seconds behind
-the reader clock. `observed_ns` is the Loki timestamp. A five-minute overlap
+The reader polls every 30 seconds plus processing. For Authentik,
+Warpgate and OpenBao, queries end five seconds behind the reader clock. `observed_ns` is the Loki timestamp. A five-minute overlap
 and one minute of delivery grace support restart replay. Limit 64 events
 per query plus an overflow check, 128 unique per source within six minutes.
 The append-only journal warns at 64 MiB and applies backpressure at
@@ -398,6 +398,82 @@ recovery because a manager reread can duplicate alerts.
 - After the single-pod Wazuh replacement, verify readiness and fresh
   UniFi and Kubernetes receipt. UDP during replacement can be lost.
   Login, authorization and active response stay unchanged.
+
+### Open Connector and 1Password Connect
+
+Use `rule.groups: "open_connector"` or `rule.groups: "onepassword_connect"`
+in Threat Hunting. Add `data.identity.source: "onepassword_lumose"` to
+isolate one deployment. A document represents one category in one closed
+UTC minute. `data.identity.minute_count` is the number of matching log
+lines in that minute, encoded as decimal text. Convert it to an integer
+when adding counts. The dashboard document count measures active minutes
+per category. It cannot measure distinct callers or unique operations.
+
+| Source | Loki scope | Evidence |
+| --- | --- | --- |
+| `open_connector` | mcp, open-connector runtime | Final action outcomes, audit write problems and selected HTTP responses |
+| `onepassword_homelab` | mcp, onepassword-connect | AI access and the approved handoff service |
+| `onepassword_lumose` | mcp, onepassword-connect-lumose | Separate Lumose service |
+| `onepassword_eso` | external-secrets, onepassword-connect | Cluster External Secrets service |
+
+| Rule IDs in order | Action values in order |
+| --- | --- |
+| 100550–100553 | action_completed, action_failed, action_cancelled, action_rejected |
+| 100554–100556 | audit_failure, http_denied, http_failure |
+| 100557–100558 | probe_ok, probe_failed for Open Connector |
+| 100560–100563 | read_ok, write_ok, access_denied, request_failed |
+| 100564–100565 | probe_ok, probe_failed for Connect |
+
+Open Connector uses the [runtime action logger](https://github.com/oomol-lab/open-connector/blob/3d673b103d5c14b4ade6b8fc4802fcbdafe62091/src/server/actions/action-runner.ts).
+Rejection means an unknown action. An audit persistence or retention
+warning can accompany a completed action. HTTP 401/403 and 5xx outcomes
+are separate from action results. No action establishes a grant, approval
+or revocation. The relay's rate-limited diagnostics are excluded.
+
+The Connect API completion logs cover GET (including lists), POST,
+PATCH, PUT and DELETE under /v1/. Read and write successes require 2xx.
+A 401 or 403 is a denial. Other recognized unsuccessful responses are
+grouped. Status cannot establish that a specific secret was accessed.
+Proxy-only rejections, dropped requests, direct cloud access and sync
+worker output are outside this feed. Successful health probes are sampled
+for the minute ending every five minutes. They only establish liveness.
+Failed probes are counted every minute. Counts combine replicas.
+
+#### Data boundary and checks
+
+- Fixed [Loki metric queries](https://grafana.com/docs/loki/latest/query/metric_queries/)
+  classify the existing logs in Loki. The queries restrict namespace,
+  app, container and pod pattern before parsing. They group exclusively
+  by constant outcome. No Connect credential, runtime token, API access
+  or extra network permission is granted to Wazuh. Raw source logs
+  already retained in Loki and access to that tenant remain separate
+  risks. This change neither deletes nor sanitizes those originals.
+- The reader accepts only a matrix with the expected outcome label.
+  The reader and receiver validate an exact five-field schema. Source,
+  action, UTC minute end in nanoseconds and a positive count up to
+  999999 are the only inputs. The event ID is a deterministic digest of
+  source, action and minute end. No input text, URLs, vault/item names,
+  caller IDs, headers, error details, token material or subject tags enter
+  the journal. Wazuh rules suppress full logs. There are no new pages.
+- Every poll reads four closed one-minute buckets after at least 30
+  seconds of grace. Replay uses the first accepted count per bucket.
+  Late records can be missed. The usual five-minute event overlap
+  applies only to the other feeds. Monitor journal usage and query cost.
+  Unsupported selected records and no successful probes across the four
+  minutes flag incomplete coverage. Existing delivery and gap warnings
+  go to Discord. Unselected or renamed log formats can remain invisible.
+- After upgrades, replay invented private markers with a verified Loki
+  logcli binary via `LOGCLI=/path/to/logcli python3 -B -m unittest discover -s tests/wazuh -p test_connect.py`.
+  Verify the four sources and their counts over a closed window using
+  aggregate queries only. Check probe and activity counts separately.
+  Confirm no unexpected identity fields, full logs or previous output,
+  healthy reader and exporter, zero source gaps and fresh UniFi and
+  Kubernetes indexing after the single-pod restart.
+- For rollback set `CONNECTOR_AUDIT` to `disabled` in the reader through Flux.
+  Preserve the compatible receiver, manager rules and journal. Older
+  receivers cannot recover a journal containing these new sources.
+  Verify the other three feeds continue. Re-enabling can replay only the
+  overlapping minutes.
 
 ### OpenBao audit feed
 
@@ -449,7 +525,7 @@ Compare paired Loki counts with distinct journal and indexed event tags
 by response timestamp, excluding derived rule 100541. Check the OpenBao gap and
 latest metrics alongside reader health. The shared journal can fill faster
 with read activity. Check growth at least weekly and act on its capacity
-warning before all three feeds stall.
+warning before the shared feeds stall.
 
 For an OpenBao-only rollback set `OPENBAO_AUDIT` to `disabled` in the
 reader Deployment through Flux and confirm the other polls continue.

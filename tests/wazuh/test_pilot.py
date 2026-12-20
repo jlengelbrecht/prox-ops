@@ -430,12 +430,17 @@ exec framework/python/bin/python3 -
         self.assertIn("id: '100223'", results[4])
 
     def test_identity_outcomes(self):
+        from test_connect import connector_cases
         from test_identity import bao_cases, cases, missed_case
         rows = cases() + bao_cases() + [missed_case()]
         expected = ["100501", "100502", "100503"] + [str(i) for i in range(100510, 100522)]
         expected.extend(str(i) for i in range(100530, 100542))
+        for row, rule in connector_cases():
+            rows.append(row)
+            expected.append(rule)
         invalid = [rows[-1] | dict(source="authentik"), rows[0] | dict(source="warpgate"), rows[6] | dict(action="login"),
                    rows[1] | dict(event="invalid")]
+        invalid.extend([rows[-1] | dict(minute_count="invalid"), rows[-1] | dict(source="onepassword_unknown")])
         data = "".join(json.dumps({"identity": row}) + "\n" for row in rows + invalid)
         for location in ("/identity/events.json", "/krt/events.json"):
             cmd = self.manager_command(f"exec bin/wazuh-logtest -l {location} 2>&1")
@@ -466,7 +471,7 @@ for _ in range(200):
     hits = [doc for doc in docs if doc.get('location') == '/identity/events.json']
     if len(hits) >= len(rows):
         break
-assert sorted(d['rule']['id'] for d in hits) == expected
+assert sorted(d['rule']['id'] for d in hits) == sorted(expected)
 assert all('full_log' not in d and 'previous_output' not in d for d in hits)
 assert all(d['data']['identity'] in rows and 'identity_access' in d['rule']['groups'] for d in hits)
 """
