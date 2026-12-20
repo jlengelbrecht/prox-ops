@@ -165,6 +165,7 @@ protected_paths:
   - kubernetes/apps/kube-system/**
   - kubernetes/apps/network/**
   # Renovate rules that match on file names with "automerge": false
+  - kubernetes/apps/siem/copilot/app/statefulset.yaml
   - kubernetes/apps/ai/hermes-hindsight/app/hindsight.yaml
   - services/yubihsm-tools/**
   - services/openbao-hsm/**
