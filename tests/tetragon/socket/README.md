@@ -1,6 +1,8 @@
 # KRT-06 · Sonarr containerd connection guard
 
-This pilot covers the Sonarr app and Exportarr on one approved worker.
+The guard follows the Sonarr app and Exportarr across Linux workers.
+Each eligible agent preloads the hook. The namespace, pod and container
+selectors determine which callers can receive an error.
 Sonarr does not mount the host socket. This limits future access by path
 if either socket becomes reachable. It does not grant access or mount it.
 
@@ -19,26 +21,26 @@ and the independent Sonarr miner guard unchanged.
 
 - Check the media namespace, all three Sonarr labels, ReplicaSet owner,
   deployment, two container names and worker together. Exclude processes
-  using either the host mount or host network namespace. Keep the hostname
-  and control-plane exclusions. Preserve legitimate system clients.
+  using either the host mount or host network namespace. Keep both
+  control-plane role exclusions and the Linux selector. Preserve legitimate system clients.
 - Tetragon can load a policy if it cannot evaluate the
   [node selector](https://github.com/cilium/tetragon/blob/v1.8.0/docs/content/en/docs/concepts/tracing-policy/k8s-filtering.md).
   Node selection limits loading under normal conditions. Never rely on it
   alone. Pod labels identify workloads by convention and API attribution
-  can arrive late at startup. If Sonarr moves, recheck coverage before
-  extending the guard. No placement or cluster access changes are required.
+  can arrive late at startup. After a move, check the new worker's probe
+  and the new pod's labels. Leave runtime hooks off.
 - Exact name checks do not resolve aliases or protect existing descriptors.
   Do not infer socket access from ordinary fd_install activity. Monitor
-  the policy counters and masked Loki events. No Wazuh feed or page is
-  added. Never test against a production runtime socket.
+  the policy counters and masked Loki events. [Coverage alerts](coverage.md)
+  watch for missing protection. This guard adds no Wazuh feed or per-attempt
+  notification. Never test against a production runtime socket.
 
 ## Offline rehearsal
 
-With the [disposable VM prerequisites](../outage/README.md), set
-`approved_worker` from the independently verified placement. Run from the root
+With the [disposable VM prerequisites](../outage/README.md), run from the root
 
 ```sh
-EXPECTED_SOCKET_WORKER="$approved_worker" KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/busybox-static bash tests/tetragon/outage/run.sh --socket
+KERNEL=/path/to/vmlinuz BUSYBOX=/path/to/busybox-static bash tests/tetragon/outage/run.sh --socket
 ```
 
 The harness rejects changes to scope or hook shape, then substitutes
@@ -54,29 +56,31 @@ exercise Kubernetes attribution. Never run its scripts on a host.
 1. Verify Sonarr placement and readiness, the active node baseline and
    emergency access. Verify reconciliation, recovery services, system
    runtime clients and telemetry health before and after each step.
-2. Start with monitor. Check the live spec and wait for at least two
-   60-second scrapes. Require eight enabled policies on just the intended
-   worker, seven on each other active node and one skip per other agent.
-   Check the guard's kernel memory on the selected worker only. Require
-   normal Sonarr activity and no unexpected matches for at least ten
-   minutes before activation. Check scrape continuity and ring buffer,
-   export, rate-limit and downstream delivery loss across the entire
-   observation window. Stop on any loss or incomplete coverage and
-   restart the window after recovery. Test removal through Flux before
-   enforcing. Verify no load or attachment errors and repeat the full
-   observation window after restoring the monitor.
-3. Return to the verified monitor configuration before changing just
-   policy-mode. Repeat placement and health checks for at least ten
-   minutes after activation. Look for monitor_override or override in
-   tetragon_tracingpolicy_selector_actions_total and filter by the policy
-   label sonarr-runtime-socket. Absent counters alone do not prove success.
+2. Before any further expansion, monitor the new scope for at least ten
+   minutes. Keep the current guard in place. Verify the same hook with
+   both host exclusions, normal application traffic and no unexpected
+   matches. Check at least two scrapes for each Ready worker. Rehearse
+   removal of the temporary monitor through Flux. Verify no preview
+   links, programs or positive kernel maps remain before expanding.
+3. Check the live spec and the exact security_socket_connect link,
+   program and positive policy allocation on every Ready Linux worker.
+   Control-plane agents should skip the policy. Include returning workers
+   in checks after maintenance. Check scrape continuity, ring buffer,
+   export, rate-limit and downstream losses over the full window. Repeat
+   health and placement checks for at least ten minutes after activation.
+   Watch monitor_override and override in
+   tetragon_tracingpolicy_selector_actions_total for sonarr-runtime-socket.
+   Absent counters alone do not prove success.
 4. On any unintended match, selection drift, lost telemetry, new policy
    error, service degradation, restart or sustained CPU above 200m or
    memory above 768 MiB for five minutes, stop expansion and roll back.
-   Revert activation through a reviewed Flux change to return to monitor.
+   Revert the worker expansion via Flux to return to the single-worker
+   pilot, then verify that the pod is still on that worker. If it moved,
+   coverage may be lost. To stop denying connections through the guard,
+   set only policy-mode to monitor.
    For resource or load trouble remove only the socket policy reference
-   from the media policy kustomization. Flux pruning should restore seven
-   policies per active agent with no socket maps or skips. Confirm the
+   from the media policy kustomization. Check that Flux pruned the policy
+   and its links, programs and positive kernel maps are gone. Confirm the
    existing miner guard is still enforcing. Do not disable Tetragon or
    remove CRDs. GitHub checks and reconciliation take time. If Flux or
    cluster access fails, use the operator's independent recovery path.
