@@ -1,0 +1,22 @@
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: inventory-peer, namespace: soc-pilot}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-connect}
+  target: {name: inventory-peer, creationPolicy: Owner}
+  data:
+    - secretKey: ca.crt
+      remoteRef: {key: copilot-inventory-trust, property: manager-ca}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: inventory-peer, namespace: siem}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-connect}
+  target: {name: inventory-peer, creationPolicy: Owner}
+  data:
+    - secretKey: ca.crt
+      remoteRef: {key: copilot-inventory-trust, property: client-ca}

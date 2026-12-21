@@ -1,0 +1,28 @@
+---
+# Only the Manager-side proxy receives these derived headers. Separate passwords.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: inventory-reader, namespace: siem}
+spec:
+  refreshInterval: 15m
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-connect}
+  target:
+    name: inventory-reader
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        auth.conf: |
+          {{ if or (lt (len .reader) 24) (lt (len .client) 24) (eq .reader .client) }}{{ fail "Invalid inventory credentials" }}{{ end }}
+          if ($http_authorization != "Basic {{ printf "inventory:%s" .client | b64enc }}") { return 403; }
+          proxy_set_header Authorization "Basic {{ printf "copilot_inventory:%s" .reader | b64enc }}";
+        scope.conf: |
+          {{ if or (not (regexMatch "^[0-9]{3,8}$" .agent)) (regexMatch "^0+$" .agent) }}{{ fail "Expected one non-manager numeric agent ID" }}{{ end }}
+          set $inventory_agent "{{ .agent }}";
+  data:
+    - secretKey: reader
+      remoteRef: {key: wazuh-inventory-reader, property: password}
+    - secretKey: agent
+      remoteRef: {key: wazuh-inventory-reader, property: agent-id}
+    - secretKey: client
+      remoteRef: {key: copilot-inventory, property: password}

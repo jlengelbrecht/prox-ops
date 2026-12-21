@@ -1,0 +1,37 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: inventory-bootstrap, namespace: siem}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: inventory-ca, namespace: siem}
+spec:
+  isCA: true
+  commonName: inventory-manager-ca
+  secretName: inventory-ca
+  duration: 43800h
+  renewBefore: 8760h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: inventory-bootstrap}
+  usages: [cert sign, crl sign]
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: inventory-ca, namespace: siem}
+spec:
+  ca: {secretName: inventory-ca}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: inventory-leaf, namespace: siem}
+spec:
+  secretName: inventory-leaf
+  issuerRef: {name: inventory-ca}
+  dnsNames: [wazuh-inventory.siem.svc.cluster.local]
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [digital signature, server auth]
