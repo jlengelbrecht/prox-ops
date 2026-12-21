@@ -362,7 +362,7 @@ data:
   # =============================================================
   # PROXY PROVIDERS BLUEPRINT
   # Forward auth providers for n8n, Wizarr, GlycemicGPT, Hindsight, Paperclip,
-  # Obsidian, VoiceStudio, netboot.xyz, Wazuh
+  # Obsidian, VoiceStudio, netboot.xyz, Wazuh, CoPilot
   # =============================================================
   providers-proxy.yaml: |
     version: 1
@@ -626,7 +626,7 @@ data:
     metadata:
       name: Outposts
       labels:
-        blueprints.goauthentik.io/description: "Embedded outpost provider assignments"
+        blueprints.goauthentik.io/description: "Embedded outpost provider assignments for internal apps including CoPilot"
     entries:
       # Apply the proxy providers first so the provider lookups below resolve
       # on a fresh restore, the same way the default blueprints order their
@@ -1160,6 +1160,17 @@ data:
         attrs:
           group: !Find [authentik_core.group, [name, "authentik Admins"]]
           enabled: true
+      # Discovery can run Applications before Proxy Providers commits. Resolve
+      # the new provider before the application lookup, without reapplying
+      # every provider during normal application updates.
+      - model: authentik_blueprints.metaapplyblueprint
+        id: ensure-copilot-proxy
+        conditions:
+          - !If [!Find [authentik_providers_proxy.proxyprovider, [name, "CoPilot"]], false, true]
+        attrs:
+          identifiers:
+            name: Proxy Providers
+          required: true
       - model: authentik_core.application
         id: app-copilot
         identifiers:
