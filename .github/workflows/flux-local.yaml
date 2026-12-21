@@ -155,6 +155,7 @@ jobs:
         with:
           files: |
             kubernetes/apps/siem/**
+            tests/copilot/test_inventory.py
             tests/wazuh/**
             .github/renovate.json5
             .github/workflows/flux-local.yaml
