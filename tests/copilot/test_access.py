@@ -97,7 +97,14 @@ class Access(unittest.TestCase):
         for branch in outpost["providers"][1][1:]:
             self.assertEqual(branch.count(ref), 1)
         apps = entries("applications")
-        app, = [e["attrs"] for e in apps if e.get("id") == "app-copilot"]
+        dependency, = [e for e in apps if e.get("id") == "ensure-copilot-proxy"]
+        self.assertEqual(dependency["model"], "authentik_blueprints.metaapplyblueprint")
+        self.assertEqual(dependency["conditions"], [("If", [ref, False, True])])
+        self.assertEqual(dependency["attrs"], {
+            "identifiers": {"name": "Proxy Providers"}, "required": True})
+        application, = [e for e in apps if e.get("id") == "app-copilot"]
+        self.assertLess(apps.index(dependency), apps.index(application))
+        app = application["attrs"]
         self.assertEqual(app["slug"], "copilot")
         self.assertEqual(app["provider"], ref)
         self.assertEqual(app["policy_engine_mode"], "all")
