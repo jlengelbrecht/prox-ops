@@ -1,0 +1,32 @@
+---
+# Authorization code exchange and issuer keys. The label is absent from the
+# recovery base. All four containers share the pod network.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: copilot-entra
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: copilot-pilot
+      homelab0.org/copilot-entra: enabled
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+          rules:
+            dns:
+              - matchName: login.microsoftonline.com
+    # Use the DNS-derived address set on port 443. Adding serverNames sends
+    # TCP through the failing node proxy path (comparison in PR #2489).
+    # The client verifies TLS. Other names on a shared IP are not filtered.
+    - toFQDNs:
+        - matchName: login.microsoftonline.com
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}

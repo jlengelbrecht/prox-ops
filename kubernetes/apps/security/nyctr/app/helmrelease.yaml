@@ -56,8 +56,8 @@ spec:
       # The chart takes a digest or a tag, never both. Renovate tracks the
       # image tag in this comment and keeps the runtime image digest pinned.
       # Chart and image updates share a manual-review PR; check versions match.
-      # renovate: datasource=docker depName=ghcr.io/homelab-0/nyctr version=v0.1.0-alpha.7
-      digest: sha256:8cf42ef34fb9d8a8a927c011f04846bff474ab95e6fa06dad70b387898baac84
+      # renovate: datasource=docker depName=ghcr.io/homelab-0/nyctr version=v0.1.0-alpha.8
+      digest: sha256:58e1359b9dc72604fcecfc1da83317f91ad5974db8dc971d34603f9009181207
 
     # Two addresses, one application.
     #   nyctr.homelab0.org    the console, for administrators

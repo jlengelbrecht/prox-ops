@@ -85,14 +85,6 @@ for source, messages in [
     (nas, [drive.replace(b"|10|", b"|7|")]),
     *[(ap, [header + restart.replace(b"256", b"0"), header + restart.replace(b"hostapd", b"other"),
             header + b"hostapd: normal operation", *security]) for ap in aps],
-    *[(ap, [prefix + message, prefix + failure] * 10)
-      for ap, (prefix, message, failure) in zip(aps, [
-          (header, restart, driver_failure),
-          (header, timed_restart, ac_driver),
-          (ac_header, restart, ac_driver),
-          (b"<13>", restart, driver_failure),
-          (device_header, timed_restart, driver_failure),
-      ], strict=True)],
 ]:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
         sender.bind((source, 0))
@@ -119,21 +111,47 @@ expected = [
     *[(nas, "100217", "Drive", "123", "10")] * 2,
 ]
 path = Path("logs/alerts/alerts.json")
+expected_ap = {(ap, str(base + i)): decoder
+               for base, decoder in [(100221, "unifi-ap-restart"), (100231, "unifi-ap-driver")]
+               for i, ap in enumerate(aps)}
+pairs = [
+    (header + restart, header + driver_failure),
+    (header + timed_restart, header + ac_driver),
+    (ac_header + restart, ac_header + ac_driver),
+    (b"<13>" + restart, b"<13>" + driver_failure),
+    (device_header + timed_restart, device_header + driver_failure),
+]
+
+
+def send_ap_events(repetitions):
+    for ap, pair in zip(aps, pairs, strict=True):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            sender.bind((ap, 0))
+            for message in pair * repetitions:
+                sender.sendto(message, target)
+        time.sleep(0.02)
+
+
+# Establish each per-AP ignore window before testing the repeat burst. Concurrent
+# first hits can race in analysisd. Keep the exact one-alert-per-rule assertion.
+send_ap_events(1)
 for _ in range(100):
     if path.exists():
-        contents = path.read_text()
-        if contents.count("unifi-") >= len(expected) and contents.count("unifi_device") >= 2 * len(aps):
+        contents = path.read_bytes().split(b"\n")[:-1]  # Skip any partial final write.
+        rows = [json.loads(line) for line in contents if line]
+        seen = {(row.get("location"), row["rule"]["id"]) for row in rows}
+        if expected_ap.keys() <= seen and sum(
+                row.get("decoder", {}).get("name", "").startswith(("unifi-network-", "unifi-console-"))
+                for row in rows) >= len(expected):
             break
     time.sleep(0.1)
 else:
     raise TimeoutError("Waiting for expected UniFi alerts timed out")
+send_ap_events(9)
 time.sleep(1)
 observed = []
 device_rules = []
 ap_alerts = []
-expected_ap = {(ap, str(base + i)): decoder
-               for base, decoder in [(100221, "unifi-ap-restart"), (100231, "unifi-ap-driver")]
-               for i, ap in enumerate(aps)}
 levels = {rid: level for _, _, _, rid, level in detections}
 levels.update({"100215": 9, "100216": 9, "100217": 9})
 context_levels = {rid: level for _, _, _, rid, level in context}

@@ -34,6 +34,7 @@ jobs:
           files: |
             kubernetes/**
             tests/flate/**
+            tests/copilot/**
             tests/wazuh/**
             .github/renovate.json5
             tests/ai_access_http_filter/**
@@ -129,6 +130,24 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+
+      - name: Detect CoPilot frontend and icon changes
+        id: copilot
+        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+        with:
+          files: |
+            kubernetes/apps/siem/copilot/**
+            tests/copilot/**
+            .github/workflows/flux-local.yaml
+
+      - name: Check offline icons against the pinned CoPilot frontend
+        if: steps.copilot.outputs.any_changed == 'true'
+        working-directory: tests/copilot/icons
+        run: |
+          python3 -m venv "$RUNNER_TEMP/copilot-icons"
+          "$RUNNER_TEMP/copilot-icons/bin/pip" install PyYAML==6.0.3
+          npm ci --ignore-scripts --no-audit --no-fund
+          "$RUNNER_TEMP/copilot-icons/bin/python" generate.py --runtime docker
 
       - name: Detect Wazuh release and test changes
         id: wazuh
