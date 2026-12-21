@@ -1,0 +1,37 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: inventory-bootstrap, namespace: soc-pilot}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: inventory-ca, namespace: soc-pilot}
+spec:
+  isCA: true
+  commonName: inventory-client-ca
+  secretName: inventory-ca
+  duration: 43800h
+  renewBefore: 8760h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: inventory-bootstrap}
+  usages: [cert sign, crl sign]
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: inventory-ca, namespace: soc-pilot}
+spec:
+  ca: {secretName: inventory-ca}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: inventory-leaf, namespace: soc-pilot}
+spec:
+  secretName: inventory-leaf
+  issuerRef: {name: inventory-ca}
+  commonName: copilot-inventory
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [digital signature, client auth]

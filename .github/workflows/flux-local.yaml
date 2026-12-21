@@ -181,6 +181,7 @@ jobs:
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_counts.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_daily.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_pilot.py -v
+          PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/copilot -p test_inventory.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_backup.py -v
           PATH="$work:$PATH" "$work/venv/bin/python" -m unittest discover -s tests/wazuh -p test_restore.py -v
 
