@@ -101,6 +101,26 @@ Run `python3 -B tests/copilot/access_smoke.py` with the pinned Nginx, CoPilot fr
 
 For an optional local rehearsal, preload the pinned Linux amd64 images into rootless Podman. Run `python3 -B tests/copilot/smoke.py` from the root. It uses a network-disabled pod, no published ports, ephemeral storage, synthetic credentials and a synthetic customer with three alerts. It runs the rendered probes, checks static HTML, rejects a foreign origin, authenticates through Nginx, checks a synthetic Entra redirect and cancellation without contacting Microsoft, disables SSO, checks local login, rotates the synthetic password through the API, restarts the backend, verifies the three records again and checks container logs for generated values. It removes the pod on exit. Fixtures cannot enroll live customers or send notifications outside the isolated pod. No browser rendering, cluster scheduling, Kubernetes policy enforcement, ESO generation, Ceph remount or restore is proven by that exercise.
 
+## Scheduler and Wazuh inventory
+
+Under **Platform → System → Scheduler**, each card shows the last success at upper right. Hover the icon by **Next run time** to query the schedule. Compare timestamps in the same time zone. In v0.2.07, [sidebar health](https://github.com/socfortress/CoPilot/blob/v0.2.07/backend/app/status/services/context_indicators.py) flags a missing success immediately, then considers a job stale after twice its interval. The [scheduler](https://github.com/socfortress/CoPilot/blob/v0.2.07/backend/app/schedulers/scheduler.py) refreshes the sidebar every four minutes. A successful job may have skipped its work.
+
+| Job | Meaning in the isolated pilot | Action |
+|---|---|---|
+| `prune_audit_log` | First automatic cleanup normally runs one day after scheduler startup. Manual execution bypasses the scheduler success listener. | Keep the daily interval. If still blank after the due time and a sidebar refresh, check the job directly, backend restarts and database health. Avoid forcing a retention pass. |
+| `agent_sync` | Runs every 15 minutes. Requires Wazuh Manager to list agents. Velociraptor is optional. | Keep unavailable until scoped inventory is approved. Verify allowed and excluded agents, duplicates and freshness after connection. |
+| `invoke_alert_creation_collect` | Every five minutes the [collector](https://github.com/socfortress/CoPilot/blob/v0.2.07/backend/app/incidents/services/alert_collection.py) looks for Graylog event indices. Empty discovery can record success without importing a single alert. | Keep Wazuh Indexer disconnected. The collector can write event IDs and change index write blocks. Test read-only search separately. |
+
+Pause stops scheduling but leaves enabled metadata. Startup restores built-in intervals and enables jobs again. Preserve visibility of real failures. Avoid editing job tables, synthetic success stamps, widening egress or connecting a privileged account to clear the sidebar.
+
+### Optional offline inventory rehearsal
+
+Use the [isolated test](../../../../tests/copilot/inventory/rehearse.py) with locally cached pinned pilot, Manager and access proxy images, rootless Podman, OpenSSL, Kustomize and Python with PyYAML. From the repository root run `PYTHONPATH=tests/copilot python3 -B tests/copilot/inventory/rehearse.py`. It creates two synthetic agents, grants the reader access to one ID and uses disposable credentials. Only the isolated Manager receives the RBAC setup calls. The exercise speeds up the first automatic prune in the disposable database. It publishes no ports and removes the pod on exit.
+
+The pinned [Manager role](https://github.com/wazuh/wazuh/blob/v4.14.11/framework/wazuh/agent.py#L470-L472) permits key retrieval with the same action as inventory. The pinned [CoPilot Manager client](https://github.com/socfortress/CoPilot/blob/v0.2.07/backend/app/connectors/wazuh_manager/utils/universal.py) skips peer verification. Keep the actual Manager on loopback. The lab uses an mTLS proxy pair, exact method and request targets, a fixed 500-row inventory request and a dedicated reader. Rehearse again if either image changes. A larger inventory would require a separate pagination design.
+
+This models the API contract in one network-disabled pod. It cannot demonstrate real network separation. Each local listener would be shared by its pod's containers. Production review must cover separate network namespaces, workload identity, credential rotation, Cilium policy, retained agent records after permission removal, backup and rollback. Keep all of these lab files outside the Flux resource graph.
+
 ## Commissioning
 
 ### Completed administrator handoff
