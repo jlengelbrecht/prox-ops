@@ -30,6 +30,22 @@ class Access(unittest.TestCase):
         cls.docs = {(doc["kind"], doc["metadata"]["name"]): doc
                     for doc in yaml.safe_load_all(rendered)}
 
+    def test_gateway_omits_callback_queries(self):
+        rendered = subprocess.check_output([
+            "kustomize", "build", APPS / "network/envoy-gateway-config/app"])
+        proxy, = [doc for doc in yaml.safe_load_all(rendered) if doc["kind"] == "EnvoyProxy"]
+        log = proxy["spec"]["telemetry"]["accessLog"]
+        self.assertFalse(log.get("disable"))
+        setting, = log["settings"]
+        self.assertEqual(setting["sinks"], [{"type": "File", "file": {"path": "/dev/stdout"}}])
+        self.assertEqual(setting["format"]["type"], "JSON")
+        fields = setting["format"]["json"]
+        self.assertEqual(fields["x-envoy-origin-path"],
+                         "%REQ_WITHOUT_QUERY(X-ENVOY-ORIGINAL-PATH?:PATH)%")
+        self.assertTrue({"method", "response_code", "duration", "route_name"} <= fields.keys())
+        for value in fields.values():
+            self.assertNotRegex(value.upper(), r"%REQ\([^)]*(?:PATH|FORWARDED-URI|REFERER)")
+
     def test_internal_route(self):
         ks = yaml.safe_load((PILOT / "access-ks.yaml").read_text())
         self.assertIn(ks, list(yaml.safe_load_all(subprocess.check_output(
