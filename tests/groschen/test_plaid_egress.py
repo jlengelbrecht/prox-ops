@@ -18,6 +18,9 @@ APP = TARGET_APP if ACTIVE else ROOT / "kubernetes/apps/groschen-test/groschen/a
 KUBECTL = "/home/devbox/.local/share/mise/installs/aqua-kubernetes-kubectl/1.34.0/kubectl"
 CLIENTS = {"groschen-api", "groschen-worker"} if ACTIVE else {"groschen-api", "groschen-worker", "groschen-admin"}
 CLIENT_NAMES = ["groschen-api", "groschen-worker"] + ([] if ACTIVE else ["groschen-admin"])
+PLAID_HOSTS = {"groschen-plaid-sandbox": "sandbox.plaid.com"}
+if ACTIVE:
+    PLAID_HOSTS["groschen-plaid-production"] = "production.plaid.com"
 
 
 def selected(selector, app):
@@ -98,17 +101,22 @@ class PlaidEgressTest(unittest.TestCase):
                 if policy["kind"] == "CiliumNetworkPolicy":
                     self.assertNotIn("ingress", policy["spec"])
 
-    def test_sandbox_https_is_exact_and_only_for_api_worker(self):
-        fqdn_rules = [(policy, rule) for policy in self.cnps
-                      for rule in policy["spec"].get("egress", []) if "toFQDNs" in rule]
-        self.assertEqual(len(fqdn_rules), 1)
-        policy, rule = fqdn_rules[0]
-        self.assertEqual(rule["toFQDNs"], [{"matchName": "sandbox.plaid.com"}])
-        self.assertEqual(rule["toPorts"], [{"ports": [{"port": "443", "protocol": "TCP"}]}])
-        selector = policy["spec"]["endpointSelector"]
-        for app in CLIENTS | {"unrelated"}:
-            with self.subTest(app=app):
-                self.assertEqual(selected(selector, app), app in {"groschen-api", "groschen-worker"})
+    def test_plaid_https_is_exact_and_only_for_api_worker(self):
+        policies = [p for p in self.cnps if any(
+            "toFQDNs" in rule for rule in p["spec"].get("egress", []))]
+        self.assertCountEqual([p["metadata"]["name"] for p in policies], PLAID_HOSTS.keys())
+        for policy in policies:
+            name = policy["metadata"]["name"]
+            with self.subTest(policy=name):
+                self.assertEqual(policy["spec"], {
+                    "endpointSelector": {"matchExpressions": [{
+                        "key": "app.kubernetes.io/name", "operator": "In",
+                        "values": ["groschen-api", "groschen-worker"]}]},
+                    "egress": [{
+                        "toFQDNs": [{"matchName": PLAID_HOSTS[name]}],
+                        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+                    }],
+                })
 
     def test_dns_proxy_is_scoped_to_coredns_for_all_clients(self):
         dns_rules = [(policy, rule) for policy in self.cnps
@@ -126,9 +134,9 @@ class PlaidEgressTest(unittest.TestCase):
                 self.assertEqual(selected(policy["spec"]["endpointSelector"], app), app in CLIENTS)
 
     def test_no_parallel_dns_bypass_or_broad_egress(self):
-        self.assertEqual({p["metadata"]["name"] for p in self.cnps},
-                         {"groschen-client-dns", "groschen-plaid-sandbox"})
-        self.assertEqual(sum(len(p["spec"].get("egress", [])) for p in self.cnps), 2)
+        expected = {"groschen-client-dns", *PLAID_HOSTS}
+        self.assertCountEqual([p["metadata"]["name"] for p in self.cnps], expected)
+        self.assertEqual(sum(len(p["spec"].get("egress", [])) for p in self.cnps), len(expected))
         for policy in self.cnps:
             for rule in policy["spec"].get("egress", []):
                 self.assertFalse({"toEntities", "toCIDR", "toCIDRSet", "toServices"} & rule.keys())
