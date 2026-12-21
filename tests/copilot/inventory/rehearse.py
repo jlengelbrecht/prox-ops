@@ -65,7 +65,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         cfg = root / "pilot"
-        cfg.mkdir(mode=0o755)
+        cfg.mkdir()
+        cfg.chmod(0o755)
         for name in ("nginx.conf", "bootstrap.py"):
             f = cfg / name
             f.write_text(docs["ConfigMap"]["data"][name])

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import httpx
 
-assert __debug__ and {i for _, i in socket.if_nameindex()} == {"lo"}
+if not __debug__ or {i for _, i in socket.if_nameindex()} != {"lo"}:
+    raise SystemExit("Requires enabled assertions and an isolated loopback network")
 bootstrap, reader, cert, ca = fixture  # noqa: F821  injected via stdin
 tls = ssl.create_default_context(cadata=cert)
 w = httpx.Client(base_url="https://localhost:55000", verify=tls, timeout=10, trust_env=False)
