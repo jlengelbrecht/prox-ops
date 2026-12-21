@@ -1,0 +1,37 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: copilot
+  namespace: soc-pilot
+spec:
+  # One controlled replacement after the external password hash is ready.
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    spec:
+      containers:
+        - name: backend
+          env:
+            - {name: COMMISSION_PILOT_ADMIN, value: "1"}
+          volumeMounts:
+            - name: commission
+              mountPath: /run/commission-code
+              readOnly: true
+            - name: admin-hash
+              mountPath: /run/admin-hash
+              readOnly: true
+            - name: files
+              mountPath: /run/commission
+              subPath: commissioning
+      volumes:
+        - name: commission
+          configMap:
+            name: copilot-commission
+        - name: admin-hash
+          secret:
+            secretName: copilot-admin
+            defaultMode: 0440
+            items:
+              - key: hash
+                path: hash

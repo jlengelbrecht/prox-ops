@@ -7,5 +7,6 @@ resources:
   - dashboard/ks.yaml
   - unifi-monitor/ks.yaml
   - wazuh-backup/ks.yaml
+  - copilot/admin-ks.yaml
   - copilot/ks.yaml
   - copilot/access-ks.yaml

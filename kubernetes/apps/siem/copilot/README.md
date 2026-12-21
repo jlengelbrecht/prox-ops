@@ -4,7 +4,7 @@
 
 ## Internal browser access
 
-**Before changing the running pod**, save the current admin credential privately and verify it. Its initial copy lives on a memory volume. Replacing the pod removes the file, while the database keeps the original password hash. Never print it into chat, logs, tickets or recorded terminal sessions. Stop if the file is missing and login is unverified.
+**Deployment gate.** This transition is scoped to the existing, unused pilot administrator. Move the approved 1Password Login item `copilot-admin` from AI-Access to Automation with its `password` field intact before rollout. Do not put a password in Git, logs, tickets or recorded sessions. The original unclaimed first-login file is lost at pod replacement. The database and service credentials remain on their existing storage.
 
 Open [CoPilot](https://copilot.homelab0.org) from the internal network. Authentik gates the whole console, including the API, with the `authentik Admins` binding and the existing agent exclusion. CoPilot still requires its own login. Sign out of CoPilot and then visit [outpost sign-out](https://copilot.homelab0.org/outpost.goauthentik.io/sign_out). An existing Authentik session can authorize a new visit.
 
@@ -23,7 +23,7 @@ flowchart LR
     A -->|schema user| DB[(MySQL 8.4)]
     A -->|private bucket store| M[(MinIO)]
     A --> F[(Application files)]
-    A --> K[Initial admin credential in memory]
+    K[One-time admin bcrypt hash] --> A
   end
   E[External Secrets generator] -->|immutable Secret| pilot
 ```
@@ -56,7 +56,7 @@ From the repository root, use Python with PyYAML, Kustomize and kubeconform. The
 ```sh
 pilot=kubernetes/apps/siem/copilot
 python3 -B -m unittest discover -s tests/copilot -v
-{ cat "$pilot/ks.yaml" "$pilot/access-ks.yaml"; echo "---"; kustomize build "$pilot/app"; echo "---"; kustomize build "$pilot/access"; } | kubeconform -strict -summary -schema-location default \
+{ cat "$pilot/ks.yaml" "$pilot/admin-ks.yaml" "$pilot/access-ks.yaml"; echo "---"; kustomize build "$pilot/commission/secret"; echo "---"; kustomize build "$pilot/commission"; echo "---"; kustomize build "$pilot/access"; } | kubeconform -strict -summary -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 ```
 
@@ -66,11 +66,25 @@ For an optional local rehearsal, preload the pinned Linux amd64 images into root
 
 ## Commissioning
 
+### Adopting the original unused admin
+
+Only use [this overlay](commission/) for the initialized SOC-06 database and namespace. A fresh installation or restore uses [app](app/) and the original OnDelete strategy. The temporary [preflight](admin-ks.yaml) waits for the ExternalSecret Ready condition before replacing the existing pod. External Secrets reads `copilot-admin/password` from the Automation store once, validates the generated format and publishes only a bcrypt hash. No other password is synchronized or changed.
+
+The pinned application generates an admin credential on first creation and has no configured environment override for existing accounts. Before starting the API, the backend takes a database row lock, verifies one enabled factory admin with the default email, no recorded login and no pending password change, and updates only its password hash. This is a direct maintenance change outside CoPilot's application audit log. The field checks cannot establish that the account is unused by themselves. Require operator confirmation that the bootstrap credential has never been claimed. A completion marker on the retained files volume prevents reapplying the hash after a subsequent rotation. Never delete that marker as a password reset procedure.
+
+Run `python3 -B tests/copilot/commission_smoke.py` to exercise the temporary overlay against an initialized network-disabled test database, including retained alerts, API password rotation and restart. If the preflight fails, check the item title and field metadata. A commissioning refusal stops the backend before serving traffic. Return to the base pod template and investigate privately. After Flux reconciles the base template, verify the desired StatefulSet revision and the identity of the failed pod. With OnDelete, an authorized operator must explicitly delete only the failed pod (`kubectl -n soc-pilot delete pod copilot-0`). Verify a replacement with a new UID at the desired revision, four ready containers and the original three claims bound. Preserve all claims and service credentials. A rollout rollback does not restore a previous password.
+
+### Operator checks
+
 1. Verify amd64 capacity, ceph-block health, the ESO generator and controller, namespace policy, network isolation, image provenance and operator access. Review whether an isolated excluded-from-aggregation environment is needed for first login. Reject activation if the backend cannot keep bootstrap material private. The bootstrap password must stay out of recorded sessions.
 2. Check that the Flux Kustomization in `flux-system` reports Ready at the expected revision. Confirm the namespace and deny policy, three Bound claims, immutable Secret and four Ready containers. Verify failed external connections, including DNS, from the application pod without exposing logs.
-3. For the first transition, verify the private credential before merge. The existing OnDelete workload requires one controlled replacement for the new listener. A GitOps-only rollout can use a temporary reviewed RollingUpdate override after the credential is secured. Restore OnDelete once ready. A merge with OnDelete alone leaves the old pod serving loopback only. Confirm the running revision matches the desired revision, all four containers are ready and the proxy is ready. Check the HTTPS route, certificate, anonymous redirect, non-admin denial, admin login and Authentik logout. Verify API requests without the outpost cookie are denied even with a bearer. Use a trusted operator's localhost-only tunnel to pod port 8080 on local port 18080 for maintenance only. Open `http://127.0.0.1:18080` exactly.
-4. On a fresh installation, a human operator should retrieve `/run/first-login/admin` from the backend through a private, approved channel without a session transcript or terminal logging. Sign in as admin, rotate immediately, store the new credential in the approved vault, verify a second login and remove the initial file. Never paste the value into chat or an issue. If the pod disappears before rotation the memory file is lost. Stop and review recovery or an explicitly approved reset of the disposable pilot. Never re-enable raw startup logs.
+3. For the first transition, confirm the Automation item and unused account before merge. The commissioning overlay performs one controlled replacement for the new listener. Follow the removal procedure below after the initial login. Confirm the running revision matches the desired revision, all four containers are ready and the proxy is ready. Check the HTTPS route, certificate, anonymous redirect, non-admin denial, admin login and Authentik logout. Verify API requests without the outpost cookie are denied even with a bearer. Use a trusted operator's localhost-only tunnel to pod port 8080 on local port 18080 for maintenance only. Open `http://127.0.0.1:18080` exactly.
+4. For this transition sign in as `admin` using the staged Login item. Rotate in CoPilot, save the final value in 1Password and verify a second login. Later edits in 1Password do not rotate CoPilot. On a fresh installation, a human operator should retrieve `/run/first-login/admin` from the backend through a private, approved channel without a session transcript or terminal logging. Sign in as admin, rotate immediately, store the new credential in the approved vault, verify a second login and remove the initial file. Never paste the value into chat or an issue. If the pod disappears before rotation the memory file is lost. Stop and review recovery or an explicitly approved reset of the disposable pilot. Never re-enable raw startup logs.
 5. Create only a synthetic unprovisioned customer. Check a three-alert exercise, ownership, case linkage, duplicate handling, browser navigation and logout. Verify absence of real connectors, new paging, privileged workflows and unexpected traffic. Stop forwarding when finished.
+
+### Remove the temporary overlay
+
+After verifying the initial login, switch the workload back to `app` through reviewed GitOps, retaining RollingUpdate only for the clean replacement. Confirm that the new pod has no commissioning mounts, verify login again and restore OnDelete. Remove the temporary preflight, dependency and hash Secret after the clean pod is running. Keep the ordinary immutable service credentials and all three claims. Keep other changes to image pins, schema or the pod template on hold until OnDelete is restored.
 
 ## Withdrawal and recovery
 

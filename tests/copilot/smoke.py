@@ -17,7 +17,7 @@ def podman(*args, **kwargs):
     return subprocess.check_output(["podman", *args], text=True, **kwargs).strip()
 
 
-def start(pod, cfg, spec, values):
+def start(pod, cfg, spec, values, mounts=None):
     image = spec["image"]
     repo, digest = image.split("@")
     pinned = repo.rsplit(":", 1)[0] + "@" + digest
@@ -28,7 +28,9 @@ def start(pod, cfg, spec, values):
             "--log-opt=max-size=1mb"]
     for vol in spec["volumeMounts"]:
         path = vol["mountPath"]
-        if vol["name"] == "config":
+        if mounts and path in mounts:
+            args.extend(["-v", mounts[path]])
+        elif vol["name"] == "config":
             args.extend(["-v", f"{cfg}:/config:ro"])
         else:
             args.extend(["--tmpfs", f"{path}:rw,mode=1777"])

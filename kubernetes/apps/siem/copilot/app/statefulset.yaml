@@ -125,6 +125,9 @@ spec:
                 else:
                     raise SystemExit("Local dependency unavailable")
             PY
+            if [ "$COMMISSION_PILOT_ADMIN" = 1 ]; then
+              python /run/commission-code/commission.py
+            fi
             exec python -u copilot.py > >(python -u /config/bootstrap.py) 2>&1
         env:
           # Skip server-wide database provisioning. The MySQL image creates the schema.

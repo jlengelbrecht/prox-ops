@@ -1,0 +1,13 @@
+---
+# Transitional overlay for the already initialized SOC-06 pilot only.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: soc-pilot
+resources:
+  - ../app
+configMapGenerator:
+  - name: copilot-commission
+    files:
+      - commission.py
+patches:
+  - path: backend.yaml

@@ -37,14 +37,52 @@ class Pilot(unittest.TestCase):
         spec = child["spec"]
         self.assertFalse(spec.get("suspend", False))
         self.assertTrue(spec["wait"])
-        self.assertEqual(ROOT / spec["path"], APP)
+        self.assertEqual(ROOT / spec["path"], PILOT / "commission")
         self.assertEqual({(d.get("namespace", "flux-system"), d["name"])
                           for d in spec["dependsOn"]}, {
             ("flux-system", "external-secrets-operator"),
+            ("flux-system", "soc-copilot-admin"),
             ("kube-system", "cilium"),
             ("rook-ceph", "rook-ceph-cluster"),
             ("rook-ceph", "ceph-csi-drivers"),
         })
+
+    def test_temporary_admin_transition(self):
+        gate = yaml.safe_load((PILOT / "admin-ks.yaml").read_text())
+        self.assertIn(gate, render(PILOT.parent))
+        self.assertEqual(gate["metadata"]["name"], "soc-copilot-admin")
+        self.assertTrue(gate["spec"]["wait"])
+        self.assertIn("Ready", gate["spec"]["healthCheckExprs"][0]["current"])
+        secret, = render(ROOT / gate["spec"]["path"])
+        self.assertEqual(secret["metadata"]["namespace"], "soc-pilot")
+        spec = secret["spec"]
+        self.assertEqual(spec["refreshPolicy"], "CreatedOnce")
+        self.assertEqual(spec["secretStoreRef"]["name"], "onepassword-connect")
+        self.assertEqual(spec["data"], [{"secretKey": "password", "remoteRef":
+                                         {"key": "copilot-admin", "property": "password"}}])
+        target = spec["target"]
+        self.assertTrue(target["immutable"])
+        self.assertEqual(target["template"]["mergePolicy"], "Replace")
+        self.assertEqual(list(target["template"]["data"]), ["hash"])
+        self.assertIn(".password | bcrypt", target["template"]["data"]["hash"])
+        docs = render(PILOT / "commission")
+        sts, = [d["spec"] for d in docs if d["kind"] == "StatefulSet"]
+        self.assertEqual(sts["updateStrategy"]["type"], "RollingUpdate")
+        self.assertEqual(sts["volumeClaimTemplates"], self.sts["volumeClaimTemplates"])
+        pod = sts["template"]["spec"]
+        volume, = [v["secret"] for v in pod["volumes"] if "secret" in v]
+        self.assertEqual(volume["secretName"], target["name"])
+        self.assertEqual(volume["items"], [{"key": "hash", "path": "hash"}])
+        for c in pod["containers"]:
+            if c["name"] != "backend":
+                self.assertEqual(c, self.parts[c["name"]])
+                continue
+            mounts = {m["mountPath"]: m for m in c["volumeMounts"]}
+            self.assertTrue(mounts["/run/admin-hash"]["readOnly"])
+            self.assertEqual(mounts["/run/commission"]["subPath"], "commissioning")
+            self.assertIn({"name": "COMMISSION_PILOT_ADMIN", "value": "1"}, c["env"])
+            command = c["args"][0]
+            self.assertLess(command.index("commission.py"), command.index("exec python -u copilot.py"))
 
     def test_withdrawal_preserves_isolation(self):
         for kind in ("Namespace", "NetworkPolicy"):
