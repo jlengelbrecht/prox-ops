@@ -6,13 +6,14 @@ metadata:
   namespace: flux-system
 spec:
   dependsOn:
+    - {name: soc-copilot-admin}
     - {name: external-secrets-operator}
     - {name: cilium, namespace: kube-system}
     - {name: rook-ceph-cluster, namespace: rook-ceph}
     - {name: ceph-csi-drivers, namespace: rook-ceph}
   interval: 10m
   timeout: 15m
-  path: ./kubernetes/apps/siem/copilot/app
+  path: ./kubernetes/apps/siem/copilot/commission
   sourceRef: {kind: GitRepository, name: flux-system}
   prune: true
   wait: true

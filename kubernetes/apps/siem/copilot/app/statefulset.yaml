@@ -125,6 +125,9 @@ spec:
                 else:
                     raise SystemExit("Local dependency unavailable")
             PY
+            if [ "$COMMISSION_PILOT_ADMIN" = 1 ]; then
+              python /run/commission-code/commission.py
+            fi
             exec python -u copilot.py > >(python -u /config/bootstrap.py) 2>&1
         env:
           # Skip server-wide database provisioning. The MySQL image creates the schema.
@@ -136,7 +139,7 @@ spec:
           - {name: MINIO_SECURE, value: "False"}
           - {name: MINIO_ROOT_USER, value: cpstore}
           - {name: SERVER_IP, value: 127.0.0.1}
-          - {name: COPILOT_URL, value: "http://127.0.0.1:18080"}
+          - {name: COPILOT_URL, value: "https://copilot.homelab0.org"}
           - {name: HOME, value: /tmp}
           - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
           - {name: PERF_MONITOR_ENABLED, value: "false"}
