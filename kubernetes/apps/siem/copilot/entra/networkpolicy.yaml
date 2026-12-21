@@ -1,6 +1,6 @@
 ---
 # Authorization code exchange and issuer keys. The label is absent from the
-# commissioning and recovery pods. All four containers share the pod network.
+# recovery base. All four containers share the pod network.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
