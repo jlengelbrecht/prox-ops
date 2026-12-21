@@ -10,3 +10,4 @@ resources:
   - copilot/admin-ks.yaml
   - copilot/ks.yaml
   - copilot/access-ks.yaml
+  - copilot-check/ks.yaml

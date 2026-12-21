@@ -1,0 +1,17 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+nameSuffix: -direct
+resources:
+  - ../base
+patches:
+  - target: {kind: Job}
+    patch: |-
+      - op: replace
+        path: /spec/template/metadata/labels/comparison
+        value: direct
+  - target: {kind: CiliumNetworkPolicy}
+    patch: |-
+      - op: replace
+        path: /spec/endpointSelector/matchLabels/comparison
+        value: direct

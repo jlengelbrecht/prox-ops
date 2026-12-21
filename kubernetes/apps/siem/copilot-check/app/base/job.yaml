@@ -1,0 +1,74 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: entra-check
+spec:
+  # Keep completed Jobs until GitOps cleanup. A TTL would let Flux rerun them.
+  activeDeadlineSeconds: 180
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: entra-check
+        comparison: unset
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: k8s-work-7
+      dnsConfig:
+        options: [{name: ndots, value: "1"}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: check
+          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          command: [python, -IBu, -c]
+          args:
+            - |
+              import http.client, ipaddress, json, socket, ssl, time
+              host = "login.microsoftonline.com"
+              ctx = ssl.create_default_context()
+              # Public metadata only. No authentication, redirects or response logging.
+              for attempt, path in enumerate((
+                  "/common/v2.0/.well-known/openid-configuration",
+                  "/common/discovery/v2.0/keys",
+                  "/common/v2.0/.well-known/openid-configuration",
+              ), 1):
+                  time.sleep(10)
+                  stage = "dns"
+                  try:
+                      addresses = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+                      addr = addresses[0][4]
+                      if not ipaddress.ip_address(addr[0]).is_global:
+                          raise ValueError("unexpected address")
+                      stage = "tcp"
+                      with socket.socket() as sock:
+                          sock.settimeout(5)
+                          sock.connect(addr)
+                          stage = "tls"
+                          with ctx.wrap_socket(sock, server_hostname=host) as tls:
+                              stage = "https"
+                              tls.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+                              with http.client.HTTPResponse(tls) as response:
+                                  response.begin()
+                                  if response.status != 200:
+                                      raise ValueError("unexpected HTTP status")
+                                  doc = json.loads(response.read(262144))
+                                  valid = bool(doc.get("keys" if attempt == 2 else "issuer"))
+                                  print(attempt, stage, response.status, tls.version(), valid)
+                  except (OSError, ValueError, http.client.HTTPException) as exc:
+                      # A blocked connection is a measurement. Never print response data.
+                      print(attempt, stage, type(exc).__name__)
