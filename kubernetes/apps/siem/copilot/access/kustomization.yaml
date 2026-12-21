@@ -10,3 +10,5 @@ configMapGenerator:
   - name: copilot-access
     files:
       - nginx.conf
+      - console.conf
+      - copilot-icons.js

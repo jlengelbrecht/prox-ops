@@ -13,6 +13,7 @@ PYTHON = "docker.io/library/python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba287
 CHECK = r'''
 import http.client
 import http.server
+import json
 import socket
 import threading
 
@@ -36,7 +37,9 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if not auth and self.path.endswith("unauthorized"):
             code = 401
         self.send_response(code)
+        self.send_header("Content-Type", "text/html")
         self.end_headers()
+        self.wfile.write(b"<head>synthetic</head>")
 
     do_POST = do_GET
 
@@ -53,7 +56,7 @@ def call(path, cookie="", origin="https://" + host, name=host, port=18081, data=
         "Cookie": cookie, "Host": name, "Origin": origin, "Authorization": "Bearer example",
         "X-Authentik-Username": "forged", "Content-Type": "application/json"})
     reply = client.getresponse()
-    reply.read()
+    reply.payload = reply.read()
     client.close()
     for auth, _, headers, body in requests:
         assert not headers.get("X-Authentik-Username")
@@ -65,11 +68,25 @@ def call(path, cookie="", origin="https://" + host, name=host, port=18081, data=
 
 
 callback = "/api/auth/sso/azure/callback?code=synthetic&state=example"
-for path in ["/", "/api/auth/login", "/api/alerts", "/api/auth/sso/azure/login", callback, "/sso-callback"]:
+for path in ["/", "/copilot-icons.js", "/api/auth/login", "/api/alerts", "/api/auth/sso/azure/login", callback, "/sso-callback"]:
     reply = call(path)
     assert reply.status == 302 and reply.getheader("Location").startswith("/outpost.goauthentik.io/start")
     assert len(requests) == 1 and requests[0][0]
-assert call(callback, "session=ok", origin="").status == 200
+script = b'<script src="/copilot-icons.js"></script>'
+for path in ["/", "/users"]:
+    page = call(path, "session=ok")
+    assert page.status == 200 and page.payload.count(script) == 1
+    assert page.payload.index(script) < page.payload.index(b'type="module"')
+    assert "connect-src 'self';" in page.getheader("Content-Security-Policy")
+assert call("/copilot-icons.js", "session=no").status == 403
+icons = call("/copilot-icons.js", "session=ok")
+assert icons.status == 200 and icons.getheader("Content-Type") == "application/javascript"
+assert len(requests) == 1 and requests[0][0]
+assert b"*/\nwindow.IconifyPreload = " in icons.payload
+sets = json.loads(icons.payload.split(b"window.IconifyPreload = ", 1)[1].strip()[:-1])
+assert any(s["prefix"] == "carbon" and s["icons"]["trash-can"]["body"] for s in sets)
+reply = call(callback, "session=ok", origin="")
+assert reply.status == 200 and reply.payload == b"<head>synthetic</head>"
 check, backend = requests
 assert check[0] and "?" not in check[1]
 assert check[2]["X-Original-URL"] == "https://" + host + "/"
@@ -88,7 +105,7 @@ assert [r[0] for r in requests] == [True, False]
 assert requests[1][2]["Authorization"] == "Bearer example"
 assert requests[1][2]["X-Forwarded-Proto"] == "https"
 assert requests[1][3] == b"{}"
-print("PASS: redirects, callback, denied user, outpost failure, host/origin, credential separation and API")
+print("PASS: gated offline icon preload, redirects, callback, denied user, outpost failure, host/origin, credential separation and API")
 '''
 
 
@@ -100,6 +117,8 @@ def main():
     spec = deployment["spec"]["template"]["spec"]
     proxy = spec["containers"][0]
     proxy["securityContext"]["runAsUser"] = spec["securityContext"]["runAsUser"]
+    app = yaml.safe_load((APP / "statefulset.yaml").read_text())
+    frontend, = (c for c in app["spec"]["template"]["spec"]["containers"] if c["name"] == "frontend")
     configs = [(access / "nginx.conf").read_text()
                .replace("listen 8080", "listen 18081")
                .replace("authentik-server.security.svc.cluster.local:80", "127.0.0.1:9000")
@@ -114,7 +133,11 @@ def main():
                 path.chmod(0o755)
                 (path / "nginx.conf").write_text(config)
                 (path / "nginx.conf").chmod(0o644)
-                cid = start(pod, path, proxy, {})
+                if i == 0:
+                    for name in ("copilot-icons.js", "console.conf"):
+                        (path / name).write_bytes((access / name).read_bytes())
+                        (path / name).chmod(0o644)
+                cid = start(pod, path, (proxy, frontend)[i], {})
                 if podman("inspect", "--format", "{{.State.Running}}", cid) != "true":
                     raise SystemExit(podman("logs", cid, stderr=subprocess.STDOUT))
             print(podman("run", "--pull=never", "--rm", "--pod", pod, "--read-only",

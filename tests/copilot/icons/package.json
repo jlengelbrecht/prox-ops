@@ -1,0 +1,7 @@
+{
+  "name": "copilot-icon-data",
+  "private": true,
+  "dependencies": {
+    "@iconify/json": "2.2.572"
+  }
+}
