@@ -1181,6 +1181,14 @@
       automergeType: 'pr',
     },
     {
+      description: 'Review the offline CoPilot icon snapshot monthly',
+      matchManagers: ['npm'],
+      matchFileNames: ['tests/copilot/icons/package.json'],
+      schedule: ['* * 1 * *'],
+      automerge: false,
+      ignoreTests: false,
+    },
+    {
       description: 'Require review of CoPilot pilot images and schema migrations',
       matchDatasources: ['docker'],
       matchFileNames: [

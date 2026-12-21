@@ -10,6 +10,23 @@ Open [CoPilot](https://copilot.homelab0.org) from the internal network. Keep its
 
 The separate [access reconciliation](access-ks.yaml) depends on Authentik and the pilot. The internal HTTPS listener routes every request to a small proxy. Its [Authentik forward auth](https://docs.goauthentik.io/add-secure-apps/providers/proxy/server_nginx/) subrequest sends the session cookie and a fixed return URL. The CoPilot bearer and login body stay out of the check. Only outpost paths go directly to Authentik. The native Microsoft callback stays behind the cookie check and goes to CoPilot. A failed check denies access. After sign-in the browser lands at the console root. No deep links are sent to the identity provider.
 
+### Offline console icons
+
+The stock frontend tries to fetch missing icons from Iconify. Keep the browser policy at `connect-src 'self'`. The internal access proxy inserts one same-origin script into console HTML before Vue starts. It serves a small [preload](access/copilot-icons.js) from the existing ConfigMap behind the Authentik check. API and outpost responses skip the filter. The maintenance port bypasses this proxy and can still lack icons.
+
+Renovate tracks both upstream image digests and the [icon data](../../../../tests/copilot/icons/package.json) separately. Icon data updates are reviewed monthly. Flux Local copies the frontend files from the pinned image without starting it and checks the generated file against the lockfile. A change to the loader, the literal icon names or their SVG data can require review. Runtime names supplied by connectors are outside this check.
+
+From the repository root, with Python, PyYAML, npm and rootless Podman available, refresh only when required.
+
+```sh
+npm ci --prefix tests/copilot/icons --ignore-scripts --no-audit --no-fund
+python3 tests/copilot/icons/generate.py --write
+python3 tests/copilot/icons/generate.py
+python3 -B tests/copilot/access_smoke.py
+```
+
+Review the SVG diff and [notices](../../../../tests/copilot/icons/NOTICES.txt) together. Only the access Deployment rolls for this change. After Flux reconciles, reload Users on the LAN and visually verify the sidebar, Add Email and both the presence and alignment of the trash icons without clicking them. Check that an unauthenticated asset request receives the Authentik redirect. Revert the proxy change through Git to roll back. Keep the browser policy and private route intact.
+
 ## Native Microsoft Entra sign-in
 
 This change prepares connectivity only. Keep the Authentik gate and local recovery account. The [upstream SSO settings](https://github.com/socfortress/CoPilot/blob/v0.2.07/docs/user/ui/sso.md) add a Microsoft button to the login page. Expect an account chooser even with an existing Microsoft session. This is for the operator console only.
@@ -80,7 +97,7 @@ python3 -B -m unittest discover -s tests/copilot -v
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 ```
 
-Run `python3 -B tests/copilot/access_smoke.py` with the pinned Nginx and Python images cached in rootless Podman. This exercises both Nginx configurations against synthetic HTTP servers in a networkless pod. Verify the actual outpost separately.
+Run `python3 -B tests/copilot/access_smoke.py` with the pinned Nginx, CoPilot frontend and Python images cached in rootless Podman. This exercises both Nginx configurations against synthetic HTTP servers in a networkless pod. Verify the actual outpost separately.
 
 For an optional local rehearsal, preload the pinned Linux amd64 images into rootless Podman. Run `python3 -B tests/copilot/smoke.py` from the root. It uses a network-disabled pod, no published ports, ephemeral storage, synthetic credentials and a synthetic customer with three alerts. It runs the rendered probes, checks static HTML, rejects a foreign origin, authenticates through Nginx, checks a synthetic Entra redirect and cancellation without contacting Microsoft, disables SSO, checks local login, restarts the backend, verifies the three records again and checks container logs for generated values. It removes the pod on exit. Fixtures cannot enroll live customers or send notifications outside the isolated pod. No browser rendering, cluster scheduling, Kubernetes policy enforcement, ESO generation, Ceph remount or restore is proven by that exercise.
 
