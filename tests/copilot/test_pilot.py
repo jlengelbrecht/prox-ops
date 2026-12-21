@@ -89,7 +89,7 @@ class Pilot(unittest.TestCase):
 
     def test_local_bindings(self):
         nginx = self.docs["ConfigMap"]["data"]["nginx.conf"]
-        self.assertEqual(re.findall(r"listen\s+(\S+)", nginx), ["127.0.0.1:8080"])
+        self.assertEqual(re.findall(r"listen\s+(\S+)", nginx), ["127.0.0.1:8080", "8081"])
         self.assertIn("proxy_pass http://127.0.0.1:5000;", nginx)
         self.assertIn("connect-src 'self'", nginx)
         env = {e["name"]: e.get("value") for e in self.parts["backend"]["env"]}

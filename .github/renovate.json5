@@ -1183,7 +1183,10 @@
     {
       description: 'Require review of CoPilot pilot images and schema migrations',
       matchDatasources: ['docker'],
-      matchFileNames: ['kubernetes/apps/siem/copilot/app/statefulset.yaml'],
+      matchFileNames: [
+        'kubernetes/apps/siem/copilot/app/statefulset.yaml',
+        'kubernetes/apps/siem/copilot/access/deployment.yaml',
+      ],
       automerge: false,
       ignoreTests: false,
     },

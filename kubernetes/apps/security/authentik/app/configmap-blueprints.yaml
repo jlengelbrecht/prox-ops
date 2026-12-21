@@ -593,6 +593,28 @@ data:
           intercept_header_auth: false
           internal_host_ssl_validation: true
 
+      # SOC console. Only the access proxy sends its session cookie to the outpost.
+      - model: authentik_providers_proxy.proxyprovider
+        id: proxy-copilot
+        identifiers:
+          name: CoPilot
+        attrs:
+          name: CoPilot
+          mode: forward_single
+          external_host: https://copilot.homelab0.org
+          authorization_flow: !Context authorization_flow
+          invalidation_flow: !Context invalidation_flow
+          property_mappings:
+            - !Context scope_proxy
+            - !Context scope_email
+            - !Context scope_profile
+            - !Context scope_openid
+            - !Context scope_entitlements
+          access_token_validity: minutes=15
+          refresh_token_validity: hours=8
+          intercept_header_auth: false
+          internal_host_ssl_validation: true
+
   # =============================================================
   # OUTPOSTS BLUEPRINT
   # Provider membership of the embedded outpost. An outpost entry replaces
@@ -639,6 +661,7 @@ data:
               - !Find [authentik_providers_proxy.proxyprovider, [name, "VoiceStudio"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "netboot.xyz"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wazuh"]]
+              - !Find [authentik_providers_proxy.proxyprovider, [name, "CoPilot"]]
             - - !Find [authentik_providers_proxy.proxyprovider, [name, "n8n"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wizarr"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "GlycemicGPT"]]
@@ -648,6 +671,7 @@ data:
               - !Find [authentik_providers_proxy.proxyprovider, [name, "VoiceStudio"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "netboot.xyz"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wazuh"]]
+              - !Find [authentik_providers_proxy.proxyprovider, [name, "CoPilot"]]
 
   # =============================================================
   # APPLICATIONS BLUEPRINT
@@ -1136,6 +1160,25 @@ data:
         attrs:
           group: !Find [authentik_core.group, [name, "authentik Admins"]]
           enabled: true
+      - model: authentik_core.application
+        id: app-copilot
+        identifiers:
+          slug: copilot
+        attrs:
+          name: CoPilot
+          slug: copilot
+          group: Monitoring
+          policy_engine_mode: all
+          meta_launch_url: https://copilot.homelab0.org
+          provider: !Find [authentik_providers_proxy.proxyprovider, [name, "CoPilot"]]
+      - model: authentik_policies.policybinding
+        id: binding-copilot-admins
+        identifiers:
+          target: !Find [authentik_core.application, [slug, copilot]]
+          order: 0
+        attrs:
+          group: !Find [authentik_core.group, [name, "authentik Admins"]]
+          enabled: true
       # Grafana: admins and grafana-viewers only. One expression policy covers
       # both groups, because with policy_engine_mode all two group bindings
       # would require membership in both. Grafana itself then maps admins to
@@ -1212,6 +1255,9 @@ data:
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, wazuh]], order: 90}
+        attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
+      - model: authentik_policies.policybinding
+        identifiers: {target: !Find [authentik_core.application, [slug, copilot]], order: 90}
         attrs: {policy: !KeyOf policy-deny-ungranted-ai-browser-test, enabled: true}
       # OpenClaw retirement tombstones, co-located so authentik applies them in file
       # order inside one transaction: the application goes before the provider it
