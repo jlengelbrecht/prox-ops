@@ -64,10 +64,17 @@ def call(path, cookie="", origin="https://" + host, name=host, port=18081, data=
     return reply
 
 
-for path in ["/", "/api/auth/login", "/api/alerts"]:
+callback = "/api/auth/sso/azure/callback?code=synthetic&state=example"
+for path in ["/", "/api/auth/login", "/api/alerts", "/api/auth/sso/azure/login", callback, "/sso-callback"]:
     reply = call(path)
     assert reply.status == 302 and reply.getheader("Location").startswith("/outpost.goauthentik.io/start")
     assert len(requests) == 1 and requests[0][0]
+assert call(callback, "session=ok", origin="").status == 200
+check, backend = requests
+assert check[0] and "?" not in check[1]
+assert check[2]["X-Original-URL"] == "https://" + host + "/"
+assert not backend[0] and backend[1] == callback
+assert call(callback, "session=no").status == 403
 assert call("/api/", "session=no").status == 403
 assert call("/api/", "session=error").status == 500
 assert call("/api/", name="wrong.invalid").status == 403

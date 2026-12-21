@@ -37,7 +37,7 @@ class Pilot(unittest.TestCase):
         spec = child["spec"]
         self.assertFalse(spec.get("suspend", False))
         self.assertTrue(spec["wait"])
-        self.assertEqual(ROOT / spec["path"], PILOT / "commission")
+        self.assertEqual(ROOT / spec["path"], PILOT / "entra")
         self.assertEqual({(d.get("namespace", "flux-system"), d["name"])
                           for d in spec["dependsOn"]}, {
             ("flux-system", "external-secrets-operator"),
@@ -45,6 +45,34 @@ class Pilot(unittest.TestCase):
             ("kube-system", "cilium"),
             ("rook-ceph", "rook-ceph-cluster"),
             ("rook-ceph", "ceph-csi-drivers"),
+        })
+
+    def test_entra_transition(self):
+        # The only changes from the isolated base are DNS, the opt-in label,
+        # the temporary rollout strategy and a narrow pod egress policy.
+        active = render(PILOT / "entra")
+        cnp, = [d for d in active if d["kind"] == "CiliumNetworkPolicy"]
+        sts, = [d["spec"] for d in active if d["kind"] == "StatefulSet"]
+        self.assertEqual(sts.pop("updateStrategy"), {"type": "RollingUpdate"})
+        sts["updateStrategy"] = self.sts["updateStrategy"]
+        template = sts["template"]
+        self.assertEqual(template["spec"].pop("dnsConfig"),
+                         {"options": [{"name": "ndots", "value": "1"}]})
+        self.assertEqual(template["metadata"]["labels"].pop("homelab0.org/copilot-entra"), "enabled")
+        self.assertCountEqual([d for d in active if d is not cnp], render(APP))
+        self.assertEqual(cnp["metadata"]["namespace"], "soc-pilot")
+        host = "login.microsoftonline.com"
+        self.assertEqual(cnp["spec"], {
+            "endpointSelector": {"matchLabels": {"app.kubernetes.io/name": "copilot-pilot",
+                                                 "homelab0.org/copilot-entra": "enabled"}},
+            "egress": [
+                {"toEndpoints": [{"matchLabels": {"io.kubernetes.pod.namespace": "kube-system",
+                                                  "k8s-app": "kube-dns"}}],
+                 "toPorts": [{"ports": [{"port": "53", "protocol": p} for p in ("UDP", "TCP")],
+                              "rules": {"dns": [{"matchName": host}]}}]},
+                {"toFQDNs": [{"matchName": host}],
+                 "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}], "serverNames": [host]}]},
+            ],
         })
 
     def test_temporary_admin_transition(self):

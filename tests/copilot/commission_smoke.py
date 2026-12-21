@@ -74,10 +74,19 @@ with httpx.Client(base_url='http://127.0.0.1:5000/api') as c:
             podman("restart", "-t", "10", backend)
             ready(containers, specs)
             verify(backend, rotated)
-            for cid in [first, *containers.values()]:
+            # Match the next transition. Reuse the running test database, but
+            # replace the backend with the rendered Entra version and no mounts
+            # from the one-time adoption. Confirm the rotated login still works.
+            podman("stop", "-t", "10", backend)
+            specs["backend"] = stack(APP.parent / "entra")["backend"]
+            clean = start(pod, cfg, specs["backend"], values)
+            containers["backend"] = clean
+            ready(containers, specs)
+            verify(clean, rotated)
+            for cid in [first, backend, *containers.values()]:
                 logs = podman("logs", cid, stderr=subprocess.STDOUT)
                 assert all(secret not in logs for secret in [hashed, staged, rotated, *values.values()])
-            print("PASS: existing database, admin adoption, retained alerts, API password rotation, restart, logs")
+            print("PASS: existing database, admin adoption, retained alerts, API password rotation, restart, clean transition, logs")
         finally:
             podman("pod", "rm", "-f", pod)
 

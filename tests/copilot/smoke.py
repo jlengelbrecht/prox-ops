@@ -75,7 +75,7 @@ def main():
     if not __debug__ or podman("info", "--format", "{{.Host.Security.Rootless}}") != "true":
         raise SystemExit("Use rootless Podman and enabled assertions.")
     docs = {d["kind"]: d for d in yaml.safe_load_all(
-        subprocess.check_output(["kustomize", "build", APP]))}
+        subprocess.check_output(["kustomize", "build", APP.parent / "entra"]))}
     specs = {s["name"]: s for s in docs["StatefulSet"]["spec"]["template"]["spec"]["containers"]}
     data = docs["ExternalSecret"]["spec"]["target"]["template"]["data"]
     values = {k: secrets.token_hex(16) for k in data}
@@ -95,6 +95,8 @@ def main():
             podman("exec", containers["mysql"], "sh", "-ec",
                    'set -- /var/run/mysqld/probe.*; test ! -e "$1"')
             verify(backend)
+            podman("exec", "-i", backend, "python", "-",
+                   input=Path(__file__).with_name("entra_smoke.py").read_text())
             # Restart only the backend. MySQL keeps its state.
             # Podman clears container tmpfs on restart, so retain the password only in memory.
             password = podman("exec", backend, "cat", "/run/first-login/admin")
@@ -106,7 +108,7 @@ def main():
                 logs = podman("logs", cid, stderr=subprocess.STDOUT)
                 assert "Admin user password:" not in logs and password not in logs
                 assert not any(secret in logs for secret in values.values())
-            print("PASS: probes, UI, origin rejection, login, 3 alerts, API restart and log checks")
+            print("PASS: probes, UI, origin rejection, login, Entra redirect and rollback, 3 alerts, API restart and log checks")
         finally:
             podman("pod", "rm", "-f", pod)
 

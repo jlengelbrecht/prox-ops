@@ -1,0 +1,30 @@
+---
+# Authorization code exchange and issuer keys. The label is absent from the
+# commissioning and recovery pods. All four containers share the pod network.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: copilot-entra
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: copilot-pilot
+      homelab0.org/copilot-entra: enabled
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+          rules:
+            dns:
+              - matchName: login.microsoftonline.com
+    - toFQDNs:
+        - matchName: login.microsoftonline.com
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}
+          serverNames: [login.microsoftonline.com]
