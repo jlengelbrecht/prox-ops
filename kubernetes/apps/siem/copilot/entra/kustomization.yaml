@@ -6,4 +6,4 @@ resources:
   - ../app
   - networkpolicy.yaml
 patches:
-  - path: transition.yaml
+  - path: pod.yaml

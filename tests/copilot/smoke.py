@@ -101,14 +101,24 @@ def main():
             # Podman clears container tmpfs on restart, so retain the password only in memory.
             password = podman("exec", backend, "cat", "/run/first-login/admin")
             assert len(password) == 24
+            rotated = "Zq8+" + secrets.token_hex(18)
+            podman("exec", "-i", backend, "python", "-c", """
+import httpx, sys
+old, new = sys.stdin.read().splitlines()
+with httpx.Client(base_url="http://127.0.0.1:5000/api") as client:
+    token = client.post("/auth/login", json={"username": "admin", "password": old}).json()["token"]
+    result = client.post("/auth/reset-password", headers={"Authorization": "Bearer " + token},
+                         json={"username": "admin", "new_password": new})
+    assert result.status_code == 200
+""", input=password + "\n" + rotated)
             podman("restart", "-t", "10", backend)
             ready(containers, specs)
-            verify(backend, password)
+            verify(backend, rotated)
             for cid in containers.values():
                 logs = podman("logs", cid, stderr=subprocess.STDOUT)
-                assert "Admin user password:" not in logs and password not in logs
+                assert "Admin user password:" not in logs and password not in logs and rotated not in logs
                 assert not any(secret in logs for secret in values.values())
-            print("PASS: probes, UI, origin rejection, login, Entra redirect and rollback, 3 alerts, API restart and log checks")
+            print("PASS: probes, UI, origin rejection, login, Entra redirect and rollback, 3 alerts, admin rotation, API restart and log checks")
         finally:
             podman("pod", "rm", "-f", pod)
 
