@@ -1,8 +1,8 @@
-# CoPilot console pilot · review only
+# CoPilot console pilot
 
-**Dormant.** The SIEM parent omits this directory and [the child Flux Kustomization](ks.yaml) is suspended. There is no automatic activation or sample-data Job. The first proposed release is a single-user, synthetic CoPilot console for checking the investigation workflow. No cloud AI, Talon, LiteLLM, Wazuh credentials, notifications, agent actions, scanners or Docker socket. No change to current SIEM sources or paging.
+**Enabled through Flux.** The [SIEM parent](../kustomization.yaml) references [soc-copilot-pilot](ks.yaml), which waits for External Secrets, Cilium, Rook and the Ceph CSI drivers. There is no sample-data Job. This is a single-user, synthetic CoPilot console for checking the investigation workflow. No cloud AI, Talon, LiteLLM, Wazuh credentials, notifications, agent actions, scanners or Docker socket. No change to current SIEM sources or paging.
 
-## What would run
+## What runs
 
 ```mermaid
 flowchart LR
@@ -50,10 +50,10 @@ python3 -B -m unittest discover -s tests/copilot -v
 
 For an optional local rehearsal, preload the pinned Linux amd64 images into rootless Podman. Run `python3 -B tests/copilot/smoke.py` from the root. It uses a network-disabled pod, no published ports, ephemeral storage, synthetic credentials and a synthetic customer with three alerts. It runs the rendered probes, checks static HTML, rejects a foreign origin, authenticates through Nginx, restarts the backend, verifies the three records again and checks container logs for generated values. It removes the pod on exit. Fixtures cannot enroll live customers or send notifications outside the isolated pod. No browser rendering, cluster scheduling, Kubernetes policy enforcement, ESO generation, Ceph remount or restore is proven by that exercise.
 
-## Proposed commissioning after separate approval
+## Commissioning
 
-1. Verify amd64 capacity, ceph-block health, the ESO generator and controller, namespace policy, network isolation, image provenance and operator access. Review whether an isolated excluded-from-aggregation environment is needed for first login. Reject activation if the backend cannot keep bootstrap material private. No server-side dry run belongs in offline validation.
-2. In a new reviewed GitOps change, reference `copilot/ks.yaml` from the SIEM parent and remove suspension only after approval. Reassess the offline inactivity test in that same change. Confirm the namespace and deny policy, three Bound claims, immutable Secret and four Ready containers. Verify failed external connections, including DNS, without exposing logs.
+1. Verify amd64 capacity, ceph-block health, the ESO generator and controller, namespace policy, network isolation, image provenance and operator access. Review whether an isolated excluded-from-aggregation environment is needed for first login. Reject activation if the backend cannot keep bootstrap material private. The bootstrap password must stay out of recorded sessions.
+2. Check that the Flux Kustomization in `flux-system` reports Ready at the expected revision. Confirm the namespace and deny policy, three Bound claims, immutable Secret and four Ready containers. Verify failed external connections, including DNS, without exposing logs.
 3. On a trusted workstation, use an authorized localhost-only port forward to pod `copilot-0` in `soc-pilot`, local port 18080 to pod port 8080. Open `http://127.0.0.1:18080` exactly. This is a loopback-only pilot over a Kubernetes tunnel. No public TLS endpoint or shared workstation access.
 4. A human operator should retrieve `/run/first-login/admin` from the backend through a private, approved channel without a session transcript or terminal logging. Sign in as admin, rotate immediately, store the new credential in the approved vault, verify a second login and remove the initial file. Never paste the value into chat or an issue. If the pod disappears before rotation the memory file is lost. Stop and review recovery or an explicitly approved reset of the disposable pilot. Never re-enable raw startup logs.
 5. Create only a synthetic unprovisioned customer. Check a three-alert exercise, ownership, case linkage, duplicate handling, browser navigation and logout. Verify absence of real connectors, new paging, privileged workflows and unexpected traffic. Stop forwarding when finished.

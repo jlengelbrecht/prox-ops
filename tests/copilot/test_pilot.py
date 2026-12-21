@@ -1,4 +1,4 @@
-"""Render the dormant Flux pilot and check its isolation without an API server."""
+"""Render the isolated Flux pilot and check its isolation without an API server."""
 import importlib.util
 from pathlib import Path
 import re
@@ -27,12 +27,24 @@ class Pilot(unittest.TestCase):
         cls.parts = {c["name"]: c for c in cls.pod["containers"]}
         cls.count = len(resources)
 
-    def test_inactive(self):
-        k = yaml.safe_load((PILOT / "ks.yaml").read_text())
-        self.assertIs(k["spec"]["suspend"], True)
-        self.assertEqual(ROOT / k["spec"]["path"], APP)
-        for obj in render(PILOT.parent):
-            self.assertNotIn("copilot", str(obj).lower())
+    def test_flux_activation(self):
+        child = yaml.safe_load((PILOT / "ks.yaml").read_text())
+        matches = [obj for obj in render(PILOT.parent)
+                   if obj["kind"] == "Kustomization"
+                   and obj["metadata"]["name"] == "soc-copilot-pilot"]
+        self.assertEqual(matches, [child])
+        self.assertEqual(child["metadata"]["namespace"], "flux-system")
+        spec = child["spec"]
+        self.assertFalse(spec.get("suspend", False))
+        self.assertTrue(spec["wait"])
+        self.assertEqual(ROOT / spec["path"], APP)
+        self.assertEqual({(d.get("namespace", "flux-system"), d["name"])
+                          for d in spec["dependsOn"]}, {
+            ("flux-system", "external-secrets-operator"),
+            ("kube-system", "cilium"),
+            ("rook-ceph", "rook-ceph-cluster"),
+            ("rook-ceph", "ceph-csi-drivers"),
+        })
 
     def test_withdrawal_preserves_isolation(self):
         for kind in ("Namespace", "NetworkPolicy"):
