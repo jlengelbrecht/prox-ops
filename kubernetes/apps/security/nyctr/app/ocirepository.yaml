@@ -13,6 +13,6 @@ spec:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
   ref:
-    tag: 0.1.0-alpha.7
-    digest: sha256:539bfdcac8b8d025e240f028a4e9d18aaf3a2ff536b42ad265cd7320cf2f3bba
+    tag: 0.1.0-alpha.8
+    digest: sha256:7c41c955df2ce5de78f15d3d2f62b38b574e6d6a0c27dd2f15e549d0c521139e
   url: oci://ghcr.io/homelab-0/charts/nyctr
