@@ -71,7 +71,7 @@ class Pilot(unittest.TestCase):
                  "toPorts": [{"ports": [{"port": "53", "protocol": p} for p in ("UDP", "TCP")],
                               "rules": {"dns": [{"matchName": host}]}}]},
                 {"toFQDNs": [{"matchName": host}],
-                 "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}], "serverNames": [host]}]},
+                 "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}]},
             ],
         })
 

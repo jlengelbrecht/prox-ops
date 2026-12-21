@@ -71,6 +71,25 @@ class Access(unittest.TestCase):
             self.assertEqual(s.get("type", "ClusterIP"), "ClusterIP")
             self.assertEqual(s["ports"], [{"name": "http", "port": port, "targetPort": port}])
 
+    def test_console_excluded_from_public_gateway(self):
+        public = APPS / "network"
+        dns = yaml.safe_load((public / "cloudflare-dns/app/helmrelease.yaml").read_text())
+        values = dns["spec"]["values"]
+        self.assertEqual([arg for arg in values["extraArgs"] if arg.startswith("--gateway-name")],
+                         ["--gateway-name=envoy-external"])
+        self.assertCountEqual(values["sources"], ["crd", "gateway-httproute"])
+        tunnel = yaml.safe_load((public / "cloudflare-tunnel/app/helmrelease.yaml").read_text())
+        config = tunnel["spec"]["values"]["configMaps"]["config"]["data"]["config.yaml"]
+        rules = yaml.safe_load(config.replace("${SECRET_DOMAIN}", HOST.split(".", 1)[1]))["ingress"]
+        self.assertEqual(rules[-1], {"service": "http_status:404"})
+        for rule in rules[:-1]:
+            pattern = rule.get("hostname", "*").lower().rstrip(".")
+            self.assertNotEqual(pattern, HOST)
+            self.assertNotEqual(pattern, "*")
+            if pattern.startswith("*."):
+                self.assertFalse(HOST.endswith(pattern[1:]))
+            self.assertNotIn("copilot", rule["service"].lower())
+
     def test_access_policy(self):
         web = self.docs["NetworkPolicy", "copilot-web"]["spec"]
         access = self.docs["NetworkPolicy", "copilot-access"]["spec"]

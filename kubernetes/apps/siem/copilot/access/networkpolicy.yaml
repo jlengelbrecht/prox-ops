@@ -1,5 +1,4 @@
 # Only the access proxy calls the outpost. The Entra overlay owns Microsoft egress.
-# The CoPilot pod keeps zero egress. Only the access pod calls the outpost.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
