@@ -1,0 +1,247 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: copilot
+spec:
+  replicas: 1
+  serviceName: copilot
+  updateStrategy:
+    type: OnDelete
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: copilot-pilot
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: copilot-pilot
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 90
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 20000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: mysql
+        image: docker.io/library/mysql:8.4.13@sha256:539c92df902f18a8128404ed8f13ed30a5fb12ae6b0849187aafaa0e278cf7c0
+        args:
+          - --bind-address=127.0.0.1
+          - --mysqlx=0
+          - --restrict-fk-on-non-standard-key=OFF
+          - --mysql-native-password=ON
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+          runAsUser: 999
+          runAsGroup: 999
+        env:
+          - {name: MYSQL_DATABASE, value: copilot}
+          - {name: MYSQL_USER, value: copilot}
+          - {name: MYSQL_ROOT_HOST, value: localhost}
+          - name: MYSQL_ROOT_PASSWORD
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: MYSQL_ROOT_PASSWORD}
+          - name: MYSQL_PASSWORD
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: MYSQL_PASSWORD}
+        readinessProbe:
+          exec:
+            command:
+              - sh
+              - -ec
+              - |
+                # Supply the client credential via a private file on the socket tmpfs.
+                umask 077
+                config=$(mktemp /var/run/mysqld/probe.XXXXXX)
+                trap 'rm -f "$config"' EXIT
+                printf '[client]\npassword=%s\n' "$MYSQL_PASSWORD" > "$config"
+                mysql --defaults-file="$config" -ucopilot -h127.0.0.1 -Nse "SELECT 1" copilot >/dev/null 2>&1
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources:
+          requests: {cpu: 250m, memory: 1Gi}
+          limits: {cpu: "2", memory: 2Gi}
+        volumeMounts:
+          - {name: database, mountPath: /var/lib/mysql, subPath: mysql}
+          - {name: mysql-run, mountPath: /var/run/mysqld}
+          - {name: mysql-tmp, mountPath: /tmp}
+      - name: store
+        image: ghcr.io/socfortress/minio:release.2024-09-13t20-26-02z@sha256:7910f6ae9706a6cc4a19f8e2c78c49e0f98c0ae4728aa4045fb33221b9e6d74a
+        args: [server, /data, --address, "127.0.0.1:9000", --console-address, "127.0.0.1:9001"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+          runAsUser: 10001
+          runAsGroup: 10001
+        env:
+          - {name: HOME, value: /tmp}
+          - {name: MINIO_ROOT_USER, value: cpstore}
+          - {name: MINIO_UPDATE, value: "off"}
+          - name: MINIO_ROOT_PASSWORD
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: MINIO_ROOT_PASSWORD}
+        readinessProbe:
+          exec:
+            command: [curl, -fsS, -o, /dev/null, http://127.0.0.1:9000/minio/health/ready]
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: "1", memory: 1Gi}
+        volumeMounts:
+          - {name: objects, mountPath: /data, subPath: minio}
+          - {name: store-tmp, mountPath: /tmp}
+      - name: backend
+        image: ghcr.io/socfortress/copilot-backend:latest@sha256:f27d272c1e52f70d07027e978880ad029caee16b28633357abf10aaa5c53c9c6
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+          runAsUser: 10002
+          runAsGroup: 10002
+        command: [/usr/bin/bash, -ec]
+        args:
+          - |
+            umask 077
+            # Wait for both local dependencies. Do not log bootstrap material.
+            python - <<'PY'
+            import socket, time
+            for port in (3306, 9000):
+                for attempt in range(120):
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=2):
+                            break
+                    except OSError:
+                        time.sleep(2)
+                else:
+                    raise SystemExit("Local dependency unavailable")
+            PY
+            exec python -u copilot.py > >(python -u /config/bootstrap.py) 2>&1
+        env:
+          # Skip server-wide database provisioning. The MySQL image creates the schema.
+          - {name: ENVIRONMENT, value: PILOT}
+          - {name: MYSQL_ROOT_PASSWORD, value: unused}
+          - {name: MYSQL_URL, value: 127.0.0.1}
+          - {name: MYSQL_USER, value: copilot}
+          - {name: MINIO_URL, value: 127.0.0.1}
+          - {name: MINIO_SECURE, value: "False"}
+          - {name: MINIO_ROOT_USER, value: cpstore}
+          - {name: SERVER_IP, value: 127.0.0.1}
+          - {name: COPILOT_URL, value: "http://127.0.0.1:18080"}
+          - {name: HOME, value: /tmp}
+          - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+          - {name: PERF_MONITOR_ENABLED, value: "false"}
+          - {name: PERF_LOG_ENABLED, value: "false"}
+          - {name: EPSS_ENABLED, value: "false"}
+          - {name: TALON_RELEASE_CHECK_ENABLED, value: "false"}
+          - {name: ANNOUNCEMENTS_ENABLED, value: "false"}
+          - {name: SYSMON_DEFAULT_SYNC, value: "false"}
+          - {name: SYSMON_STATS_SHARING, value: "false"}
+          - {name: MDR_ENABLED, value: "false"}
+          - name: MYSQL_PASSWORD
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: MYSQL_PASSWORD}
+          - name: MINIO_ROOT_PASSWORD
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: MINIO_ROOT_PASSWORD}
+          - name: JWT_SECRET
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: JWT_SECRET}
+          - name: SSO_STATE_SECRET
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: SSO_STATE_SECRET}
+          - name: TOTP_ENCRYPTION_KEY
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: TOTP_ENCRYPTION_KEY}
+          - name: SECRET_KEY
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: SECRET_KEY}
+          - name: GRAYLOG_API_HEADER_VALUE
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: GRAYLOG_API_HEADER_VALUE}
+          - name: VELOCIRAPTOR_API_HEADER_VALUE
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: VELOCIRAPTOR_API_HEADER_VALUE}
+          - name: GRAFANA_API_HEADER_VALUE
+            valueFrom:
+              secretKeyRef: {name: copilot-bootstrap, key: GRAFANA_API_HEADER_VALUE}
+        readinessProbe:
+          exec:
+            command: [python, -c, 'import socket; socket.create_connection(("127.0.0.1", 5000), timeout=2).close()']
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources:
+          requests: {cpu: 500m, memory: 1Gi}
+          limits: {cpu: "2", memory: 3Gi}
+        volumeMounts:
+          - {name: config, mountPath: /config, readOnly: true}
+          - {name: first-login, mountPath: /run/first-login}
+          - {name: api-tmp, mountPath: /tmp}
+          - {name: api-logs, mountPath: /opt/logs}
+          - {name: files, mountPath: /opt/copilot/backend/data, subPath: data}
+          - {name: files, mountPath: /opt/copilot/backend/file-store, subPath: files}
+      - name: frontend
+        image: ghcr.io/socfortress/copilot-frontend:latest@sha256:310553b3456ca5903249f24bf94c6c0cd354aaeeeaa3418f1afe928bb2e82d0d
+        command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+          runAsUser: 101
+          runAsGroup: 101
+        readinessProbe:
+          exec:
+            command: [wget, -q, -O, /dev/null, http://127.0.0.1:8080/]
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        volumeMounts:
+          - {name: config, mountPath: /config, readOnly: true}
+          - {name: ui-tmp, mountPath: /tmp}
+      volumes:
+      - name: config
+        configMap: {name: copilot-config}
+      - name: first-login
+        emptyDir: {medium: Memory, sizeLimit: 1Mi}
+      - name: api-logs
+        emptyDir: {medium: Memory, sizeLimit: 64Mi}
+      - name: mysql-run
+        emptyDir: {medium: Memory, sizeLimit: 8Mi}
+      - name: mysql-tmp
+        emptyDir: {sizeLimit: 512Mi}
+      - name: store-tmp
+        emptyDir: {sizeLimit: 128Mi}
+      - name: api-tmp
+        emptyDir: {medium: Memory, sizeLimit: 256Mi}
+      - name: ui-tmp
+        emptyDir: {medium: Memory, sizeLimit: 32Mi}
+  volumeClaimTemplates:
+    - metadata: {name: database}
+      spec:
+        storageClassName: ceph-block
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 10Gi}
+    - metadata: {name: objects}
+      spec:
+        storageClassName: ceph-block
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 10Gi}
+    - metadata: {name: files}
+      spec:
+        storageClassName: ceph-block
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 2Gi}

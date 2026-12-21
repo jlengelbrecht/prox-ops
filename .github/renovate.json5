@@ -1180,6 +1180,13 @@
       automerge: true,
       automergeType: 'pr',
     },
+    {
+      description: 'Require review of CoPilot pilot images and schema migrations',
+      matchDatasources: ['docker'],
+      matchFileNames: ['kubernetes/apps/siem/copilot/app/statefulset.yaml'],
+      automerge: false,
+      ignoreTests: false,
+    },
   ],
   ignorePaths: [
     '**/*.sops.*',

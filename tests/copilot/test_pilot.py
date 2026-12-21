@@ -1,0 +1,132 @@
+"""Render the dormant Flux pilot and check its isolation without an API server."""
+import importlib.util
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+PILOT = ROOT / "kubernetes/apps/siem/copilot"
+APP = PILOT / "app"
+
+
+def render(path):
+    return list(yaml.safe_load_all(subprocess.check_output(["kustomize", "build", path])))
+
+
+class Pilot(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        resources = render(APP)
+        cls.docs = {d["kind"]: d for d in resources}
+        cls.sts = cls.docs["StatefulSet"]["spec"]
+        cls.pod = cls.sts["template"]["spec"]
+        cls.parts = {c["name"]: c for c in cls.pod["containers"]}
+        cls.count = len(resources)
+
+    def test_inactive(self):
+        k = yaml.safe_load((PILOT / "ks.yaml").read_text())
+        self.assertIs(k["spec"]["suspend"], True)
+        self.assertEqual(ROOT / k["spec"]["path"], APP)
+        for obj in render(PILOT.parent):
+            self.assertNotIn("copilot", str(obj).lower())
+
+    def test_withdrawal_preserves_isolation(self):
+        for kind in ("Namespace", "NetworkPolicy"):
+            with self.subTest(kind=kind):
+                annotations = self.docs[kind]["metadata"].get("annotations", {})
+                self.assertEqual(annotations.get("kustomize.toolkit.fluxcd.io/prune"), "disabled")
+
+    def test_isolation(self):
+        self.assertEqual(self.count, 7)
+        self.assertEqual(set(self.docs), {"ConfigMap", "NetworkPolicy", "Namespace", "Service",
+                                         "StatefulSet", "ExternalSecret", "Password"})
+        for kind, doc in self.docs.items():
+            self.assertEqual(doc["metadata"]["name" if kind == "Namespace" else "namespace"],
+                             "soc-pilot")
+        self.assertEqual(self.docs["Namespace"]["metadata"]["labels"]
+                         ["pod-security.kubernetes.io/enforce"], "restricted")
+        policy = self.docs["NetworkPolicy"]["spec"]
+        self.assertEqual(policy["podSelector"], {})
+        self.assertEqual(set(policy["policyTypes"]), {"Ingress", "Egress"})
+        self.assertEqual((policy["ingress"], policy["egress"]), ([], []))
+        service = self.docs["Service"]["spec"]
+        self.assertEqual(service["clusterIP"], "None")
+        self.assertFalse(service.get("ports"))
+        self.assertEqual(self.sts["replicas"], 1)
+        self.assertFalse(self.pod["automountServiceAccountToken"])
+        self.assertFalse(self.pod["enableServiceLinks"])
+        for field in ("hostNetwork", "hostPID", "hostIPC", "initContainers"):
+            self.assertFalse(self.pod.get(field))
+        self.assertEqual(set(self.parts), {"frontend", "backend", "mysql", "store"})
+        for c in self.parts.values():
+            ctx = c["securityContext"]
+            self.assertTrue(ctx["readOnlyRootFilesystem"])
+            self.assertFalse(ctx["allowPrivilegeEscalation"])
+            self.assertGreater(ctx["runAsUser"], 0)
+            self.assertEqual(ctx["capabilities"], {"drop": ["ALL"]})
+            self.assertRegex(c["image"], r"@sha256:[0-9a-f]{64}$")
+            self.assertFalse(c.get("ports"))
+            self.assertFalse(c.get("envFrom"))
+            self.assertIn("exec", c["readinessProbe"])
+        self.assertTrue(all(set(v) <= {"name", "configMap", "emptyDir"}
+                            for v in self.pod["volumes"]))
+
+    def test_local_bindings(self):
+        nginx = self.docs["ConfigMap"]["data"]["nginx.conf"]
+        self.assertEqual(re.findall(r"listen\s+(\S+)", nginx), ["127.0.0.1:8080"])
+        self.assertIn("proxy_pass http://127.0.0.1:5000;", nginx)
+        self.assertIn("connect-src 'self'", nginx)
+        env = {e["name"]: e.get("value") for e in self.parts["backend"]["env"]}
+        for key in ("SERVER_IP", "MYSQL_URL", "MINIO_URL"):
+            self.assertEqual(env[key], "127.0.0.1")
+        self.assertEqual(env["ENVIRONMENT"], "PILOT")
+        self.assertEqual(env["MYSQL_ROOT_PASSWORD"], "unused")
+        self.assertFalse(set(env) & {"TALON_URL", "TALON_API_KEY", "WAZUH_INDEXER_URL",
+                                     "LITELLM_API_KEY", "OPENAI_API_KEY", "SMTP_HOST"})
+        self.assertIn("--bind-address=127.0.0.1", self.parts["mysql"]["args"])
+        self.assertIn("127.0.0.1:9000", self.parts["store"]["args"])
+
+    def test_credential_lifecycle(self):
+        self.assertEqual(self.sts["updateStrategy"]["type"], "OnDelete")
+        self.assertEqual(self.sts["persistentVolumeClaimRetentionPolicy"],
+                         {"whenDeleted": "Retain", "whenScaled": "Retain"})
+        secret = self.docs["ExternalSecret"]["spec"]
+        self.assertEqual(secret["refreshPolicy"], "CreatedOnce")
+        target = secret["target"]
+        self.assertTrue(target["immutable"])
+        self.assertEqual(target["creationPolicy"], "Orphan")
+        data = target["template"]["data"]
+        ranges = [tuple(map(int, re.search(r"substr (\d+) (\d+)", v).groups()))
+                  for v in data.values()]
+        n = self.docs["Password"]["spec"]["length"]
+        self.assertEqual(sorted(ranges), [(i, i+32) for i in range(0, n, 32)])
+        root_users = set()
+        for c in self.parts.values():
+            for v in c.get("env", []):
+                if "valueFrom" in v:
+                    ref = v["valueFrom"]["secretKeyRef"]
+                    self.assertIn(ref["key"], data)
+                    self.assertEqual(ref["name"], target["name"])
+                    if ref["key"] == "MYSQL_ROOT_PASSWORD":
+                        root_users.add(c["name"])
+        self.assertEqual(root_users, {"mysql"})
+        volumes = {v["name"]: v for v in self.pod["volumes"]}
+        self.assertEqual(volumes["first-login"]["emptyDir"]["medium"], "Memory")
+        self.assertIn("bootstrap.py) 2>&1", self.parts["backend"]["args"][0])
+
+    def test_bootstrap(self):
+        spec = importlib.util.spec_from_file_location("private_boot", APP / "bootstrap.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "admin"
+            mod.capture(["unrelated", "Admin user password: plain=bad"], dest)
+            self.assertFalse(dest.exists())
+            first = "X" * 24
+            mod.capture([f"Admin user password: length=24 plain={first!r}",
+                         f"Admin user password: length=24 plain={'Y'*24!r}"], dest)
+            self.assertEqual(dest.read_text().strip(), first)
