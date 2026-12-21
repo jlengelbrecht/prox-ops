@@ -1,0 +1,20 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: copilot
+  namespace: soc-pilot
+spec:
+  # One clean replacement without the commissioning script or hash.
+  # Restore the base OnDelete strategy after post-replacement sign-in.
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        homelab0.org/copilot-entra: enabled
+    spec:
+      # Ask for the absolute Microsoft hostname before cluster search domains.
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
