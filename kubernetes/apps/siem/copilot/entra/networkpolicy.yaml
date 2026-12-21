@@ -22,9 +22,11 @@ spec:
           rules:
             dns:
               - matchName: login.microsoftonline.com
+    # Use the DNS-derived address set on port 443. Adding serverNames sends
+    # TCP through the failing node proxy path (comparison in PR #2489).
+    # The client verifies TLS. Other names on a shared IP are not filtered.
     - toFQDNs:
         - matchName: login.microsoftonline.com
       toPorts:
         - ports:
             - {port: "443", protocol: TCP}
-          serverNames: [login.microsoftonline.com]
