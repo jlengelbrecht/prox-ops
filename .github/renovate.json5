@@ -1189,8 +1189,7 @@
       matchUpdateTypes: ['patch'],
       matchNewValue: '4.14.12',
       matchJsonata: ['$millis() < $toMillis("2026-12-27T00:00:00Z")'],
-      dependencyDashboardApproval: true,
-      automerge: false,
+      enabled: false,
     },
     {
       description: 'Review the offline CoPilot icon snapshot monthly',
