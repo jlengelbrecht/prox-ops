@@ -1181,6 +1181,18 @@
       automergeType: 'pr',
     },
     {
+      // OPS-07 measures seven UTC days of UniFi UDP intake. A core restart loses packets.
+      // After the window, the normal grouped patch rule above applies again.
+      description: 'Hold Wazuh 4.14.12 through 26 December 2026 UTC',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['docker.io/wazuh/wazuh-manager', 'docker.io/wazuh/wazuh-indexer', 'docker.io/wazuh/wazuh-dashboard'],
+      matchUpdateTypes: ['patch'],
+      matchNewValue: '4.14.12',
+      matchJsonata: ['$millis() < $toMillis("2026-12-27T00:00:00Z")'],
+      dependencyDashboardApproval: true,
+      automerge: false,
+    },
+    {
       description: 'Review the offline CoPilot icon snapshot monthly',
       matchManagers: ['npm'],
       matchFileNames: ['tests/copilot/icons/package.json'],
