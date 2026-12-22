@@ -1195,6 +1195,7 @@
         'kubernetes/apps/siem/copilot/app/statefulset.yaml',
         'kubernetes/apps/siem/copilot/access/deployment.yaml',
         'kubernetes/apps/siem/inventory/*/sidecar.yaml',
+        'kubernetes/apps/siem/indexer-monitor/*/sidecar.yaml',
       ],
       automerge: false,
       ignoreTests: false,
