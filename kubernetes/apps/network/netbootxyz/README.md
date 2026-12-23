@@ -59,7 +59,62 @@ API. Homepage never calls the editor; netboot.xyz has no Homepage widget.
   Secure Boot files when it refetches a release). They are not in Git, so
   record any you rely on here or in the runbook.
 
+## Opt-in UEFI Secure Boot (x86-64)
+
+Keep the UDM SE boot filename `netboot.xyz.efi` on every provisioning
+network. The separate filename `secure-lan/shimx64.efi` is for a pilot
+on an isolated network. No DHCP changes are made by this deployment.
+
+The [signed iPXE release](https://ipxe.org/secboot) supplies the Microsoft-signed
+shim and its matching `ipxe.efi`. Shim fetches its sibling iPXE image, which
+reads the adjacent `autoexec.ipxe`. Our script loads the same local variables
+and menu as ordinary PXE. The upstream `secureboot-x86_64/` directory keeps
+its own public-menu script. No signing keys belong on the PXE server.
+
+Secure Boot checks EFI executables. DHCP, TFTP and the menu scripts still
+require a trusted network. Reaching the menu does not establish that any
+given payload will boot. The current Memtest86+ 8.00 asset is unsigned.
+The existing Talos entries are unchanged and do not provide a signed UKI.
+
+1. Schedule the ConfigMap rollout outside PXE installs. The single pod
+   restarts and briefly interrupts boot delivery. Check the existing
+   `scripts/netboot/netboot_probe.py` first and again after rollout.
+2. Check the new files independently. Readiness deliberately covers the
+   ordinary path even if optional staging fails. From the pilot network,
+   download all three files into an empty temporary directory and compare
+   the hashes against `stage-secure-lan.sh` and the script against
+   `secure-lan.ipxe` with the deployed menu version substituted.
+
+   ```sh
+   for file in shimx64.efi ipxe.efi autoexec.ipxe; do
+     curl --fail --max-time 15 -o "$file" "tftp://10.20.67.28/secure-lan/$file" || exit 1
+   done
+   sha256sum shimx64.efi ipxe.efi
+   cat autoexec.ipxe
+   ```
+
+3. Only on the isolated x86-64 pilot network, keep next-server
+   `10.20.67.28` and set DHCP option 67 to `secure-lan/shimx64.efi`.
+   Check that a disposable UEFI VM with Secure Boot enforcing rejects the
+   ordinary loader and accepts the signed one. Open **Custom URL Menu**,
+   verify **Back** is selected, then exit without booting Talos. Repeat
+   with ordinary PXE and Secure Boot off in a separate VM.
+4. To roll back, restore the pilot's previous DHCP filename first. If
+   reverting the deployment, remove only the generated
+   `/config/menus/secure-lan/` directory from the PVC after rollback.
+   Reverting Git alone can leave these files on disk.
+
+When updating `IPXE_SB_VERSION`, check the
+[release archive](https://github.com/ipxe/ipxe/releases) digest, then update
+the staging version and both SHA-256 pins from `ipxeboot/x86_64-sb/` in
+`ipxeboot.tar.gz`. Repeat the VM checks. A missing or corrupt pair leaves
+the pilot path unavailable. Check the pod log and cached files in
+`/config/menus/remote/secureboot-x86_64/` before a retry.
+
 ## Temporary AMD cutover fallback
+
+The fallback refuses to start when the menu's Talos version differs from
+v1.14.5. While the versions differ, use the Image Factory entry.
 
 If the Image Factory download times out, choose **Talos v1.14.5 AMD - LAN
 fallback** in the Custom URL Menu. On startup netboot.xyz stages the pinned

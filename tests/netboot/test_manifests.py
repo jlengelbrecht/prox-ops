@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import os
 import pathlib
 import re
 import struct
@@ -603,6 +604,69 @@ class ManifestContract(unittest.TestCase):
                                  + re.escape(f'/netboot/{source} {target}') + r' \\$')
                 # Readiness still compares the served copy with the ConfigMap.
                 self.assertIn(f'/netboot/{source}', self.data['ready.sh'])
+
+    def test_secure_lan_is_optional_and_uses_the_local_menu(self):
+        self.assertIn('/bin/bash /netboot/stage-secure-lan.sh', self.data['entrypoint.sh'])
+        self.assertNotIn('secure-lan', self.data['ready.sh'])
+        self.assertEqual(self.data['secure-lan.ipxe'].splitlines(), [
+            '#!ipxe', 'set ipxe_version ${version}', 'set version @MENU_VERSION@',
+            'dhcp || exit 1', 'isset ${next-server} || exit 1',
+            'chain --autofree tftp://${next-server}/local-vars.ipxe || exit 1',
+            'chain --autofree tftp://${next-server}/menu.ipxe || exit 1',
+        ])
+
+    def test_secure_lan_staging_and_rejected_restarts(self):
+        # Exercise the shipped script with tiny stand-ins and the test user's ownership.
+        script = self.data['stage-secure-lan.sh']
+        loaders = {'shimx64.efi': b'shim', 'ipxe.efi': b'ipxe'}
+        for name, payload in loaders.items():
+            digest = hashlib.sha256(payload).hexdigest()
+            script, count = re.subn(r'(?m)^[a-f0-9]{64}  ' + re.escape(name) + '$',
+                                    f'{digest}  {name}', script)
+            self.assertEqual(count, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            menus = root / 'menus'
+            source = menus / 'remote/secureboot-x86_64'
+            target = menus / 'secure-lan'
+            source.mkdir(parents=True)
+            (root / 'secure-lan.ipxe').write_text(self.data['secure-lan.ipxe'])
+            script = script.replace('/config/menus', str(menus)).replace('/netboot/', tmp + '/')
+            script = script.replace('-o nbxyz -g nbxyz', f'-o {os.getuid()} -g {os.getgid()}')
+            script = script.replace('nbxyz:nbxyz', f'{os.getuid()}:{os.getgid()}')
+            original = ['netboot.xyz.efi', 'local-vars.ipxe', 'custom/custom.ipxe',
+                        'secureboot-x86_64/autoexec.ipxe']
+            for name in original:
+                (menus / name).parent.mkdir(exist_ok=True)
+                (menus / name).write_text(name)
+
+            def stage(**overrides):
+                return subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                                      env={**os.environ, **self.env, **overrides})
+
+            for name, payload in loaders.items():
+                (source / name).write_bytes(payload)
+            # A version bump requires updated release digests in the staging script.
+            for failure in ('corrupt', 'missing', 'unreviewed'):
+                with self.subTest(failure=failure):
+                    result = stage()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    expected = self.data['secure-lan.ipxe'].replace('@MENU_VERSION@', self.env['MENU_VERSION'])
+                    for name, payload in {**loaders, 'autoexec.ipxe': expected.encode()}.items():
+                        self.assertEqual((target / name).read_bytes(), payload)
+                        self.assertEqual((target / name).stat().st_mode & 0o777, 0o444)
+                    if failure == 'corrupt':
+                        (source / 'ipxe.efi').write_bytes(b'corrupted')
+                    if failure == 'missing':
+                        (source / 'shimx64.efi').unlink()
+                    result = stage(**({'IPXE_SB_VERSION': 'unreviewed'} if failure == 'unreviewed' else {}))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(target.exists())
+                    self.assertFalse(list(menus.glob('.secure-lan.*')))
+                    for name in original:
+                        self.assertEqual((menus / name).read_text(), name)
+                    for name, payload in loaders.items():
+                        (source / name).write_bytes(payload)
 
     def test_release_check_rejects_error_pages_and_truncated_loaders(self):
         """Runs lib.sh's release(): what decides refetch, exit-to-retry and readiness."""
