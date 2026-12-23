@@ -117,6 +117,9 @@ spec:
           # PUBLIC CONNECT on the other databases remains untouched.
           - host groschen groschen all scram-sha-256
           - host all groschen all reject
+          # Production uses a separate TLS-only login.
+          - hostssl groschen_prod groschen_prod all scram-sha-256
+          - host all groschen_prod all reject
           # Nyctr can authenticate only to its own database, and only over
           # TLS (its URL sets sslmode=require and channel binding). Same shape as above;
           # both lines name the role.
@@ -225,6 +228,17 @@ spec:
           connectionLimit: 24
           passwordSecret:
             name: groschen-db-credentials
+        - name: groschen_prod
+          ensure: present
+          login: true
+          superuser: false
+          createdb: false
+          createrole: false
+          replication: false
+          bypassrls: false
+          connectionLimit: 24
+          passwordSecret:
+            name: groschen-prod-db-credentials
         # Nyctr network console (security/nyctr). Plain login role: owner of
         # the `nyctr` database only. One application pod with a small pool.
         - name: nyctr

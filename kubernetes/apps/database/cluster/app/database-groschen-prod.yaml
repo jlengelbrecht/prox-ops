@@ -1,0 +1,13 @@
+---
+# A fresh database. Keep the existing groschen database and its login intact.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: groschen-prod
+  namespace: database
+spec:
+  name: groschen_prod
+  owner: groschen_prod
+  cluster:
+    name: postgres
+  ensure: present
