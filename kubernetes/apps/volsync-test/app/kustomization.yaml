@@ -7,4 +7,3 @@ components:
 
 resources:
   - ./pvc.yaml
-  - ./media-canary.yaml
