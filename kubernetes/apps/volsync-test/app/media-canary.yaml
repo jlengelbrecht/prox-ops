@@ -1,0 +1,329 @@
+# Temporary bindings for an operator-driven, synthetic restore drill.
+# Keep each NFS directory prebound to its own claim in volsync-test. The
+# scratch directory is separate from the future live repository (restic).
+# No scheduled jobs or application claims. Remove after stopping the test
+# movers and cleaning only the marked scratch data. Retain the NFS directories.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec05-media-plex-config
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec05-media-plex-config
+    namespace: volsync-test
+  mountOptions: [nfsvers=3, hard, noatime]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/proxmox/volsync/media/plex-config
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec05-media-plex-config
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec05-media-plex-config
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sec05-media-plex-config
+  namespace: volsync-test
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: sec05-media-plex-config
+    creationPolicy: Owner
+    template:
+      data:
+        RESTIC_REPOSITORY: /mnt/repo/sec05-5ce29a79
+        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
+  data:
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: volsync-media-plex-config
+        property: RESTIC_PASSWORD
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec05-media-sonarr
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec05-media-sonarr
+    namespace: volsync-test
+  mountOptions: [nfsvers=3, hard, noatime]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/proxmox/volsync/media/sonarr
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec05-media-sonarr
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec05-media-sonarr
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sec05-media-sonarr
+  namespace: volsync-test
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: sec05-media-sonarr
+    creationPolicy: Owner
+    template:
+      data:
+        RESTIC_REPOSITORY: /mnt/repo/sec05-5ce29a79
+        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
+  data:
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: volsync-media-sonarr
+        property: RESTIC_PASSWORD
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec05-media-radarr
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec05-media-radarr
+    namespace: volsync-test
+  mountOptions: [nfsvers=3, hard, noatime]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/proxmox/volsync/media/radarr
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec05-media-radarr
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec05-media-radarr
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sec05-media-radarr
+  namespace: volsync-test
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: sec05-media-radarr
+    creationPolicy: Owner
+    template:
+      data:
+        RESTIC_REPOSITORY: /mnt/repo/sec05-5ce29a79
+        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
+  data:
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: volsync-media-radarr
+        property: RESTIC_PASSWORD
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec05-media-fileflows-config
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec05-media-fileflows-config
+    namespace: volsync-test
+  mountOptions: [nfsvers=3, hard, noatime]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/proxmox/volsync/media/fileflows-config
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec05-media-fileflows-config
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec05-media-fileflows-config
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sec05-media-fileflows-config
+  namespace: volsync-test
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: sec05-media-fileflows-config
+    creationPolicy: Owner
+    template:
+      data:
+        RESTIC_REPOSITORY: /mnt/repo/sec05-5ce29a79
+        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
+  data:
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: volsync-media-fileflows-config
+        property: RESTIC_PASSWORD
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec05-downloads-qbittorrent
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec05-downloads-qbittorrent
+    namespace: volsync-test
+  mountOptions: [nfsvers=3, hard, noatime]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/proxmox/volsync/downloads/qbittorrent
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec05-downloads-qbittorrent
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec05-downloads-qbittorrent
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sec05-downloads-qbittorrent
+  namespace: volsync-test
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: sec05-downloads-qbittorrent
+    creationPolicy: Owner
+    template:
+      data:
+        RESTIC_REPOSITORY: /mnt/repo/sec05-5ce29a79
+        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
+  data:
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: volsync-downloads-qbittorrent
+        property: RESTIC_PASSWORD
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec05-downloads-sabnzbd
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec05-downloads-sabnzbd
+    namespace: volsync-test
+  mountOptions: [nfsvers=3, hard, noatime]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/proxmox/volsync/downloads/sabnzbd
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec05-downloads-sabnzbd
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec05-downloads-sabnzbd
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sec05-downloads-sabnzbd
+  namespace: volsync-test
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: sec05-downloads-sabnzbd
+    creationPolicy: Owner
+    template:
+      data:
+        RESTIC_REPOSITORY: /mnt/repo/sec05-5ce29a79
+        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
+  data:
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: volsync-downloads-sabnzbd
+        property: RESTIC_PASSWORD
