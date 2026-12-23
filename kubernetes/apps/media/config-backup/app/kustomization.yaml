@@ -1,0 +1,43 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+components:
+  - ../../../../components/volsync
+
+# Each mover gets a scoped mount and a separate password. Pre-create and
+# validate each directory before activation. See ../README.md.
+patches:
+  - target:
+      kind: PersistentVolume
+    patch: |-
+      - op: replace
+        path: /spec/nfs/path
+        value: /var/nfs/shared/proxmox/volsync/${APP_NS}/${APP}
+  - target:
+      kind: PersistentVolume(Claim)?
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          kustomize.toolkit.fluxcd.io/prune: disabled
+  - target:
+      kind: ExternalSecret
+    patch: |-
+      - op: replace
+        path: /spec/target/template/data/RESTIC_REPOSITORY
+        value: /mnt/repo/restic
+      - op: replace
+        path: /spec/data/0/remoteRef/key
+        value: volsync-${APP_NS}-${APP}
+  - target:
+      kind: ReplicationSource
+    patch: |-
+      - op: add
+        path: /spec/restic/retain/within
+        value: 2d
+      - op: replace
+        path: /spec/restic/moverResources/requests/memory
+        value: 512Mi
+      - op: replace
+        path: /spec/restic/moverResources/limits/memory
+        value: 2Gi

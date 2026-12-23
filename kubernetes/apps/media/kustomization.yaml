@@ -28,3 +28,4 @@ resources:
   - ./fileflows/storage/ks.yaml  # Storage with prune: false - MUST come before fileflows
   - ./fileflows/ks.yaml  # Media transcoding (scheduled 01:00-06:00 EST)
   - ./tetragon-policies/ks.yaml
+  - ./config-backup/ks.yaml

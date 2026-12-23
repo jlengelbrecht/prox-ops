@@ -12,3 +12,4 @@ resources:
   - ./storage/ks.yaml  # Storage with prune: false - MUST come before apps
   - ./qbittorrent/ks.yaml
   - ./sabnzbd/ks.yaml
+  - ./config-backup/ks.yaml

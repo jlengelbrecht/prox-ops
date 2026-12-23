@@ -40,6 +40,42 @@ spec:
             backup_namespace: siem
             backup: wazuh-manager-backup
             schedule: "0 */6 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: media
+            backup: plex-config
+            schedule: "10 */6 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: media
+            backup: sonarr
+            schedule: "30 */6 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: media
+            backup: radarr
+            schedule: "50 */6 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: media
+            backup: fileflows-config
+            schedule: "10 3 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: downloads
+            backup: qbittorrent
+            schedule: "30 3 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: downloads
+            backup: sabnzbd
+            schedule: "50 3 * * *"
         # Prefer the live schedule. Keep the expected labels through
         # deletion or scrape loss, even before the very first observation.
         - record: volsync:backup_created_or_expected_seconds
@@ -69,8 +105,8 @@ spec:
         - record: volsync:backup_age_intervals
           expr: |
             (time() - volsync:backup_reference_seconds{schedule="0,30 * * * *"}) / 1800
-            or (time() - volsync:backup_reference_seconds{schedule="0 */6 * * *"}) / 21600
-            or (time() - volsync:backup_reference_seconds{schedule="0 3 * * *"}) / 86400
+            or (time() - volsync:backup_reference_seconds{schedule=~"(0|10|30|50) [*]/6 [*] [*] [*]"}) / 21600
+            or (time() - volsync:backup_reference_seconds{schedule=~"(0|10|30|50) 3 [*] [*] [*]"}) / 86400
 
         - alert: VolSyncBackupOverdue
           expr: volsync:backup_age_intervals >= 2

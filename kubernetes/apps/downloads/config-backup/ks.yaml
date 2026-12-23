@@ -1,0 +1,76 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: qbittorrent-config-backup
+  namespace: downloads
+spec:
+  targetNamespace: downloads
+  dependsOn:
+    - name: qbittorrent
+      namespace: downloads
+    - name: volsync
+      namespace: volsync-system
+    - name: cluster-secret-store
+      namespace: flux-system
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./kubernetes/apps/media/config-backup/app
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  postBuild:
+    substitute:
+      APP: qbittorrent
+      APP_NS: downloads
+      VOLSYNC_UID: "568"
+      VOLSYNC_GID: "568"
+      VOLSYNC_SCHEDULE: "30 3 * * *"
+      VOLSYNC_CACHE_CAPACITY: "5Gi"
+  prune: true
+  wait: false
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: qbittorrent-volsync
+      namespace: downloads
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: sabnzbd-config-backup
+  namespace: downloads
+spec:
+  targetNamespace: downloads
+  dependsOn:
+    - name: sabnzbd
+      namespace: downloads
+    - name: volsync
+      namespace: volsync-system
+    - name: cluster-secret-store
+      namespace: flux-system
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./kubernetes/apps/media/config-backup/app
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  postBuild:
+    substitute:
+      APP: sabnzbd
+      APP_NS: downloads
+      VOLSYNC_UID: "568"
+      VOLSYNC_GID: "568"
+      VOLSYNC_SCHEDULE: "50 3 * * *"
+      VOLSYNC_CACHE_CAPACITY: "5Gi"
+  prune: true
+  wait: false
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: sabnzbd-volsync
+      namespace: downloads
