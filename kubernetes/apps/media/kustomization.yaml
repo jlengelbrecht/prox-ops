@@ -5,6 +5,7 @@ namespace: media
 
 components:
   - ../../components/sops
+  - ../../components/recovery-isolation
 
 resources:
   - ./namespace.yaml
