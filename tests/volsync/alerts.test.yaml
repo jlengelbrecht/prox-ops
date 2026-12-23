@@ -7,6 +7,30 @@ tests:
   - name: two and four intervals since success, duplicate scrapes, recovery
     interval: 1m
     input_series:
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="media",backup="plex-config",schedule="10 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="plex-config",schedule="10 */6 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="media",backup="sonarr",schedule="30 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="sonarr",schedule="30 */6 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="media",backup="radarr",schedule="50 */6 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="radarr",schedule="50 */6 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="media",backup="fileflows-config",schedule="10 3 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="fileflows-config",schedule="10 3 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="downloads",backup="qbittorrent",schedule="30 3 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="downloads",backup="qbittorrent",schedule="30 3 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="downloads",backup="sabnzbd",schedule="50 3 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="downloads",backup="sabnzbd",schedule="50 3 * * *"}'
+        values: '0+60x1450'
       - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="siem",backup="wazuh-manager-backup",schedule="0 */6 * * *"}'
         values: '0x1450'
       - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="siem",backup="wazuh-manager-backup",schedule="0 */6 * * *"}'
@@ -76,13 +100,28 @@ tests:
     promql_expr_test:
       - expr: count(ALERTS{alertname="VolSyncBackupMetricsMissing",alertstate="firing"})
         eval_time: 11m
-        exp_samples: [{labels: "{}", value: 4}]
+        exp_samples: [{labels: "{}", value: 10}]
       - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",alertstate="firing",pager="true"})
         eval_time: 2h
         exp_samples: [{labels: "{}", value: 1}]
       - expr: count(ALERTS{alertname="VolSyncBackupStale",alertstate="firing",pager="true"})
         eval_time: 24h
-        exp_samples: [{labels: "{}", value: 4}]
+        exp_samples: [{labels: "{}", value: 7}]
+
+  - name: staggered media jobs without a first success
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",namespace="media",alertstate="firing"})
+        eval_time: 12h
+        exp_samples: [{labels: "{}", value: 3}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="media",alertstate="firing"})
+        eval_time: 24h
+        exp_samples: [{labels: "{}", value: 3}]
+      - expr: count(ALERTS{alertname="VolSyncBackupOverdue",namespace=~"downloads|media",alertstate="firing"})
+        eval_time: 48h
+        exp_samples: [{labels: "{}", value: 6}]
+      - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace=~"downloads|media",pager="true",alertstate="firing"})
+        eval_time: 96h
+        exp_samples: [{labels: "{}", value: 6}]
 
   - name: an overdue source disappears, still pages, then returns with a new success
     interval: 1m
