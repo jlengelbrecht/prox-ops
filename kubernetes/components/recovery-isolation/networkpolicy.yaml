@@ -1,0 +1,16 @@
+---
+# Only disposable recovery pods opt in. No application or backup mover label.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: recovery-offline
+spec:
+  endpointSelector:
+    matchLabels:
+      recovery.homelab0.org/offline: "true"
+  ingressDeny:
+    - fromEntities:
+        - all
+  egressDeny:
+    - toEntities:
+        - all

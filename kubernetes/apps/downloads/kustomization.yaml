@@ -5,6 +5,7 @@ namespace: downloads
 
 components:
   - ../../components/sops
+  - ../../components/recovery-isolation
 
 resources:
   - ./namespace.yaml
