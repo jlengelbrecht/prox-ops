@@ -1,0 +1,23 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: siem
+resources:
+  - ../../wazuh/app
+  - network.yaml
+configMapGenerator:
+  - name: indexer-monitor-nginx
+    files: [nginx.conf]
+patches:
+  - path: sidecar.yaml
+  # ESO chart 1.1.1 defaults this required field on admission. Keep the
+  # dormant render valid in offline validators which do not apply defaults.
+  - target:
+      group: generators.external-secrets.io
+      version: v1alpha1
+      kind: Password
+      name: wazuh-(counts|daily|identity-key|repeat)
+    patch: |-
+      - op: add
+        path: /spec/noUpper
+        value: false

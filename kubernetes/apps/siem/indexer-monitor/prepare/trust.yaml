@@ -1,0 +1,22 @@
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: indexer-monitor-peer, namespace: soc-pilot}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-connect}
+  target: {name: indexer-monitor-peer, creationPolicy: Owner}
+  data:
+    - secretKey: ca.crt
+      remoteRef: {key: copilot-indexer-monitor-trust, property: gateway-ca}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: indexer-monitor-peer, namespace: siem}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-connect}
+  target: {name: indexer-monitor-peer, creationPolicy: Owner}
+  data:
+    - secretKey: ca.crt
+      remoteRef: {key: copilot-indexer-monitor-trust, property: client-ca}

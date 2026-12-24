@@ -1,0 +1,46 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: wazuh-core
+  namespace: siem
+spec:
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: indexer
+      labels:
+        homelab0.org/indexer-monitor: gateway
+    spec:
+      containers:
+        - name: indexer-monitor
+          image: docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          command: [nginx, -c, /config/nginx.conf, -g, daemon off;]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - {name: indexer-monitor-config, mountPath: /config, readOnly: true}
+            - {name: indexer-monitor-leaf, mountPath: /identity, readOnly: true}
+            - {name: indexer-monitor-peer, mountPath: /peer, readOnly: true}
+            - {name: indexer-monitor-tmp, mountPath: /tmp}
+            - {name: indexer-monitor-reader, mountPath: /reader, readOnly: true}
+            - {name: ca, mountPath: /indexer-ca, readOnly: true}
+      volumes:
+        - name: indexer-monitor-config
+          configMap: {name: indexer-monitor-nginx}
+        - name: indexer-monitor-leaf
+          secret: {secretName: indexer-monitor-leaf, defaultMode: 0440}
+        - name: indexer-monitor-peer
+          secret: {secretName: indexer-monitor-peer, defaultMode: 0440}
+        - name: indexer-monitor-tmp
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}
+        - name: indexer-monitor-reader
+          secret: {secretName: indexer-monitor-reader, defaultMode: 0440}
