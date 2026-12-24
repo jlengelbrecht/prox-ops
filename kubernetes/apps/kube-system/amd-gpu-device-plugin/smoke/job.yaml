@@ -24,7 +24,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: hip
-          image: docker.io/rocm/dev-ubuntu-24.04:7.2.1@sha256:fe29799baf7b8db986a707110c15579dc0fb6e39d48973fbb82dfc33a0c7e179
+          image: docker.io/rocm/dev-ubuntu-24.04:7.2.4@sha256:bdc8e61026cbb844ede93d44d2c50055f51ebb2041906b60182bf3bee3139054
           imagePullPolicy: IfNotPresent
           workingDir: /tmp
           env:
