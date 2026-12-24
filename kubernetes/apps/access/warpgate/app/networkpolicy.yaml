@@ -18,12 +18,12 @@ spec:
     - {}
 ---
 # Warpgate.
-# Ingress: LAN clients only, on the pod's listener ports (the Service maps
+# Ingress: LAN and VPN clients only, on the pod's listener ports (the Service maps
 # 443 to 8888 and 22 to 2222; 6443 is the Kubernetes API proxy). The cluster runs Cilium in DSR mode, so
 # LoadBalancer traffic keeps the client's source address and is matched by
 # fromCIDR, the same way the Plex policy admits LAN devices. The ranges are
-# the admin LAN (10.20.65.0/24) and the servers VLAN (10.20.66.0/23), not the
-# whole 10.20.64.0/18.
+# the admin LAN (10.20.65.0/24), the servers VLAN (10.20.66.0/23) and the UniFi
+# One-Click VPN clients (192.168.11.0/24), not the whole 10.20.64.0/18.
 # Egress: kube-dns, and the internal gateway pods that serve Authentik
 # (authentik.homelab0.org resolves to the internal VIP, and the policy is
 # evaluated against the gateway pods behind it: 443 LB port, 10443 pod port)
@@ -59,6 +59,7 @@ spec:
     - fromCIDR:
         - 10.20.65.0/24
         - 10.20.66.0/23
+        - 192.168.11.0/24
       toPorts:
         - ports:
             - port: "8888"
