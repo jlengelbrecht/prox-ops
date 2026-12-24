@@ -20,9 +20,20 @@ spec:
       kind: CephCluster
       name: rook-ceph-external
       namespace: rook-ceph
-      expr: status.ceph.health in ['HEALTH_OK']
+      # HEALTH_WARN is accepted only while every active warning is one of these
+      # cephx key-type warnings, which do not affect data or availability. Any
+      # other warning still holds the upgrade. Go back to HEALTH_OK only once
+      # the Ceph keys are rotated.
+      expr: >-
+        status.ceph.health == 'HEALTH_OK' ||
+        (status.ceph.health == 'HEALTH_WARN' &&
+        size(status.ceph.details) > 0 &&
+        status.ceph.details.all(name, name in [
+        'AUTH_INSECURE_CLIENT_KEY_TYPE',
+        'AUTH_INSECURE_KEYS_ALLOWED',
+        'AUTH_INSECURE_KEYS_CREATABLE']))
       timeout: 10m
-      description: External Ceph cluster is HEALTH_OK
+      description: External Ceph cluster is healthy apart from known auth key warnings
     - apiVersion: v1
       kind: Node
       expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
