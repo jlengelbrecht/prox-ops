@@ -12,25 +12,6 @@ spec:
   # restart backoff. Keep readiness checks and the normal rollback timeout.
   upgrade:
     timeout: 15m
-  # Temporary while k8s-work-8 is powered off. Its two Pending pods count
-  # as updated but never Ready. Remove this block when the worker returns.
-  # DaemonSet status is aggregate, so verify the unavailable node at rollout.
-  healthCheckExprs:
-    - apiVersion: apps/v1
-      kind: DaemonSet
-      current: >-
-        status.observedGeneration == metadata.generation &&
-        status.desiredNumberScheduled > 0 &&
-        status.currentNumberScheduled == status.desiredNumberScheduled &&
-        status.updatedNumberScheduled == status.desiredNumberScheduled &&
-        status.numberMisscheduled == 0 &&
-        ((status.numberReady == status.desiredNumberScheduled &&
-          status.numberAvailable == status.desiredNumberScheduled) ||
-         (metadata.name in ["cilium", "cilium-envoy"] &&
-          status.desiredNumberScheduled == 14 &&
-          status.numberReady == 13 &&
-          status.numberAvailable == 13 &&
-          status.numberUnavailable == 1))
   values:
     autoDirectNodeRoutes: true
     bpf:
