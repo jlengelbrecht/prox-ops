@@ -21,6 +21,8 @@ resources:
   - externalsecret-paperclip.yaml
   - database-groschen.yaml
   - externalsecret-groschen.yaml
+  - externalsecret-groschen-prod.yaml
+  - database-groschen-prod.yaml
   - database-nyctr.yaml
   - externalsecret-nyctr.yaml
   - database-langfuse.yaml
