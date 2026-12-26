@@ -45,3 +45,27 @@ and require review. Bind a verified recovery point to the application, database
 and upgrade attempt. Exercise the actual application identity, grants, key
 material and external state. Check that reconciliation cannot retry a failed
 version or overwrite the recovery point. A failed recovery must stop and alert.
+
+## Upgrade coordinator tests
+
+The [upgrade guard](../../kubernetes/components/pg-upgrade-guard/README.md)
+uses a verified copy as the migration target. The original rehearsal above
+still exercises the independent restore-after-failure path.
+
+Run the following from the repository root with the prerequisites above and
+a local `kubectl` that includes Kustomize.
+
+```sh
+python3 -B tests/db-dump/test_component.py -v
+python3 -B tests/db-dump/test_upgrade.py -v
+```
+
+The render test uses a temporary directory and checks for exactly one ConfigMap.
+The integration suite runs each case in a fresh network-disabled PostgreSQL
+instance. It tests database promotion, failure after a committed change,
+invalid backups, a post-restore mismatch, rejected health checks, an
+interrupted upgrade, stale release requests and a privileged late write.
+It also injects a failure after database renames to exercise atomic rollback
+of the switch. The retained archive and the Restic repository are ephemeral
+test data. The journal survives a PostgreSQL restart within each test, then
+disappears when the test container exits.

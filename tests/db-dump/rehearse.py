@@ -131,17 +131,17 @@ def seed(run):
     run("psql -X -U writer -d authentik -c 'SELECT 1'", expect_error=b"is not permitted to log in")
 
 
-def contents(run, db, tables=TABLES):
+def contents(run, db, tables=TABLES, role="authentik"):
     return sql(
         run,
         " UNION ALL ".join(f"SELECT '{table}', id, value FROM {table}" for table in tables)
         + " ORDER BY 1, 2",
         db,
-        "authentik",
+        role,
     )
 
 
-def snapshot(run):
+def snapshot(run, label="fixture"):
     # Stream only a tar of the component's scratch directory, including globals.sql.
     bundle = run(
         "export DB_NAMES=authentik\n(\n" + SCRIPTS["dump.sh"] + "\n) >&2\ntar -C /dump -cf - ."
@@ -149,21 +149,30 @@ def snapshot(run):
     setup = """
         umask 077
         tar -C /dump -xf -
-        export APP=fixture HOME=/work RESTIC_REPOSITORY=/work/repo
+        export HOME=/work RESTIC_REPOSITORY=/work/repo
         export RESTIC_PASSWORD_FILE=/work/password
         head -c 32 /dev/urandom | base64 > /work/password
     """
-    args = [*container("backup"), "-i", IMAGES["backup"], "-euc"]
+    args = [*container("backup"), "-i", "-e", f"APP={label}", IMAGES["backup"], "-euc"]
     backup = "\n(\n" + SCRIPTS["backup.sh"] + "\n) >&2\n"
     docker(*args, setup + backup, data=bundle, expect_error=b"repository missing or wrong password")
     print("PASS  absent backup repository rejected")
-    # Initialization is only for the empty tmpfs in this second fixture container.
+    # The disposable repository must contain exactly one ID. Never select by recency.
     script = (
-        setup + "export RESTIC_INIT=true" + backup + "restic --no-cache dump latest /authentik.dump"
+        setup
+        + "export RESTIC_INIT=true"
+        + backup
+        + r"""
+        id=$(restic --no-cache snapshots --json | grep -o '"id":"[0-9a-f]*"' | cut -d '"' -f4)
+        test "${#id}" = 64
+        echo "$id"
+        restic --no-cache dump "$id" /authentik.dump
+    """
     )
-    archive = docker(*args, script, data=bundle)
+    result = docker(*args, script, data=bundle)
+    snapshot_id, archive = result.split(b"\n", 1)
     require(archive == run("cat /dump/authentik.dump"), "Restic round trip changed the archive")
-    return archive
+    return snapshot_id.decode("ascii"), archive
 
 
 def verify(archive):
@@ -177,8 +186,9 @@ def verify(archive):
     )
 
 
-def restore(run, archive, db, **kwargs):
-    run(f"createdb -O authentik {db}")
+def restore(run, archive, db, *, create=True, **kwargs):
+    if create:
+        run(f"createdb -O authentik {db}")
     run(
         "pg_restore --single-transaction --exit-on-error --no-owner --no-privileges "
         f"-U authentik -d {db}",
@@ -192,7 +202,7 @@ def rehearse(run):
     before = contents(run, "authentik")
     business = TABLES[:-1]
     baseline = contents(run, "authentik", business)
-    archive = snapshot(run)
+    _, archive = snapshot(run)
     print("PASS  PostgreSQL dump and encrypted Restic round trip")
     verification = verify(archive)
     require(b"integrity passed" in verification, "incomplete Authentik verification")
