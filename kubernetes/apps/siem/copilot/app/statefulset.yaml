@@ -101,7 +101,7 @@ spec:
           - {name: objects, mountPath: /data, subPath: minio}
           - {name: store-tmp, mountPath: /tmp}
       - name: backend
-        image: ghcr.io/socfortress/copilot-backend:latest@sha256:f27d272c1e52f70d07027e978880ad029caee16b28633357abf10aaa5c53c9c6
+        image: ghcr.io/socfortress/copilot-backend:latest@sha256:ede56753be2c10743630d67eff2234a42f66c046d2d28c399bf20ead44673463
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
