@@ -193,7 +193,7 @@ spec:
           - {name: files, mountPath: /opt/copilot/backend/data, subPath: data}
           - {name: files, mountPath: /opt/copilot/backend/file-store, subPath: files}
       - name: frontend
-        image: ghcr.io/socfortress/copilot-frontend:latest@sha256:310553b3456ca5903249f24bf94c6c0cd354aaeeeaa3418f1afe928bb2e82d0d
+        image: ghcr.io/socfortress/copilot-frontend:latest@sha256:bfdc49cfa51565075c900814afaf6e18afea85d925e59feb61f8235d85d06393
         command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
         securityContext:
           allowPrivilegeEscalation: false
