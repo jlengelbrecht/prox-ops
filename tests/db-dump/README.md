@@ -58,6 +58,7 @@ a local `kubectl` that includes Kustomize.
 ```sh
 python3 -B tests/db-dump/test_component.py -v
 python3 -B tests/db-dump/test_upgrade.py -v
+python3 -B tests/db-dump/test_reconcile.py -v
 ```
 
 The render test uses a temporary directory and checks for exactly one ConfigMap.
@@ -69,3 +70,51 @@ It also injects a failure after database renames to exercise atomic rollback
 of the switch. The retained archive and the Restic repository are ephemeral
 test data. The journal survives a PostgreSQL restart within each test, then
 disappears when the test container exits.
+
+The traffic tests cover missing acknowledgements across restart, unregistered
+or stale requests, an ambiguous backup and a lost reply after a committed
+promotion. Even a retry of the active release must respect an outstanding pause.
+
+## Disposable Flux rehearsal
+
+Run this from the repository root on a local Linux Docker engine with
+`docker save --platform`, Bash, Git, Python 3.10+, PyYAML, kubectl, kind and
+the Flux CLI. Tested with kind v0.33.0 and Flux v2.9.5 on amd64. Allow several
+minutes and sufficient Docker space for Kubernetes, the controllers, PostgreSQL,
+Restic, Prometheus and the Wazuh manager. Image pulls use the network.
+
+```sh
+bash tests/db-dump/flux/run.sh
+```
+
+The runner creates a new single-node kind cluster with a separate kubeconfig,
+temporary credentials and a scratch backup volume. It builds a local fixture
+image from existing repository pins. The Flux source and Kustomize controllers
+consume six OCI revisions published to a registry inside the test cluster
+over a loopback port forward. The runner deletes its cluster, local fixture
+image and temporary files on exit. Docker may retain downloaded image layers.
+
+Each revision changes the Job template. Only the test Job allows Flux to
+replace it. The Job has zero Kubernetes retries and a deadline. The test
+checks Flux readiness for each artifact digest, the active database release,
+the HTTP response, a background writer and the cumulative backup count.
+
+| Requested change | Expected result | Serving | Backups |
+|---|---|---|---|
+| A to B | Verified copy promoted | B | 1 |
+| Repeat B | Already current | B | 1 |
+| B to C | Health check fails after the candidate migration commits | B | 2 |
+| Retry C with a new Job | Quarantine blocks the replay | B | 2 |
+| B to D | Repaired release promoted | D | 3 |
+| D to E | Retained database limit reached | D | 3 |
+
+During each migration the synthetic service returns HTTP 503 and its write
+counter stays constant. The last check feeds the six Job decisions and two
+control events to Wazuh's log tester, then verifies the expected rule IDs.
+The Prometheus rule tests use simulated time series. These tools run in local
+containers with networking disabled.
+
+This test uses a single process that understands all fixture schema versions.
+The database is ephemeral and the archive fits in memory. The test covers
+Flux reconciliation of the database Job only. It does not exercise a Renovate
+PR, application pod rollout, external backup storage or live SIEM delivery.

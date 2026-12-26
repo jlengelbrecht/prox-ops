@@ -1,9 +1,10 @@
 # PostgreSQL upgrade guard
 
-This opt-in Kustomize component generates one ConfigMap containing the Python
-coordinator and its journal schema. No live application references it. It adds
-no workload, credentials, container image, RBAC, Helm hook or Flux retry policy.
-The executable consumer is a [disposable PostgreSQL test](../../../tests/db-dump/test_upgrade.py).
+This opt-in Kustomize component generates one ConfigMap with the Python
+coordinator, release reconciler and two SQL schemas. No live application
+references it. It adds no workload, credentials, container image, RBAC,
+Helm hook or Flux retry policy. The [local rehearsals](../../../tests/db-dump/README.md)
+use disposable PostgreSQL instances and a temporary Flux installation.
 
 ## Decision and costs
 
@@ -66,6 +67,49 @@ snapshot ID previously recorded for that database. An incomplete attempt blocks 
 or server restart. A rejected target cannot be retried by restarting the job.
 Use a new, reviewed release for a corrected build. There is no automatic
 unquarantine, destructive cleanup or post-cutover rollback.
+
+## Coordinating traffic and GitOps retries
+
+[reconcile.py](reconcile.py) wraps one release decision. Install [traffic.sql](traffic.sql)
+after [journal.sql](journal.sql) in the maintenance database. Enroll a traffic
+row for each target and choose a maximum number of retained databases.
+The capacity check counts previous and rejected databases that still exist.
+Evaluate free space, WAL, archive sizes and backup retention independently.
+The SQL executor must return the trimmed scalar result as text.
+
+1. The coordinator locks the traffic row, checks the enrolled release and
+   database identity, and records a unique pause request. Stale releases,
+   unregistered targets, exhausted capacity and previously rejected releases
+   fail before another backup. An active request or unfinished attempt takes
+   precedence over an already-current release.
+2. One trusted drain agent stops accepting traffic and finishes all outstanding
+   work, including background writes. Only then may it acknowledge that request
+   ID. It must stay paused across restarts and whenever it cannot confirm the
+   current state. Limit its access to the relevant row and acknowledgement
+   column. Multiple independent workers need an additional coordination layer.
+3. The coordinator waits for the matching acknowledgement before calling
+   the guard. It clears the pause only if the request, completed attempt,
+   release and active database still match. The application must independently
+   check that its code and schema are compatible before serving requests.
+4. Return a successful Job exit code only for `promoted` or `current`.
+   Quarantine can restore service on the prior version while Flux still
+   reports a failed revision. A timeout or lost reply never authorizes a
+   retry to clear a pause. Compare the request, journal, database OIDs,
+   deployed version and actual writer state before manual recovery.
+
+## Observability
+
+The Job reports a JSON decision with a component name, release digest,
+result and per-invocation correlation ID. During a drain the correlation ID
+identifies the traffic request. The database attempt has its own ID. Keep
+adapter logs and secrets out of this event stream.
+
+The [Prometheus rules](monitoring/rules.yaml) and [Wazuh rules](monitoring/wazuh.xml)
+are standalone examples. The test verifies rule evaluation locally. A live
+integration must supply independent metric collection during pauses, set the
+scrape job label, review alert thresholds and rule IDs, and verify delivery.
+The missing-metrics rule covers loss of the entire scrape job. Monitor
+individual instances separately when sharing a job across applications.
 
 ## Limits before any rollout
 

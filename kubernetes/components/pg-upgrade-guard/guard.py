@@ -153,10 +153,7 @@ def _finish(a, phase, promote):
     return "\n".join(steps + ["COMMIT;"])
 
 
-def upgrade(
-    control: Callable[[str], None], app: Application, *, db, owner, writer, previous, target
-):
-    """Return (attempt, status). control runs a fresh fail-fast maintenance session per call."""
+def validate(db, owner, writer, previous, target):
     for name in (db, owner, writer):
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name) or name.startswith("pg_"):
             raise ValueError("unsupported identifier")
@@ -164,6 +161,13 @@ def upgrade(
         raise ValueError("dedicated application database and distinct roles required")
     if previous == target or not all(re.fullmatch("[0-9a-f]{64}", r) for r in (previous, target)):
         raise ValueError("distinct immutable release digests required")
+
+
+def upgrade(
+    control: Callable[[str], None], app: Application, *, db, owner, writer, previous, target
+):
+    """Return (attempt, status). control runs a fresh fail-fast maintenance session per call."""
+    validate(db, owner, writer, previous, target)
     a = Attempt(db, owner, writer, previous, target, uuid4().hex)
     control(_begin(a))
     phase = "frozen"

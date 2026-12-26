@@ -27,7 +27,10 @@ class Component(unittest.TestCase):
             self.assertEqual(config["kind"], "ConfigMap")
             self.assertEqual(
                 config["data"],
-                {name: (GUARD / name).read_text() for name in ("guard.py", "journal.sql")},
+                {
+                    name: (GUARD / name).read_text()
+                    for name in ("guard.py", "journal.sql", "traffic.sql", "reconcile.py")
+                },
             )
 
 

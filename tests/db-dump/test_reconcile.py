@@ -1,0 +1,117 @@
+"""Fail-closed checks for the release and traffic handshake against disposable PostgreSQL."""
+
+import io
+import json
+import sys
+import unittest
+from contextlib import redirect_stdout
+
+from rehearse import KUBE, database, seed, sql
+from test_upgrade import NEW, NEXT, OLD, Fixture
+
+COMPONENT = KUBE / "components/pg-upgrade-guard"
+sys.path.insert(0, str(COMPONENT))
+from reconcile import reconcile
+
+
+class ReconcileTests(unittest.TestCase):
+    def setUp(self):
+        fixture = database()
+        self.run_db = fixture.__enter__()
+        self.addCleanup(fixture.__exit__, None, None, None)
+        for schema in ("journal.sql", "traffic.sql"):
+            self.control((COMPONENT / schema).read_text())
+        self.control(f"""INSERT INTO upgrade_guard.targets
+            SELECT datname,oid,datdba,'writer'::regrole,'{OLD}'
+            FROM pg_database WHERE datname='authentik';
+            INSERT INTO upgrade_guard.traffic(db,max_copies) VALUES ('authentik',1);""")
+
+    def control(self, query):
+        return sql(self.run_db, query, "postgres").decode()
+
+    def rejected(self, expected, *, target=NEW, previous=OLD, control=None, app=None):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            success = reconcile(
+                control or self.control,
+                app,
+                db="authentik",
+                owner="authentik",
+                writer="writer",
+                previous=previous,
+                target=target,
+                drain_timeout=0,
+            )
+        self.assertFalse(success)
+        event = json.loads(output.getvalue())
+        self.assertEqual(set(event), {"component", "release", "result", "correlation"})
+        self.assertEqual(event["component"], "pg_upgrade_guard")
+        self.assertEqual(event["release"], target)
+        self.assertEqual(event["result"], expected)
+        self.assertRegex(event["correlation"], "^[a-f0-9]{32}$")
+        return event["correlation"]
+
+    def test_missing_ack_blocks_retry_even_after_restart(self):
+        token = self.rejected("drain_timeout")
+        self.run_db("pg_ctl -w -m fast -l /work/server.log restart")
+        self.control("UPDATE upgrade_guard.traffic SET acknowledged=request")
+        self.rejected("blocked", target=NEXT)
+        self.assertEqual(
+            self.control("SELECT replace(request::text,'-','') FROM upgrade_guard.traffic"),
+            token,
+        )
+        self.assertEqual(self.control("SELECT count(*) FROM upgrade_guard.attempts"), "0")
+
+    def test_stale_or_unregistered_does_not_drain(self):
+        self.rejected("stale", previous=NEXT)
+        self.assertEqual(self.control("SELECT request IS NULL FROM upgrade_guard.traffic"), "t")
+        self.control("DELETE FROM upgrade_guard.traffic")
+        self.rejected("unregistered")
+        self.assertEqual(self.control("SELECT count(*) FROM upgrade_guard.attempts"), "0")
+
+    def test_ambiguous_backup_stays_paused_and_redacts_errors(self):
+        class TimedOut:
+            def backup(self, attempt):
+                raise TimeoutError("private adapter details")
+
+        def acknowledge(query):
+            result = self.control(query)
+            if result == "drain":
+                self.control("UPDATE upgrade_guard.traffic SET acknowledged=request")
+            return result
+
+        self.rejected("hold", control=acknowledge, app=TimedOut())
+        self.assertEqual(self.control("SELECT phase FROM upgrade_guard.attempts"), "hold")
+        self.assertEqual(
+            self.control("SELECT request=acknowledged FROM upgrade_guard.traffic"), "t"
+        )
+        self.rejected("blocked", target=NEXT)
+
+    def test_lost_promotion_response_cannot_resume_on_replay(self):
+        def lost_response(query):
+            result = self.control(query)
+            if result == "drain":
+                self.control("UPDATE upgrade_guard.traffic SET acknowledged=request")
+            if "UPDATE upgrade_guard.targets SET active_oid" in query:
+                raise TimeoutError("promotion committed but response was lost")
+            return result
+
+        class QuietFixture(Fixture):
+            def backup(self, attempt):
+                # Keep the standalone rehearsal's progress message out of the event stream.
+                with redirect_stdout(io.StringIO()):
+                    return super().backup(attempt)
+
+        seed(self.run_db)
+        self.control("ALTER ROLE writer LOGIN")
+        self.rejected("hold", control=lost_response, app=QuietFixture(self.run_db))
+        self.assertEqual(self.control("SELECT release FROM upgrade_guard.targets"), NEW)
+        self.assertEqual(self.control("SELECT phase FROM upgrade_guard.attempts"), "promoted")
+        self.rejected("blocked")
+        self.assertEqual(
+            self.control("SELECT request=acknowledged FROM upgrade_guard.traffic"), "t"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

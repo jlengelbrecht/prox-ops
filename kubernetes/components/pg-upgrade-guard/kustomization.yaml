@@ -6,4 +6,6 @@ configMapGenerator:
   - name: pg-upgrade-guard
     files:
       - guard.py
+      - reconcile.py
+      - traffic.sql
       - journal.sql
