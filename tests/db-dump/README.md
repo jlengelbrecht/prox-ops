@@ -71,9 +71,13 @@ of the switch. The retained archive and the Restic repository are ephemeral
 test data. The journal survives a PostgreSQL restart within each test, then
 disappears when the test container exits.
 
-The traffic tests cover missing acknowledgements across restart, unregistered
-or stale requests, an ambiguous backup and a lost reply after a committed
-promotion. Even a retry of the active release must respect an outstanding pause.
+The stable-name probes check the schema and rolled-back writer privileges
+while a real writer connection still fails. A rejected probe must restore
+the original OID and data, retain the rejected copy and block a retry.
+Missing results, a failed previous release check, a late write and a failed
+enrollment leave ordinary sessions blocked. The traffic tests also cover
+lost acknowledgements and lost replies after a committed rename or promotion.
+Even a retry of the active release must respect an outstanding pause.
 
 ## Disposable Flux rehearsal
 
@@ -90,7 +94,7 @@ bash tests/db-dump/flux/run.sh
 The runner creates a new single-node kind cluster with a separate kubeconfig,
 temporary credentials and a scratch backup volume. It builds a local fixture
 image from existing repository pins. The Flux source and Kustomize controllers
-consume six OCI revisions published to a registry inside the test cluster
+consume eight OCI revisions published to a registry inside the test cluster
 over a loopback port forward. The runner deletes its cluster, local fixture
 image and temporary files on exit. Docker may retain downloaded image layers.
 
@@ -105,12 +109,17 @@ the HTTP response, a background writer and the cumulative backup count.
 | Repeat B | Already current | B | 1 |
 | B to C | Health check fails after the candidate migration commits | B | 2 |
 | Retry C with a new Job | Quarantine blocks the replay | B | 2 |
-| B to D | Repaired release promoted | D | 3 |
-| D to E | Retained database limit reached | D | 3 |
+| B to F | Stable-name check fails after the rename. Original OID restored | B | 3 |
+| Retry F with a new Job | Quarantine blocks the replay | B | 3 |
+| B to D | Repaired release promoted | D | 4 |
+| D to E | Retained database limit reached | D | 4 |
 
 During each migration the synthetic service returns HTTP 503 and its write
-counter stays constant. The last check feeds the six Job decisions and two
-control events to Wazuh's log tester, then verifies the expected rule IDs.
+counter stays constant. A separate Pod mounts the repository read-only,
+checks the stored data and matches every snapshot ID and attempt tag to
+the journal. It has no database credentials. The last check feeds the eight
+Job decisions and two control events to Wazuh's log tester, then verifies
+the expected rule IDs.
 The Prometheus rule tests use simulated time series. These tools run in local
 containers with networking disabled.
 

@@ -12,6 +12,8 @@ if [e["result"] for e in events] != [
     "current",
     "quarantined",
     "quarantined",
+    "quarantined",
+    "quarantined",
     "promoted",
     "capacity",
 ]:
@@ -34,6 +36,6 @@ verification = subprocess.run(
     timeout=240,
 )
 matches = re.findall(r"id: '(10058[123])'", verification.stdout)
-if matches != ["100581", "100581", "100582", "100582", "100581", "100582", "100583"]:
+if matches != ["100581"] * 2 + ["100582"] * 4 + ["100581", "100582", "100583"]:
     raise RuntimeError(f"unexpected guard rule matches: {matches}")
 print("Prometheus rule tests and Wazuh log tests passed")

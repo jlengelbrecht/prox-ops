@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path("/guard")
 DB = "demo"
-GENERATIONS = {letter * 64: i for i, letter in enumerate("abcde", 1)}
+GENERATIONS = {letter * 64: i for i, letter in enumerate("abcdef", 1)}
 
 
 def execute(*args, stdin=None, user="postgres", timeout=40):
@@ -64,7 +64,7 @@ def server():
             INSERT INTO upgrade_guard.targets
               SELECT datname,oid,datdba,'writer'::regrole,repeat('a',64)
               FROM pg_database WHERE datname='demo';
-            INSERT INTO upgrade_guard.traffic(db,max_copies) VALUES ('demo',3);
+            INSERT INTO upgrade_guard.traffic(db,max_copies) VALUES ('demo',4);
             CREATE VIEW upgrade_guard.monitor AS
               SELECT t.release, g.request, g.acknowledged,
                COALESCE(extract(epoch from now()-g.requested_at)::int,0) AS age,
@@ -203,6 +203,22 @@ class Synthetic:
 
     def source_unchanged(self, a):
         return sql("SELECT ticks FROM counters", DB) == self.baseline
+
+    def verify_release(self, a, release):
+        # Probe through the normal name before the permission to serve is restored.
+        if sql("SELECT datconnlimit FROM pg_database WHERE datname='demo'") != "0":
+            raise RuntimeError("database no longer fenced")
+        probe = sql(
+            """BEGIN; SET LOCAL ROLE writer;
+            UPDATE counters SET ticks=ticks+1 WHERE id=1
+            RETURNING ticks-1, coalesce(to_jsonb(counters)->>'generation','1');
+            ROLLBACK;""",
+            DB,
+        )
+        if probe != f"{self.baseline}|{GENERATIONS[release]}":
+            raise RuntimeError("unexpected version or write during pause")
+        # F passes candidate checks, then fails the stable-name release check.
+        return release != "f" * 64
 
 
 def job():

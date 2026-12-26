@@ -40,7 +40,8 @@ def reconcile(control, app, *, db, owner, writer, previous, target, drain_timeou
         SELECT CASE
           WHEN g.request IS NOT NULL OR EXISTS (SELECT FROM upgrade_guard.attempts
             WHERE db=g.db AND phase NOT IN ('promoted','quarantined')) THEN 'blocked'
-          WHEN NOT p.datallowconn OR p.datconnlimit<>-1 THEN 'blocked'
+          WHEN p.oid IS NULL OR p.datname<>g.db OR NOT p.datallowconn OR p.datconnlimit<>-1
+            THEN 'blocked'
           WHEN t.release='{target}' THEN 'current'
           WHEN t.release<>'{previous}' THEN 'stale'
           WHEN EXISTS (SELECT FROM upgrade_guard.attempts WHERE db=g.db AND target='{target}')
@@ -50,7 +51,7 @@ def reconcile(control, app, *, db, owner, writer, previous, target, drain_timeou
             WHERE j.db=g.db) >= g.max_copies THEN 'capacity'
           ELSE 'drain' END AS outcome
         FROM upgrade_guard.traffic g JOIN upgrade_guard.targets t USING(db)
-        JOIN pg_database p ON p.oid=t.active_oid AND p.datname=t.db
+        LEFT JOIN pg_database p ON p.oid=t.active_oid
         WHERE g.db='{db}';
         UPDATE upgrade_guard.traffic SET request='{token}', requested_at=clock_timestamp()
         WHERE db='{db}' AND (SELECT outcome FROM decision)='drain';
@@ -74,7 +75,14 @@ def reconcile(control, app, *, db, owner, writer, previous, target, drain_timeou
             time.sleep(0.25)
 
         attempt, status = guard.upgrade(
-            control, app, db=db, owner=owner, writer=writer, previous=previous, target=target
+            control,
+            app,
+            db=db,
+            owner=owner,
+            writer=writer,
+            previous=previous,
+            target=target,
+            pause=token,
         )
         active = target if status == "promoted" else previous
         released = control(f"""

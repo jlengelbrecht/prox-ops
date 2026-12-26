@@ -23,6 +23,7 @@ class Attempt:
     previous: str
     target: str
     token: str
+    pause: str = ""
 
     @property
     def candidate(self):
@@ -53,6 +54,13 @@ class Application(Protocol):
 
     def source_unchanged(self, attempt: Attempt) -> bool:
         """Verify the original's identity and data against the pre-upgrade baseline."""
+
+    def verify_release(self, attempt: Attempt, release: str) -> bool:
+        """Check the matching release at the stable name while ordinary writers are blocked.
+
+        False means safely rejected with no traffic or outstanding work. An uncertain
+        probe or any possibility of external writes must raise Hold.
+        """
 
 
 def _passed(result):
@@ -88,7 +96,20 @@ def _source(a):
         JOIN upgrade_guard.attempts j ON j.db=t.db AND j.source_oid=d.oid
         WHERE d.datname='{a.db}' AND t.db=d.datname AND j.id='{a.token}'
         AND t.release=j.previous AND d.datconnlimit=0 AND d.datallowconn AND {_roles(a)}
+        AND has_database_privilege(t.writer_oid,d.oid,'CONNECT')
     ) AND {_idle(a.db)}""")
+
+
+def _locked(a):
+    # Recheck the same acknowledgement under a row lock in each switch transaction.
+    if not a.pause:
+        return "BEGIN;"
+    return f"""BEGIN;
+        DO $pause$ BEGIN
+            PERFORM db FROM upgrade_guard.traffic WHERE db='{a.db}'
+                AND request='{a.pause}' AND acknowledged=request FOR UPDATE;
+            IF NOT FOUND THEN RAISE EXCEPTION 'lost drain acknowledgement'; END IF;
+        END $pause$;"""
 
 
 def _step(a, old, new, extra=""):
@@ -108,7 +129,7 @@ def _begin(a):
         AND d.datconnlimit=-1 AND NOT d.datistemplate AND d.datname<>current_database()
         AND {_roles(a)} AND has_database_privilege(t.writer_oid, d.oid, 'CONNECT'))
         AND {_idle(a.db)}"""
-    return f'''BEGIN;
+    return f'''{_locked(a)}
     SELECT db FROM upgrade_guard.targets WHERE db='{a.db}' FOR UPDATE;
     DO $check$ BEGIN
         IF EXISTS (SELECT FROM upgrade_guard.attempts WHERE db='{a.db}'
@@ -125,32 +146,76 @@ def _begin(a):
     COMMIT;'''
 
 
-def _finish(a, phase, promote):
-    state = "promoted" if promote else "quarantined"
-    extra = "" if promote else f", failed_phase='{phase}'"
-    steps = ["BEGIN;", _step(a, phase, state, extra), _source(a)]
-    if phase in ("restoring", "migrating", "checking"):
+def _candidate(a):
+    return _assert(f"""EXISTS (SELECT FROM pg_database d JOIN upgrade_guard.attempts j
+        ON j.candidate_oid=d.oid WHERE j.id='{a.token}' AND d.datname='{a.candidate}'
+        AND pg_get_userbyid(d.datdba)='{a.owner}' AND d.datallowconn AND d.datconnlimit=-1
+        AND NOT has_database_privilege('{a.writer}', d.oid, 'CONNECT'))
+        AND {_idle(a.candidate)}""")
+
+
+def _stage(a):
+    # Publish the stable name for verification only. The enrolled OID still points
+    # to the closed original, and the candidate cannot accept ordinary sessions.
+    return f"""{_locked(a)}
+        {_source(a)}
+        {_candidate(a)}
+        ALTER DATABASE "{a.db}" ALLOW_CONNECTIONS false;
+        ALTER DATABASE "{a.db}" RENAME TO "{a.retained}";
+        ALTER DATABASE "{a.candidate}" CONNECTION LIMIT 0;
+        ALTER DATABASE "{a.candidate}" RENAME TO "{a.db}";
+        GRANT CONNECT ON DATABASE "{a.db}" TO "{a.writer}";
+        {_step(a, "checking", "staged")}
+        COMMIT;"""
+
+
+def _staged(a):
+    return _assert(f"""EXISTS (
+        SELECT FROM upgrade_guard.targets t JOIN upgrade_guard.attempts j USING(db)
+        JOIN pg_database s ON s.oid=j.source_oid JOIN pg_database d ON d.oid=j.candidate_oid
+        WHERE j.id='{a.token}' AND t.db='{a.db}' AND t.active_oid=s.oid AND t.release=j.previous
+        AND s.datname='{a.retained}' AND NOT s.datallowconn AND s.datconnlimit=0
+        AND s.datdba=t.owner_oid AND d.datname=t.db AND d.datallowconn AND d.datconnlimit=0
+        AND {_roles(a)} AND has_database_privilege(t.writer_oid,d.oid,'CONNECT')
+    ) AND {_idle(a.db)} AND {_idle(a.retained)}""")
+
+
+def _fallback(a, phase):
+    steps = [_locked(a)]
+    if phase == "staged":
         steps += [
-            _assert(f"""EXISTS (SELECT FROM pg_database d JOIN upgrade_guard.attempts j
-                ON j.candidate_oid=d.oid WHERE j.id='{a.token}' AND d.datname='{a.candidate}'
-                AND pg_get_userbyid(d.datdba)='{a.owner}' AND d.datallowconn
-                AND NOT has_database_privilege('{a.writer}', d.oid, 'CONNECT'))
-                AND {_idle(a.candidate)}"""),
+            _staged(a),
+            f'ALTER DATABASE "{a.db}" ALLOW_CONNECTIONS false;',
+            f'ALTER DATABASE "{a.db}" RENAME TO "{a.candidate}";',
+            f'REVOKE CONNECT ON DATABASE "{a.candidate}" FROM "{a.writer}";',
+            f'ALTER DATABASE "{a.retained}" RENAME TO "{a.db}";',
+            f'ALTER DATABASE "{a.db}" ALLOW_CONNECTIONS true;',
+        ]
+    elif phase in ("restoring", "migrating", "checking"):
+        steps += [
+            _candidate(a),
             f'ALTER DATABASE "{a.candidate}" ALLOW_CONNECTIONS false;',
         ]
+    steps += [
+        _source(a),
+        _step(a, phase, "fallback", f", failed_phase='{phase}'"),
+        "COMMIT;",
+    ]
+    return "\n".join(steps)
+
+
+def _finish(a, promote):
+    steps = [_locked(a)]
     if promote:
         steps += [
-            f'ALTER DATABASE "{a.db}" ALLOW_CONNECTIONS false;',
-            f'ALTER DATABASE "{a.db}" RENAME TO "{a.retained}";',
-            f'ALTER DATABASE "{a.candidate}" RENAME TO "{a.db}";',
-            f'GRANT CONNECT ON DATABASE "{a.db}" TO "{a.writer}";',
-            f'ALTER DATABASE "{a.db}" ALLOW_CONNECTIONS true;',
+            _staged(a),
+            _step(a, "staged", "promoted"),
             f"""UPDATE upgrade_guard.targets SET active_oid=candidate_oid, release=target
                 FROM upgrade_guard.attempts j WHERE j.id='{a.token}' AND targets.db=j.db;""",
         ]
     else:
-        steps.append(f'ALTER DATABASE "{a.db}" CONNECTION LIMIT -1;')
-    return "\n".join(steps + ["COMMIT;"])
+        steps += [_source(a), _step(a, "fallback", "quarantined")]
+    return "\n".join(steps + [f'ALTER DATABASE "{a.db}" CONNECTION LIMIT -1;', "COMMIT;"])
 
 
 def validate(db, owner, writer, previous, target):
@@ -164,11 +229,33 @@ def validate(db, owner, writer, previous, target):
 
 
 def upgrade(
-    control: Callable[[str], None], app: Application, *, db, owner, writer, previous, target
+    control: Callable[[str], None],
+    app: Application,
+    *,
+    db,
+    owner,
+    writer,
+    previous,
+    target,
+    pause="",
 ):
     """Return (attempt, status). control runs a fresh fail-fast maintenance session per call."""
     validate(db, owner, writer, previous, target)
-    a = Attempt(db, owner, writer, previous, target, uuid4().hex)
+    if pause != "" and not re.fullmatch("[0-9a-f]{32}", pause):
+        raise ValueError("invalid pause request")
+    a = Attempt(db, owner, writer, previous, target, uuid4().hex, pause)
+
+    def record_hold():
+        control(_step(a, phase, "hold", f", failed_phase='{phase}'"))
+        return Hold(a.token)
+
+    def check_source():
+        try:
+            if app.source_unchanged(a) is not True:
+                raise Hold("original database has changed")
+        except Exception as exc:
+            raise record_hold() from exc
+
     control(_begin(a))
     phase = "frozen"
     try:
@@ -201,16 +288,31 @@ def upgrade(
         promote = False
     except Exception as exc:
         # Neither a timeout nor a lost response is evidence that work finished.
-        control(_step(a, phase, "hold", f", failed_phase='{phase}'"))
-        raise Hold(a.token) from exc
+        raise record_hold() from exc
+
+    if promote:
+        check_source()
+        control(_stage(a))
+        phase = "staged"
+        try:
+            _passed(app.verify_release(a, target))
+        except Rejected:
+            promote = False
+        except Exception as exc:
+            raise record_hold() from exc
+
+    if not promote:
+        control(_fallback(a, phase))
+        phase = "fallback"
+        check_source()
+        try:
+            _passed(app.verify_release(a, previous))
+        except Exception as exc:
+            # There is no second fallback. Keep the original fenced as well.
+            raise record_hold() from exc
+        check_source()
 
     # Never retry a commit with unknown outcome. A failed transaction leaves the
     # previous journal phase in place and the partial unique index blocks replay.
-    try:
-        if app.source_unchanged(a) is not True:
-            raise Hold("original database has changed")
-    except Exception as exc:
-        control(_step(a, phase, "hold", f", failed_phase='{phase}'"))
-        raise Hold(a.token) from exc
-    control(_finish(a, phase, promote))
+    control(_finish(a, promote))
     return a, "promoted" if promote else "quarantined"

@@ -19,7 +19,8 @@ CREATE TABLE upgrade_guard.attempts (
     previous text NOT NULL,
     target text NOT NULL CHECK (target ~ '^[0-9a-f]{64}$' AND target <> previous),
     phase text NOT NULL CHECK (phase IN
-        ('frozen', 'backed_up', 'restoring', 'migrating', 'checking', 'promoted', 'quarantined', 'hold')),
+        ('frozen', 'backed_up', 'restoring', 'migrating', 'checking',
+         'staged', 'fallback', 'promoted', 'quarantined', 'hold')),
     backup_id text CHECK (backup_id ~ '^[0-9a-f]{64}$'),
     failed_phase text,
     started_at timestamptz NOT NULL DEFAULT clock_timestamp(),

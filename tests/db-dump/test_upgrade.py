@@ -22,6 +22,7 @@ class Fixture:
         self.before = contents(run, "authentik")
         self.backups = {}
         self.migrations = 0
+        self.probes = []
 
     def backup(self, a):
         self.run(
@@ -76,6 +77,27 @@ class Fixture:
     def source_unchanged(self, a):
         return contents(self.run, a.db, role="postgres") == self.before
 
+    def verify_release(self, a, release):
+        self.probes.append(release)
+        self.run(
+            f"psql -X -U writer -d {a.db} -c 'SELECT 1'",
+            expect_error=b"too many connections for database",
+        )
+        # Use the stable name, expected schema generation and real writer privileges.
+        expected = b"129|t" if release == a.target else b"128|f"
+        return (
+            sql(
+                self.run,
+                """BEGIN;
+            SELECT count(*), bool_and(to_jsonb(m) ? 'v2') FROM django_migrations m;
+            SET LOCAL ROLE writer;
+            UPDATE authentik_core_user SET value='smoke' WHERE id=1 RETURNING value;
+            ROLLBACK;""",
+                a.db,
+            )
+            == expected + b"\nsmoke"
+        )
+
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
@@ -105,6 +127,7 @@ class GuardTests(unittest.TestCase):
     def test_promote(self):
         a, result = self.attempt()
         self.assertEqual(result, "promoted")
+        self.assertEqual(self.app.probes, [NEW])
         self.assertEqual(self.control("SELECT release FROM upgrade_guard.targets"), NEW.encode())
         self.assertEqual(
             sql(self.run_db, "SELECT count(*) FROM django_migrations WHERE v2"), b"129"
@@ -134,6 +157,7 @@ class GuardTests(unittest.TestCase):
         self.app.migrate = fail
         a, result = self.attempt()
         self.assertEqual(result, "quarantined")
+        self.assertEqual(self.app.probes, [OLD])
         self.run_db("pg_ctl -w -m fast -l /work/server.log restart")
         self.assertEqual(contents(self.run_db, "authentik"), self.app.before)
         self.assertEqual(
@@ -150,12 +174,92 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.app.migrations, 1)
         self.assertEqual(self.control("SELECT backup_id FROM upgrade_guard.attempts"), saved)
 
+    def test_rejected_stable_name_restores_previous_database(self):
+        def reject(a, release):
+            return Fixture.verify_release(self.app, a, release) and release == OLD
+
+        self.app.verify_release = reject
+        a, result = self.attempt()
+        self.assertEqual(result, "quarantined")
+        self.assertEqual(self.app.probes, [NEW, OLD])
+        self.run_db("pg_ctl -w -m fast -l /work/server.log restart")
+        self.assertEqual(contents(self.run_db, a.db), self.app.before)
+        self.assertEqual(
+            self.control("""SELECT j.failed_phase,t.release,d.datname,d.datconnlimit,c.datname,c.datallowconn
+                FROM upgrade_guard.attempts j JOIN upgrade_guard.targets t USING(db)
+                JOIN pg_database d ON d.oid=t.active_oid AND d.oid=j.source_oid
+                JOIN pg_database c ON c.oid=j.candidate_oid"""),
+            f"staged|{OLD}|authentik|-1|{a.candidate}|f".encode(),
+        )
+        with self.assertRaisesRegex(RuntimeError, "release already attempted"):
+            self.attempt()
+        self.assertEqual(len(self.app.backups), 1)
+
+    def test_uncertain_stable_probe_holds_both_databases(self):
+        self.app.verify_release = lambda a, release: None
+        with self.assertRaises(guard.Hold):
+            self.attempt()
+        self.run_db("pg_ctl -w -m fast -l /work/server.log restart")
+        self.assertEqual(
+            self.control("""SELECT j.phase,j.failed_phase,s.datallowconn,c.datname,c.datconnlimit
+                FROM upgrade_guard.attempts j JOIN pg_database s ON s.oid=j.source_oid
+                JOIN pg_database c ON c.oid=j.candidate_oid"""),
+            b"hold|staged|f|authentik|0",
+        )
+        with self.assertRaisesRegex(RuntimeError, "unresolved upgrade"):
+            self.attempt(NEXT)
+
+    def test_unverified_prior_release_stays_closed(self):
+        self.app.verify_release = lambda a, release: False
+        with self.assertRaises(guard.Hold):
+            self.attempt()
+        self.assertEqual(
+            self.control("""SELECT j.phase,j.failed_phase,s.datname,s.datconnlimit,c.datallowconn
+                FROM upgrade_guard.attempts j JOIN pg_database s ON s.oid=j.source_oid
+                JOIN pg_database c ON c.oid=j.candidate_oid"""),
+            b"hold|fallback|authentik|0|f",
+        )
+        self.assertEqual(contents(self.run_db, "authentik", role="postgres"), self.app.before)
+
+    def test_prior_release_probe_cannot_change_the_original(self):
+        def late_write(a, release):
+            sql(self.run_db, "UPDATE authentik_core_user SET value='late' WHERE id=1", a.db)
+            return True
+
+        self.app.backup = lambda a: ""
+        self.app.verify_release = late_write
+        with self.assertRaises(guard.Hold):
+            self.attempt()
+        self.assertEqual(
+            self.control("""SELECT j.phase,j.failed_phase,s.datconnlimit
+                FROM upgrade_guard.attempts j JOIN pg_database s ON s.oid=j.source_oid"""),
+            b"hold|fallback|0",
+        )
+
+    def test_enrollment_failure_does_not_open_the_staged_database(self):
+        self.control("""CREATE FUNCTION stop_promotion() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'injected enrollment failure'; END $$;
+            CREATE TRIGGER stop_promotion BEFORE UPDATE ON upgrade_guard.targets
+            FOR EACH ROW EXECUTE FUNCTION stop_promotion();""")
+        with self.assertRaisesRegex(RuntimeError, "injected enrollment failure"):
+            self.attempt()
+        self.assertEqual(self.app.probes, [NEW])
+        self.assertEqual(
+            self.control("""SELECT j.phase,t.release,s.datallowconn,c.datname,c.datconnlimit
+                FROM upgrade_guard.attempts j JOIN upgrade_guard.targets t USING(db)
+                JOIN pg_database s ON s.oid=t.active_oid AND s.oid=j.source_oid
+                JOIN pg_database c ON c.oid=j.candidate_oid"""),
+            f"staged|{OLD}|f|authentik|0".encode(),
+        )
+        with self.assertRaisesRegex(RuntimeError, "unresolved upgrade"):
+            self.attempt(NEXT)
+
     def test_cutover_transaction_failure(self):
         # Fail AFTER both renames, while changing the journal's active database OID.
         self.control("""CREATE FUNCTION stop_switch() RETURNS trigger LANGUAGE plpgsql AS
             $$ BEGIN RAISE EXCEPTION 'injected switch failure'; END $$;
-            CREATE TRIGGER stop_switch BEFORE UPDATE ON upgrade_guard.targets
-            FOR EACH ROW EXECUTE FUNCTION stop_switch();""")
+            CREATE TRIGGER stop_switch BEFORE UPDATE ON upgrade_guard.attempts
+            FOR EACH ROW WHEN (NEW.phase='staged') EXECUTE FUNCTION stop_switch();""")
         with self.assertRaisesRegex(RuntimeError, "injected switch failure"):
             self.attempt()
         self.assertEqual(
@@ -270,6 +374,7 @@ class GuardTests(unittest.TestCase):
             {"target": OLD},
             {"target": "mutable-tag"},
             {"db": "bad'identifier"},
+            {"pause": "bad'identifier"},
         ):
             with self.assertRaises((ValueError, RuntimeError)):
                 self.attempt(**invalid)

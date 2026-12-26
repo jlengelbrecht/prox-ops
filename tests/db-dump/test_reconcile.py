@@ -14,6 +14,13 @@ sys.path.insert(0, str(COMPONENT))
 from reconcile import reconcile
 
 
+class QuietFixture(Fixture):
+    def backup(self, attempt):
+        # Keep the standalone rehearsal's progress message out of the event stream.
+        with redirect_stdout(io.StringIO()):
+            return super().backup(attempt)
+
+
 class ReconcileTests(unittest.TestCase):
     def setUp(self):
         fixture = database()
@@ -28,6 +35,12 @@ class ReconcileTests(unittest.TestCase):
 
     def control(self, query):
         return sql(self.run_db, query, "postgres").decode()
+
+    def acknowledge(self, query):
+        result = self.control(query)
+        if result == "drain":
+            self.control("UPDATE upgrade_guard.traffic SET acknowledged=request")
+        return result
 
     def rejected(self, expected, *, target=NEW, previous=OLD, control=None, app=None):
         output = io.StringIO()
@@ -74,33 +87,61 @@ class ReconcileTests(unittest.TestCase):
             def backup(self, attempt):
                 raise TimeoutError("private adapter details")
 
-        def acknowledge(query):
-            result = self.control(query)
-            if result == "drain":
-                self.control("UPDATE upgrade_guard.traffic SET acknowledged=request")
-            return result
-
-        self.rejected("hold", control=acknowledge, app=TimedOut())
+        self.rejected("hold", control=self.acknowledge, app=TimedOut())
         self.assertEqual(self.control("SELECT phase FROM upgrade_guard.attempts"), "hold")
         self.assertEqual(
             self.control("SELECT request=acknowledged FROM upgrade_guard.traffic"), "t"
         )
         self.rejected("blocked", target=NEXT)
 
+    def test_lost_acknowledgement_cannot_open_staged_database(self):
+        seed(self.run_db)
+        self.control("ALTER ROLE writer LOGIN")
+        app = QuietFixture(self.run_db)
+
+        def invalidate(attempt, release):
+            self.assertTrue(QuietFixture.verify_release(app, attempt, release))
+            self.control("UPDATE upgrade_guard.traffic SET acknowledged=NULL")
+            return True
+
+        app.verify_release = invalidate
+        self.rejected("hold", control=self.acknowledge, app=app)
+        self.assertEqual(app.probes, [NEW])
+        self.assertEqual(
+            self.control("""SELECT j.phase,d.datconnlimit,g.request IS NOT NULL,g.acknowledged IS NULL
+                FROM upgrade_guard.attempts j JOIN pg_database d ON d.oid=j.candidate_oid
+                JOIN upgrade_guard.traffic g ON g.db=j.db"""),
+            "staged|0|t|t",
+        )
+        self.rejected("blocked", target=NEXT)
+
+    def test_lost_staging_response_is_blocked_after_restart(self):
+        def lost_response(query):
+            result = self.acknowledge(query)
+            if "SET phase='staged'" in query:
+                raise TimeoutError("rename committed but response was lost")
+            return result
+
+        seed(self.run_db)
+        self.control("ALTER ROLE writer LOGIN")
+        app = QuietFixture(self.run_db)
+        self.rejected("hold", control=lost_response, app=app)
+        self.assertEqual(app.probes, [])
+        self.run_db("pg_ctl -w -m fast -l /work/server.log restart")
+        self.rejected("blocked")
+        self.rejected("blocked", target=NEXT)
+        self.assertEqual(self.control("SELECT phase FROM upgrade_guard.attempts"), "staged")
+        self.assertEqual(
+            self.control("SELECT datconnlimit FROM pg_database WHERE datname='authentik'"),
+            "0",
+        )
+
     def test_lost_promotion_response_cannot_resume_on_replay(self):
         def lost_response(query):
-            result = self.control(query)
-            if result == "drain":
-                self.control("UPDATE upgrade_guard.traffic SET acknowledged=request")
+            result = self.acknowledge(query)
             if "UPDATE upgrade_guard.targets SET active_oid" in query:
                 raise TimeoutError("promotion committed but response was lost")
             return result
-
-        class QuietFixture(Fixture):
-            def backup(self, attempt):
-                # Keep the standalone rehearsal's progress message out of the event stream.
-                with redirect_stdout(io.StringIO()):
-                    return super().backup(attempt)
 
         seed(self.run_db)
         self.control("ALTER ROLE writer LOGIN")

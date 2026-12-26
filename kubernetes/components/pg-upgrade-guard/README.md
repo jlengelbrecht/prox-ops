@@ -10,8 +10,10 @@ use disposable PostgreSQL instances and a temporary Flux installation.
 
 Take a backup, restore it into a new database on the same PostgreSQL server,
 and migrate that copy. This tests recovery before touching the candidate schema.
-The original keeps its contents and identity during migration. On rejection
-the guard can reopen it without another restore.
+The original keeps its contents and identity during migration. Before opening
+the new database to writers, the guard checks the matching release under the
+normal database name. A confirmed rejection can return to the original without
+another restore. This recovery window ends before normal writes resume.
 
 Budget downtime for draining writers, dumping, restoring, migration, application
 checks and cutover. Budget room for both databases, their indexes, WAL and backup
@@ -45,28 +47,65 @@ never drops a database or prunes an application's existing recovery points.
   the database, protect its encryption keys, and retrieve that exact archive.
   Restore transactionally as an unprivileged owner. Verify the application data,
   grants, extensions, database settings, encryption and dependent state. The
-  candidate starts from template0 with public CONNECT revoked. The application
-  writer only receives CONNECT at successful cutover. Run migration and health
-  checks against the candidate alone. Suppress all external side effects.
+  candidate starts from template0 with public CONNECT revoked. Run migration
+  and initial health checks against the candidate alone.
+- Implement `verify_release(attempt, release)` for **both** immutable digests.
+  Check the matching code, schema and required privileges using `attempt.db`.
+  The guard grants CONNECT for staging but keeps the ordinary connection
+  limit at zero. Use a trusted, isolated verifier with bounded probes that
+  cannot leave writes or external effects. The test probes use a maintenance
+  connection with a transaction-local role change and rollback. This exercises
+  SQL privileges without testing a real application login. Never give the
+  application maintenance credentials.
 - Return explicit booleans for completed checks. Return false or raise
   `Rejected` for a known failure after all work has stopped. An invalid backup
   ID aborts the upgrade. Raise on timeout or uncertain completion. A missing
-  check result cannot authorize a switch. The final source check must return
-  true to reopen or promote. It must cover more than row counts.
+  check result cannot authorize a switch. Return true from `source_unchanged`
+  only after verifying the original contents and continuous write exclusion.
+  The guard runs this check before staging and on either side of the previous
+  release probe during fallback. A row count alone is insufficient.
+
+## Verification before reopening
+
+1. After migration, a transaction closes and renames the original. It gives
+   the candidate the stable name with a zero connection limit, then records
+   `staged`. The enrollment still identifies the original database OID.
+2. Verify the target release while traffic remains paused. A confirmed
+   rejection reverses the names in one transaction, closes the rejected
+   database and enters `fallback`. A failure before staging skips the rename.
+3. During fallback, verify the original data and previous release while
+   ordinary sessions remain blocked. Any failed or uncertain check here
+   requires review. An uncertain target check also stops without changing
+   names again.
+4. Recheck the database identities and the pause acknowledgement before
+   opening the selected database. The final transaction records promotion
+   or quarantine and removes the connection limit. The reconciler clears the
+   traffic pause only after confirming the committed outcome.
+
+The schema in [journal.sql](journal.sql) is for a fresh installation. An
+older test journal needs the new `staged` and `fallback` phases before using
+this code. Preserve existing attempts and resolve any interrupted upgrade
+before changing the guard or its schema.
 
 ## Outcomes
 
 | Journal state | Database behavior | Caller action |
 |---|---|---|
-| promoted | One transaction retains the closed original, moves the checked copy to the stable name, grants the writer access and advances the enrolled digest. | Serve only the matching release. |
-| quarantined | A known failure leaves the original available after validation. Any rejected candidate stays closed. | Retain the prior app and report failure. Block that target digest. |
+| promoted | The verified candidate becomes the active OID and enrolled digest. The original stays closed. | Serve only the matching release. |
+| quarantined | The original is back at its stable name and has passed the previous release check. Any rejected candidate stays closed. | Retain the prior app and report failure. Block that target digest. |
 | hold or unfinished phase | No automatic retry or fallback. An interrupted final transaction may have committed even if its response was lost. | Stop traffic and alert. Read the journal and inspect the actual database identities before intervening. |
 
 The journal permits one attempt per database and target digest. It rejects a
 snapshot ID previously recorded for that database. An incomplete attempt blocks **all** target digests for the database, including after process
 or server restart. A rejected target cannot be retried by restarting the job.
 Use a new, reviewed release for a corrected build. There is no automatic
-unquarantine, destructive cleanup or post-cutover rollback.
+unquarantine, destructive cleanup or rollback after reopening.
+
+If an attempt stops at `staged`, the stable name points to the candidate.
+At `fallback`, it points to the original. In both cases keep traffic paused
+and compare the two OIDs with the attempt and the enrolled release. A name
+alone cannot establish which copy is safe to serve. An error in a transaction
+can leave the last committed phase intact even when the Job reports `hold`.
 
 ## Coordinating traffic and GitOps retries
 
@@ -88,7 +127,10 @@ The SQL executor must return the trimmed scalar result as text.
    current state. Limit its access to the relevant row and acknowledgement
    column. Multiple independent workers need an additional coordination layer.
 3. The coordinator waits for the matching acknowledgement before calling
-   the guard. It clears the pause only if the request, completed attempt,
+   the guard. The guard locks and rechecks that acknowledgement when freezing,
+   staging, reverting and reopening. Direct calls to `upgrade` without a
+   pause token omit this traffic check and are for isolated tests.
+   The coordinator clears the pause only if the request, completed attempt,
    release and active database still match. The application must independently
    check that its code and schema are compatible before serving requests.
 4. Return a successful Job exit code only for `promoted` or `current`.

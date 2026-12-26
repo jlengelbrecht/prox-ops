@@ -24,8 +24,8 @@ def call(*args, data=None, timeout=45):
     ).stdout.strip()
 
 
-def kube(*args, data=None):
-    return call("kubectl", "-n", NAMESPACE, *args, data=data)
+def kube(*args, data=None, timeout=45):
+    return call("kubectl", "-n", NAMESPACE, *args, data=data, timeout=timeout)
 
 
 def resource(kind, name, spec, version="v1"):
@@ -317,6 +317,49 @@ print(r.status,r.read().decode())""",
     )
 
 
+def verify_snapshots():
+    # Read the repository independently after all Jobs, including both retries.
+    # The verifier gets no database credentials or write access to the repository.
+    spec = pod(
+        "audit",
+        ["RESTIC_PASSWORD"],
+        {
+            "tmp": {"emptyDir": {}},
+            "repository": {"persistentVolumeClaim": {"claimName": "repository", "readOnly": True}},
+        },
+        RESTIC_REPOSITORY="/repository",
+    )
+    container = spec["containers"][0]
+    for mount in container["volumeMounts"]:
+        if mount["name"] == "repository":
+            mount["readOnly"] = True
+    container["command"] = [
+        "sh",
+        "-ec",
+        (
+            "restic --no-cache --no-lock check --read-data --quiet >/dev/null && "
+            "restic --no-cache --no-lock snapshots --json"
+        ),
+    ]
+    spec["restartPolicy"] = "Never"
+    apply(resource("Pod", "audit", spec))
+    kube(
+        "wait",
+        "--for=jsonpath={.status.phase}=Succeeded",
+        "pod/audit",
+        "--timeout=120s",
+        timeout=130,
+    )
+    snapshots = json.loads(kube("logs", "audit"))
+    expected = control(
+        """SELECT replace(id::text,'-',''),backup_id FROM upgrade_guard.attempts ORDER BY id"""
+    ).splitlines()
+    actual = sorted("|".join([*s["tags"], s["id"]]) for s in snapshots)
+    if actual != expected:
+        raise RuntimeError("repository snapshots do not match attempts")
+    print(f"Read and verified all {len(actual)} Restic snapshots against the journal")
+
+
 def observe(previous, target, run, expected, paused=False):
     digest = publish(previous, target, run)
     if paused:
@@ -387,8 +430,10 @@ if __name__ == "__main__":
             ("a", "b", "repeat", "current", False, 1),
             ("b", "c", "broken", "quarantined", True, 2),
             ("b", "c", "retry", "quarantined", False, 2),
-            ("b", "d", "repaired", "promoted", True, 3),
-            ("d", "e", "full", "capacity", False, 3),
+            ("b", "f", "stage-failure", "quarantined", True, 3),
+            ("b", "f", "stage-retry", "quarantined", False, 3),
+            ("b", "d", "repaired", "promoted", True, 4),
+            ("d", "e", "full", "capacity", False, 4),
         ]:
             observe(previous, target, name, result, paused)
             counts = control(
@@ -396,15 +441,24 @@ if __name__ == "__main__":
             )
             if counts != f"{total}|{total}":
                 raise RuntimeError("unexpected number of attempts or backups")
+            if target == "f":
+                restored = control("""SELECT j.failed_phase, d.datname, d.datconnlimit,c.datallowconn
+                    FROM upgrade_guard.attempts j JOIN upgrade_guard.targets t USING(db)
+                    JOIN pg_database d ON d.oid=t.active_oid AND d.oid=j.source_oid
+                    JOIN pg_database c ON c.oid=j.candidate_oid
+                    WHERE j.target=repeat('f',64)""")
+                if restored != "staged|demo|-1|f":
+                    raise RuntimeError("stable-name failure did not restore the original database")
         metrics = request("metrics")
         for expected in [
-            "pg_guard_failures 1",
+            "pg_guard_failures 2",
             "pg_guard_holds 0",
-            "pg_guard_copies 3",
+            "pg_guard_copies 4",
             "pg_guard_paused 0",
         ]:
             if expected not in metrics:
                 raise RuntimeError("unexpected metrics")
         print(metrics)
+        verify_snapshots()
     elif sys.argv[1] == "try":
         observe(*sys.argv[2:6], paused="pause" in sys.argv)
