@@ -162,5 +162,8 @@ alerts on failed or stuck attempts, and reconciliation that honors the journal.
 Validate compatibility with any operator managing database names or grants.
 A changed database OID can affect monitoring, replication and external tools.
 Do not use this pattern for applications that write outside PostgreSQL without
-coordinated protection of that state. A failure after traffic resumes needs a
-separate recovery decision because the retained copy can already be stale.
+coordinated protection of that state. The [coordinated recovery rehearsal](../../../tests/db-dump/README.md#coordinated-recovery-of-postgresql-files-and-s3-objects)
+tests a synthetic application whose database selects a matching file directory
+and S3 prefix. The guard itself cannot switch arbitrary volumes or buckets.
+A failure after traffic resumes needs a separate recovery decision because
+the retained copy can already be stale.

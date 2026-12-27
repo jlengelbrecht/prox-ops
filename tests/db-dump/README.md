@@ -32,10 +32,11 @@ and local PostgreSQL sockets. No database connection arguments are accepted.
 
 ## Limits and production decision
 
-This is a local regression test. It does not perform a live cutover, modify a
-Helm release or exercise network storage. The fixture has a single application
-writer and a known set of business tables. Comparing their contents is a test
-oracle. It cannot establish continuous write exclusion for a real application.
+The PostgreSQL-only drill is a local regression test. It does not perform a
+live cutover, modify a Helm release or exercise network storage. The fixture
+has a single application writer and a known set of business tables. Comparing
+their contents checks this fixture. It cannot establish continuous write
+exclusion for a real application.
 The operator and migration owner remain separate from the fixture writer.
 
 Before enabling unattended recovery, require evidence that all application and
@@ -78,6 +79,61 @@ Missing results, a failed previous release check, a late write and a failed
 enrollment leave ordinary sessions blocked. The traffic tests also cover
 lost acknowledgements and lost replies after a committed rename or promotion.
 Even a retry of the active release must respect an outstanding pause.
+
+## Coordinated recovery of PostgreSQL, files and S3 objects
+
+Run the [state rehearsal](test_state.py) with Python 3.9+, PyYAML and a local
+Docker engine. Allow several minutes. The test accepts no endpoint or credential
+arguments. It reads the existing PostgreSQL and Restic pins plus the
+[MinIO](../../kubernetes/apps/siem/copilot/app/statefulset.yaml) and
+[rclone](../../kubernetes/apps/object-store/unas-sync/app/cronjob.yaml) pins.
+Docker may pull these images. The database and backup containers have no
+network access. The object store and rclone share only an isolated loopback
+interface. All four containers use disposable storage and no host mounts.
+
+```sh
+python3 -B tests/db-dump/test_state.py -v
+```
+
+The synthetic application keeps documents in PostgreSQL. One row selects
+both a file directory and an object prefix by a shared generation ID. It
+also holds the release digest and expected SHA-256 hashes. The test includes
+an empty file, a configuration file, a binary object and a nested object.
+
+1. After the single writer acknowledges the pause, collect the database dump,
+   files and objects in one Restic snapshot. Its manifest binds every member
+   to the database, attempt and two release digests. Recheck the original
+   after capture.
+2. Restore the exact snapshot by full ID into scratch space. Compare the
+   inventory and hashes with the manifest, then compare the payload with the
+   restored database. Populate a fresh directory and object prefix and change
+   the pointer in the candidate database only.
+3. Migrate and verify the candidate while traffic is paused. Switching the
+   database selects its matching files and objects. A known rejection after
+   the rename returns to the previous database and its untouched storage.
+   The test checks the writer view after restart and retries the rejected release.
+4. Remove the original PostgreSQL, file and object containers and all loose
+   backup files. Recover using the separate Restic repository and the journal
+   references held by the test process. Verify the repository, reject a mismatched
+   snapshot ID and restore each version into fresh stores. After a PostgreSQL
+   restart, prove that login remains blocked until validation completes.
+
+| Injected fault | Required outcome |
+|---|---|
+| A snapshot omits an empty file | Reject the incomplete inventory |
+| A same-size stale object has a valid archive checksum | Reject the mismatch with the database inventory |
+| The original object changes during capture | Stop before restoring the candidate |
+| A restore stops after writing one file | Keep the partial generation separate from the original |
+
+Each fault must leave writes paused, prevent migration and block retries of
+both the same and a different target after a PostgreSQL restart.
+
+This test uses a single synchronous writer, small in-memory payloads and a
+fixed inventory. The application understands generation IDs. A real consumer
+would need to prevent writes to published generations, protect the recovery
+catalog and keys outside the failed system, validate permissions and metadata,
+and test its own backup destination. The test does not preserve filesystem
+ACLs, object versions or bucket policies. It makes no change to live workloads.
 
 ## Disposable Flux rehearsal
 
