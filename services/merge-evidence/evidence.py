@@ -317,7 +317,7 @@ def crds(kube, group):
     names = [n for n in (at(o, "metadata", "name") for o in rows(listed, "items"))
              if isinstance(n, str) and GROUP.fullmatch(n) and n.partition(".")[2] == group]
     found = [kube.get(HOME, f"{base}/{name}") for name in names[:60]]
-    return {"crds": _listed(found, len(names) > 60, _crd)}
+    return {"crds": _listed(found, len(names) > 60 or bool(at(listed, "metadata", "continue")), _crd)}
 
 
 # question: (function, {parameter: (pattern, required)})

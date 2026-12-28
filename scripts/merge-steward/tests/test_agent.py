@@ -130,6 +130,11 @@ def test_long_results_are_paged_and_the_total_is_bounded(lookups):
     assert "budget is used up" in lookups.run("read_file", {"path": "big.txt"})
 
 
+def test_every_lookup_that_can_be_long_can_be_continued():
+    short = {"search_repo", "list_releases"}  # these are cut by count and say so
+    assert {name for name, schema in agent.LOOKUPS.items() if "offset" not in schema["properties"]} == short
+
+
 def test_upstream_files_and_folders(lookups):
     lookups.gh.routes["o/r/contents/CHANGELOG.md?ref=v1"] = {"encoding": "base64", "content": base64.b64encode(b"log").decode()}
     lookups.gh.routes["o/r/contents/?ref=v1"] = [{"name": "charts", "type": "dir"}, {"name": "README.md", "type": "file"}]
