@@ -120,6 +120,12 @@ def test_answers_carry_the_facts_and_nothing_planted(kube):
     assert answers["cluster"][1]["nodes"][0]["kubelet"] == "v1.36.1"
 
 
+def test_a_crd_list_with_more_pages_says_it_was_cut(kube):
+    inner = kube.fetch
+    kube.fetch = lambda request, context, limit: {**inner(request, context, limit), "metadata": {"continue": "x", "name": "a.example.io"}}
+    assert evidence.ask(kube, "/v1/crds?group=example.io")[1]["crds"][-1] == {"note": "the list was cut short"}
+
+
 def test_each_namespace_is_read_with_its_own_token(kube):
     evidence.ask(kube, "/v1/workloads?namespace=media&name=app")
     evidence.ask(kube, "/v1/cluster")
