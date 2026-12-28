@@ -301,7 +301,7 @@ def test_the_most_sensitive_namespaces_stay_closed():
     spec = docs("kubernetes/apps/openbao/gate-reader/app/resourceset.yaml")[0]["spec"]
     open_to = {i["namespace"] for i in spec["inputs"]}
     assert not {"openbao", "access", "identity-system", "hsm-system", "rook-ceph", "github-actions"} & open_to
-    assert {"kube-system", "network", "security", evidence.HOME} <= open_to
+    assert {"kube-system", "network", "security", "siem", evidence.HOME} <= open_to
 
 
 def test_the_pod_holds_no_cluster_credential_and_takes_calls_from_the_steward_runner_only():

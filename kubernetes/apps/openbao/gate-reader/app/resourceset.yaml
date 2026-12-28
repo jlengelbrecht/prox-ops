@@ -8,6 +8,7 @@
 # and github-actions. Think before adding one of these. kube-system, network,
 # security, cert-manager and external-secrets are here because the agent
 # decides on updates of Cilium, Envoy, Authentik and those operators.
+# siem is here so it can judge updates of the images used there.
 #
 # steward is here for the cluster-wide objects in gate-reader-cluster (rbac.yaml).
 #
@@ -42,6 +43,7 @@ spec:
     - namespace: notes
     - namespace: observability
     - namespace: security
+    - namespace: siem
     - namespace: steward
     - namespace: system-upgrade
     - namespace: tools
