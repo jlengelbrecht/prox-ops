@@ -5,7 +5,6 @@ run, comment). --dry-run prints the verdict and writes nothing.
 """
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -28,18 +27,21 @@ from classify import HOLD, NEEDS, OUT_OF_SCOPE, PASS, Stage
 from ghapi import GitHub, GitHubError
 
 POLICY = Path(__file__).with_name("policy.yaml")
-# kind: Job, quoted or not, with or without a trailing comment, at any indent (a list item too).
-_JOB_KIND = re.compile(r"""^[ \t]*(?:-[ \t]+)?kind:[ \t]*(["']?)Job\1[ \t]*(?:#.*)?$""", re.MULTILINE)
 _APPROVAL = re.compile(r"^<!-- merge-steward-approval login=(?P<login>[A-Za-z0-9-]+) event=(?P<event>[0-9]+) "
                        r"fp=(?P<fp>[0-9a-f]{64}) -->$", re.MULTILINE)
-# The render result, kept in the app-written check run so later events can reuse it.
-_RENDER = re.compile(r"^<!-- merge-steward-render sha=(?P<sha>[0-9a-f]{40}) verdict=(?P<verdict>pass|hold|needs-human) "
+# The render result, kept in the app-written check run so later events can reuse it. Raise
+# RENDER_RULES when render.py gets stricter: a result from older rules is then not reused.
+RENDER_RULES = 2
+_RENDER = re.compile(rf"^<!-- merge-steward-render rules={RENDER_RULES} "
+                     r"sha=(?P<sha>[0-9a-f]{40}) verdict=(?P<verdict>pass|hold|needs-human) "
                      r"reason=(?P<reason>[^\n]*?) -->$", re.MULTILINE)
 RENDER_WAITING = "render not evaluated yet"
 # Activity entries that put a commit on a branch.
 PUSH_TYPES = ("push", "force_push", "branch_creation")
 # The advisory job has 10 minutes in all, so it waits less for the rate limit than evaluate does.
 ADVISORY_RETRY_BUDGET = 100
+# How many PRs with a failed AI review one hourly sweep starts again.
+RETRIES_PER_SWEEP = 5
 # The reason of the pending check a run leaves when GitHub would not let it read the PR. Sweeps
 # look for it, so a head that was held for this reason is evaluated again.
 RATE_LIMITED = "GitHub rate limit reached; the next run evaluates this commit again"
@@ -47,23 +49,6 @@ RATE_LIMITED = "GitHub rate limit reached; the next run evaluates this commit ag
 
 class Superseded(Exception):
     """The PR head moved while this run waited; a newer run owns the verdict."""
-
-
-def job_manifests(gh, files, sha):
-    """Changed YAML files at the head commit that declare kind: Job (immutable pod template).
-
-    A manifest the API will not return inline (over 1 MB) counts as a hit: fail closed.
-    """
-    hits = []
-    for f in files:
-        path = f["filename"]
-        if f["status"] != "removed" and path.startswith("kubernetes/") and path.endswith((".yaml", ".yml")):
-            raw = gh.get(f"contents/{quote(path)}?ref={sha}")
-            if raw.get("encoding") != "base64" or not raw.get("content"):
-                hits.append(path)
-            elif _JOB_KIND.search(base64.b64decode(raw["content"]).decode("utf-8", "replace")):
-                hits.append(path)
-    return hits
 
 
 def fingerprint(files):
@@ -109,17 +94,17 @@ def recorded_render(gh, sha, policy):
 
 
 def render_record(sha, stage):
-    return f"<!-- merge-steward-render sha={sha} verdict={stage.verdict} reason={fold.clean(stage.reason)} -->"
+    return f"<!-- merge-steward-render rules={RENDER_RULES} sha={sha} verdict={stage.verdict} reason={fold.clean(stage.reason)} -->"
 
 
-def render_stage(gh, pr, policy, render_dir, age_minutes):
+def render_stage(gh, pr, paths, policy, render_dir, age_minutes):
     """From this run's render artifact (PR events), else from the recorded result.
 
     No evidence yet is hold until the checks deadline, then needs-human.
     """
     sha = pr["head"]["sha"]
-    exceptions = policy["release_exceptions"]
-    stage = render.from_artifact(render_dir, sha, exceptions) if render_dir else recorded_render(gh, sha, policy)
+    stage = (render.from_artifact(render_dir, sha, **render.rules(policy, paths)) if render_dir
+             else recorded_render(gh, sha, policy))
     if stage is not None:
         return stage
     if age_minutes > policy["required_checks_deadline_minutes"]:
@@ -253,18 +238,11 @@ def stages_for(gh, pr, files, policy, wait_seconds, render_dir=None):
         return stages + [Stage("policy", NEEDS, "PR is too large to read in full")]
     stages.append(commit_stage(gh, pr, files, policy, head_age_minutes(commits, pr)))
     paths = [f["filename"] for f in files] + [f["previous_filename"] for f in files if f.get("previous_filename")]
-    jobs = job_manifests(gh, files, sha)
-
-    def classify_update(rendered):
-        return classify.policy_stage(pr, paths, jobs, policy, details=files,
-                                     proof=rendered.reason if rendered.verdict == PASS else None,
-                                     awaiting_render=rendered.verdict == HOLD)
-
+    decision = classify.policy_stage(pr, paths, policy, details=files)
     # Only this workflow's artifact is immutable. A refresh must read the app's
     # latest render *after* polling CI, since a same-head rerender may supersede it.
-    rendered = (render_stage(gh, pr, policy, render_dir, head_age_minutes(commits, pr))
+    rendered = (render_stage(gh, pr, paths, policy, render_dir, head_age_minutes(commits, pr))
                 if render_dir else Stage("render", HOLD, RENDER_WAITING))
-    decision = classify_update(rendered)
     # A hard block cannot be cleared by polling CI. Event-only refreshes can also
     # leave pending checks to the PR run, subsequent events and the hourly sweep.
     blocked = any(s.verdict == NEEDS for s in [*stages, decision, rendered])
@@ -284,8 +262,7 @@ def stages_for(gh, pr, files, policy, wait_seconds, render_dir=None):
         if gh.get(f"pulls/{number}")["head"]["sha"] != sha:
             raise Superseded()
     if not render_dir:
-        rendered = render_stage(gh, pr, policy, None, head_age_minutes(commits, pr))
-        decision = classify_update(rendered)
+        rendered = render_stage(gh, pr, paths, policy, None, head_age_minutes(commits, pr))
     return [*stages, decision, stage, rendered]
 
 
@@ -460,12 +437,35 @@ def sweep_candidates(gh, policy, missing_only):
     return found
 
 
+def retry_reviews(gh, policy, now=None, dry_run=False):
+    """Start a new evaluation for open Renovate PRs whose AI review was unavailable.
+
+    A failed review otherwise stays the answer for its commit, so one model outage would leave
+    every PR it touched blocked for good. A few per sweep, taken in turn, so that a PR whose
+    review always fails cannot hold up the others and an outage costs only a few failed calls.
+    """
+    waiting = sorted(p["number"] for p in gh.paginate("pulls?state=open")
+                     if (p.get("user") or {}).get("login") in policy["authors"]
+                     and review.UNAVAILABLE_LABEL in {l["name"] for l in p.get("labels") or []})
+    if not waiting:
+        return []
+    start = int((time.time() if now is None else now) // 3600) * RETRIES_PER_SWEEP % len(waiting)
+    turn = (waiting[start:] + waiting[:start])[:RETRIES_PER_SWEEP]
+    for number in () if dry_run else turn:
+        gh.post("actions/workflows/merge-steward.yaml/dispatches",
+                {"ref": policy["base_branch"], "inputs": {"pr": str(number), "dry_run": "false"}})
+    print(json.dumps({"review_unavailable": len(waiting), "would_retry" if dry_run else "retried": turn}))
+    return turn
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--pr", type=int)
     target.add_argument("--sha")
     target.add_argument("--sweep", action="store_true")
+    target.add_argument("--retry-reviews", action="store_true",
+                        help="start a new evaluation for a few PRs whose AI review was unavailable")
     parser.add_argument("--wait", type=int, default=0, help="seconds to wait for running checks")
     parser.add_argument("--labeled-sha", help="head commit when the override label was applied")
     parser.add_argument("--event-sha", help="head commit of the triggering PR event; skip the PR if it moved")
@@ -479,6 +479,9 @@ def main(argv=None):
 
     policy = classify.load_policy(POLICY)
     repo = os.environ["GITHUB_REPOSITORY"]
+    if args.retry_reviews:  # workflow token only: it starts runs and writes nothing to a PR
+        retry_reviews(GitHub(os.environ["GITHUB_TOKEN"], repo), policy, dry_run=args.dry_run)
+        return 0
     budget = ADVISORY_RETRY_BUDGET if args.advisory_only else ghapi.DEFAULT_BUDGET
     workflow_gh = GitHub(os.environ["GITHUB_TOKEN"], repo, retry_budget=budget)
     app_token = os.environ.get("STEWARD_APP_TOKEN", "")

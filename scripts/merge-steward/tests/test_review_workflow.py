@@ -189,6 +189,16 @@ def test_the_reuse_check_holds_no_secret_and_only_a_failure_free_output_skips_th
     assert "!cancelled()" in review["if"] and "needs.review-gate.outputs.reuse != 'true'" in review["if"]
 
 
+def test_the_retry_job_can_only_start_runs():
+    job = STEWARD["retry-reviews"]
+    assert job["runs-on"] == "ubuntu-latest" and "environment" not in job and "secrets." not in yaml.safe_dump(job)
+    assert job["permissions"] == {"contents": "read", "pull-requests": "read", "actions": "write"}
+    assert "github.event_name == 'schedule'" in job["if"] and "vars.MERGE_STEWARD_AI == 'true'" in job["if"]
+    checkout = next(s for s in job["steps"] if "actions/checkout" in s.get("uses", ""))
+    assert "default_branch" in checkout["with"]["ref"] and checkout["with"]["persist-credentials"] is False
+    assert all("${{ inputs" not in s.get("run", "") and "github.event.pull" not in s.get("run", "") for s in job["steps"])
+
+
 def test_review_jobs_are_ignored_by_the_checks_stage():
     names = {j["name"] for k, j in STEWARD.items() if k in REVIEW_JOBS + ("advisory-publish", "review-gate")}
     assert names <= set(POLICY["ignore_checks"])

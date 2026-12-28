@@ -1,7 +1,7 @@
 """Narrow evidence for isolated kube-system patch releases.
 
-Both the GitHub file diff and the trusted render must identify the same release.
-A generic green render, even from the steward app, is insufficient.
+The render must show exactly one release moving one patch forward. The file diff is checked
+by classify.version_only, because kube-system is a guarded path.
 """
 
 import re
@@ -23,25 +23,6 @@ def forward_patch(old, new):
 
 def evidence(name, old, new):
     return f"verified kube-system patch {name} {old} to {new}"
-
-
-def expected(files, packages):
-    if len(files) != 1 or len(packages) != 1 or packages[0]["update"] != "patch":
-        return None
-    file = files[0]
-    if (file.get("status") != "modified" or file.get("previous_filename")
-            or file.get("additions") != 1 or file.get("deletions") != 1):
-        return None
-    edits = [line for line in (file.get("patch") or "").splitlines() if line.startswith(("+", "-"))]
-    if len(edits) != 2 or not edits[0].startswith("-    tag: ") or not edits[1].startswith("+    tag: "):
-        return None
-    old, new = edits[0].removeprefix("-    tag: "), edits[1].removeprefix("+    tag: ")
-    if forward_patch(old, new):
-        for name, (package, _) in CHARTS.items():
-            if (file["filename"] == f"kubernetes/apps/kube-system/{name}/app/ocirepository.yaml"
-                    and packages[0]["name"] == package):
-                return evidence(name, old, new)
-    return None
 
 
 def verified(objects, changes):

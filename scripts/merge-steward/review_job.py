@@ -30,13 +30,13 @@ ADVISORY_NOTE = ("note: this PR is not a dependency update. A 'flagged' line nam
                  "(added or removed object, RBAC, network policy, Job template...) to weigh, not a defect.")
 
 
-def render_lines(gh, sha, render_dir, policy, advisory=False):
+def render_lines(gh, sha, render_dir, policy, advisory=False, files=()):
     """Classifier output: this run's artifact, else the record from an earlier evaluation.
 
     An artifact for another commit, or none at all, gives no lines. A render that was skipped
     because the PR does not touch the cluster says so, so the model does not guess.
     """
-    lines = [_plain(line) for line in _render_lines(gh, sha, render_dir, policy)]
+    lines = [_plain(line) for line in _render_lines(gh, sha, render_dir, policy, files)]
     return ([ADVISORY_NOTE] + lines if lines and advisory and lines != [NO_RENDER] else lines)
 
 
@@ -51,8 +51,8 @@ def _plain(line):
     return " ".join(_UNPLAIN.sub("?", str(line)).split())[:200]
 
 
-def _render_lines(gh, sha, render_dir, policy):
-    exceptions = policy["release_exceptions"]
+def _render_lines(gh, sha, render_dir, policy, files):
+    rules = render.rules(policy, files)
     if render_dir:
         found = Path(render_dir) / "changes.json"
         if found.is_file() and found.stat().st_size > MAX_RENDER_BYTES:
@@ -63,11 +63,11 @@ def _render_lines(gh, sha, render_dir, policy):
             meta = {}
         if isinstance(meta, dict) and meta.get("head_sha") == sha and meta.get("skipped") is True:
             return [NO_RENDER]
-    stage = render.from_artifact(render_dir, sha, exceptions) if render_dir else steward.recorded_render(gh, sha, policy)
+    stage = render.from_artifact(render_dir, sha, **rules) if render_dir else steward.recorded_render(gh, sha, policy)
     if stage is None:
         return []
     return [f"verdict: {stage.verdict}", f"reason: {stage.reason}"] + (
-        render.object_lines(render_dir, exceptions) if render_dir else [])
+        render.object_lines(render_dir, **rules) if render_dir else [])
 
 
 def upstream_notes(gh, pr, policy):
@@ -113,7 +113,9 @@ def prepare(gh, args, policy):
     if run:
         evidence = out / review.EVIDENCE_FILE
         text = evidence.read_text(errors="replace") if evidence.is_file() else ""
-        lines = render_lines(gh, sha, args.render_dir, policy, review.mode(pr, policy) == review.ADVISORY)
+        advisory = review.mode(pr, policy) == review.ADVISORY
+        files = [] if advisory else [f["filename"] for f in gh.paginate(f"pulls/{args.pr}/files")]
+        lines = render_lines(gh, sha, args.render_dir, policy, advisory, files)
         upstream = upstream_notes(gh, pr, policy)
         (out / review.CONTEXT_FILE).write_text(review.context(pr, lines, text, policy, upstream))
         print(json.dumps({"context": review.context_stats(pr, lines, text, upstream)}))

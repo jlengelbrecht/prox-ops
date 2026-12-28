@@ -1,6 +1,5 @@
 """End-to-end evaluation against an in-memory GitHub."""
 
-import base64
 import json
 import re
 from pathlib import Path
@@ -27,9 +26,9 @@ COMMITTED_AT = "2026-11-04T11:00:00Z"
 # Every check the policy requires, green, from the expected app.
 REQUIRED = [{"name": c["name"], "app": {"id": c["app_id"]}, "status": "completed", "conclusion": "success"}
             for c in POLICY["required_checks"]]
-def recorded(verdict="pass", reason="1 Deployment", app=5615799, sha=SHA, run_id=10):
+def recorded(verdict="pass", reason="1 Deployment", app=5615799, sha=SHA, run_id=10, rules="rules=2 "):
     """An earlier merge-steward check run carrying a render record."""
-    text = f"<!-- merge-steward-render sha={sha} verdict={verdict} reason={reason} -->"
+    text = f"<!-- merge-steward-render {rules}sha={sha} verdict={verdict} reason={reason} -->"
     return {"id": run_id, "name": "merge-steward", "app": {"id": app}, "status": "completed",
             "conclusion": "failure", "output": {"text": text}}
 
@@ -97,7 +96,7 @@ OWN_PUSHES = [push(SHA)]
 PERSON_ON_TOP = [push(SHA, "owner", "push", "2026-11-04T11:30:00Z"), push(EARLIER)]
 
 
-def routes(pr, runs=None, statuses=None, timeline=None, permission="admin", content="kind: Deployment\n",
+def routes(pr, runs=None, statuses=None, timeline=None, permission="admin",
            files=None, comments=None, commits=None, activity=None, renovate_files=None, line_comments=None):
     return {
         "pulls/7": pr,
@@ -107,7 +106,6 @@ def routes(pr, runs=None, statuses=None, timeline=None, permission="admin", cont
         "activity": OWN_PUSHES if activity is None else activity,
         f"commits/{SHA}/pulls": [],
         "pulls/7/files": files or FILES,
-        "contents/": {"encoding": "base64", "content": base64.b64encode(content.encode()).decode()},
         f"commits/{SHA}/check-runs": {"check_runs": runs if runs is not None else REQUIRED + [recorded()]},
         f"commits/{SHA}/status": {"statuses": statuses or []},
         "issues/7/timeline": timeline if timeline is not None else [COMMIT_EVENT],
@@ -149,7 +147,7 @@ def test_major_posts_failure_with_reason():
 
 def test_same_repo_pr_by_someone_else_is_out_of_scope_and_judged_on_nothing():
     pr = renovate_pr("major", login="someone")
-    broken = routes(pr, runs=[{"name": "verify", "status": "completed", "conclusion": "failure"}], content="kind: Job\n")
+    broken = routes(pr, runs=[{"name": "verify", "status": "completed", "conclusion": "failure"}])
     gh, app = FakeGitHub(broken), FakeGitHub({})
     assert steward.evaluate(gh, app, pr, POLICY, 1200, False) == "pass"
     check = app.writes[0][2]
@@ -362,14 +360,11 @@ def test_failing_verify_is_failure():
     assert check["conclusion"] == "failure" and "verify" in check["output"]["title"]
 
 
-def test_job_manifest_and_unreadable_manifest_are_failures():
-    assert "Job manifest" in run(renovate_pr(), content="kind: Job\n")[1]["output"]["title"]
-    assert "Job manifest" in run(renovate_pr(), content="")[1]["output"]["title"]
-
-
 def test_rename_out_of_a_protected_path_is_caught():
-    moved = [dict(FILES[0], status="renamed", previous_filename=".github/workflows/x.yaml")]
+    moved = [dict(FILES[0], status="renamed", previous_filename="talos/talenv.yaml")]
     assert "protected path" in run(renovate_pr(), files=moved)[1]["output"]["title"]
+    moved = [dict(FILES[0], status="renamed", previous_filename=".github/workflows/x.yaml")]
+    assert "guarded path" in run(renovate_pr(), files=moved)[1]["output"]["title"]
 
 
 def test_truncated_pr_is_failure():
@@ -574,13 +569,24 @@ def test_empty_check_set_never_passes():
     assert run(renovate_pr(), runs=[recorded()])[0] == "hold"
 
 
-@pytest.mark.parametrize("text", ["kind: Job\n", 'kind: "Job"\n', "kind: 'Job'  # one-off\n", "  - kind: Job\n"])
-def test_job_kind_variants_are_caught(text):
-    assert "Job manifest" in run(renovate_pr(), content=text)[1]["output"]["title"]
+def test_unavailable_reviews_are_retried_in_turn(capsys):
+    def listed(number, login="renovate[bot]", labels=("steward/llm-unavailable",)):
+        return {"number": number, "user": {"login": login}, "labels": [{"name": n} for n in labels]}
 
-
-def test_cronjob_is_not_a_job_manifest():
-    assert run(renovate_pr(), content="kind: CronJob\n")[0] == "pass"
+    prs = [listed(n) for n in range(1, 8)] + [listed(20, "someone"), listed(21, labels=("steward/needs-human",))]
+    seen = []
+    for hour in range(3):
+        gh = FakeGitHub({"pulls": prs})
+        turn = steward.retry_reviews(gh, POLICY, now=hour * 3600)
+        assert len(turn) == steward.RETRIES_PER_SWEEP == len(gh.writes)
+        assert gh.writes[0] == ("POST", "actions/workflows/merge-steward.yaml/dispatches",
+                                {"ref": "main", "inputs": {"pr": str(turn[0]), "dry_run": "false"}})
+        seen += turn
+    assert set(seen) == set(range(1, 8))  # every one gets a turn, and nothing else is started
+    gh = FakeGitHub({"pulls": prs})
+    assert steward.retry_reviews(gh, POLICY, now=0, dry_run=True) and gh.writes == []
+    gh = FakeGitHub({"pulls": prs[7:]})
+    assert steward.retry_reviews(gh, POLICY, now=0) == [] and gh.writes == []
 
 
 def fake_env(monkeypatch, gh):
@@ -616,7 +622,8 @@ def test_render_flags_reach_the_verdict():
 
 
 def test_render_record_from_another_app_or_commit_is_ignored(monkeypatch):
-    for other in (recorded(app=15368), recorded(sha="d" * 40)):
+    # Another app, another commit, and results from older render rules.
+    for other in (recorded(app=15368), recorded(sha="d" * 40), recorded(rules=""), recorded(rules="rules=1 ")):
         verdict, check, _ = run(renovate_pr(), runs=REQUIRED + [other])
         assert verdict is None and check is None  # nothing published while the PR run is pending
 
@@ -646,7 +653,7 @@ def run_with_artifact(directory, runs=None):
 
 def test_pull_request_run_classifies_the_artifact_and_records_it(tmp_path):
     verdict, check = run_with_artifact(artifact(tmp_path))
-    assert verdict == "pass" and f"merge-steward-render sha={SHA} verdict=pass" in check["output"]["text"]
+    assert verdict == "pass" and f"merge-steward-render rules=2 sha={SHA} verdict=pass" in check["output"]["text"]
 
 
 def test_artifact_failures_are_needs_human(tmp_path):

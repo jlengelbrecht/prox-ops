@@ -82,7 +82,8 @@
     // Placed FIRST so the specific Tier-2 soak refinements below (e.g. gluetun 5d,
     // critical-infra 5d, github-actions 1d) and the Tier-3/Tier-4 force-manual
     // rules both override it where needed. ALL major updates always remain manual.
-    // Digests stay opt-in (Tier 1 above).
+    // Digests merge by default only under a version tag, where a new digest is a rebuild of
+    // the same release. Under a moving tag (latest, main) it can be any change: opt in above.
     // ═══════════════════════════════════════════════════════════════════════════
     {
       "description": "Default: auto-merge patch updates after a 3-day soak (non-critical packages; later tiers override)",
@@ -97,6 +98,15 @@
       "automerge": true,
       "automergeType": "pr",
       "minimumReleaseAge": "5 days"
+    },
+    {
+      "description": "Default: auto-merge rebuilt images under a version tag after CI (later tiers override)",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "matchCurrentValue": "/^v?\\d+\\.\\d+/",
+      "automerge": true,
+      "automergeType": "pr",
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "Global safety net: ALL major updates require manual review",
@@ -276,12 +286,12 @@
       "matchPackageNames": ["/^ghcr\\.io\\/lumose-health\\/.+/"]
     },
     {
-      "description": "Auto-merge GitHub Actions patch and minor updates (1 day wait; SHA-pinned by helpers:pinGitHubActionDigests)",
+      "description": "Auto-merge GitHub Actions patch and minor updates (3 day wait, so a hijacked release is likely caught first; SHA-pinned by helpers:pinGitHubActionDigests)",
       "matchManagers": ["github-actions"],
       "automerge": true,
       "automergeType": "pr",
       "matchUpdateTypes": ["patch", "minor"],
-      "minimumReleaseAge": "1 day"
+      "minimumReleaseAge": "3 days"
     },
     {
       "description": "Auto-merge CLI tools patch and minor updates (1 day wait; mise-managed, no cluster impact until used)",
@@ -538,17 +548,24 @@
       ]
     },
     {
-      "description": "FULLY MANUAL minor/major: stateful data layer (Postgres, Valkey/Redis, MariaDB) — minor bumps can trigger restarts/migrations that need a maintenance window. Patch still auto-merges via the default soak.",
+      "description": "MANUAL minor/major/digest: stateful data layer (Postgres, Valkey/Redis, MariaDB, MySQL) — these can trigger restarts/migrations that need a maintenance window. Patch still auto-merges via the default soak.",
       "matchDatasources": ["docker", "helm"],
       "automerge": false,
-      "matchUpdateTypes": ["minor", "major"],
+      "matchUpdateTypes": ["minor", "major", "digest", "pinDigest"],
       "matchPackageNames": [
         "/postgresql/",
         "/postgres/",
         "/valkey/",
         "/redis/",
-        "/mariadb/"
+        "/mariadb/",
+        "/mysql/"
       ]
+    },
+    {
+      "description": "FULLY MANUAL: obsidian-mcp image until its build pipeline is fixed (#1812)",
+      "matchDatasources": ["docker"],
+      "automerge": false,
+      "matchPackageNames": ["ghcr.io/jlengelbrecht/obsidian-mcp"]
     },
 
     // ═══════════════════════════════════════════════════════════════════════════

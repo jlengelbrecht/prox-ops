@@ -7,7 +7,7 @@ import pytest
 
 import chart_patch
 import render
-from classify import HOLD, NEEDS, PASS, load_policy, policy_stage
+from classify import NEEDS, PASS, load_policy, policy_stage
 from test_classify import make_pr, table
 from test_render import pod, verdict
 
@@ -39,29 +39,20 @@ def controller(name="reloader"):
 
 
 @pytest.mark.parametrize("name", ["reloader", "snapshot-controller"])
-def test_controller_requires_both_diff_and_exact_render_proof(name):
+def test_controller_patch_passes_both_the_diff_and_the_render(name):
     pr, file, objects = controller(name)
-    result = render.classify(objects)[0]
-    assert result.verdict == PASS
+    assert render.classify(objects, strict=True)[0].verdict == PASS
     paths = [file["filename"]]
 
-    def check(detail, proof=result.reason):
-        return policy_stage(pr, paths, [], POLICY, details=[detail], proof=proof).verdict
+    def check(detail, names=paths):
+        return policy_stage(pr, names, POLICY, details=[detail]).verdict
 
     assert check(file) == PASS
-    assert policy_stage(pr, paths, [], POLICY, details=[file], awaiting_render=True).verdict == HOLD
-    extra = dict(POLICY, protected_paths=POLICY["protected_paths"] + paths)
-    assert policy_stage(pr, paths, [], extra, details=[file], proof=result.reason).verdict == NEEDS
-    for proof in (None, "no rendered changes", result.reason.replace("2.2.21", "2.2.22")):
-        assert check(file, proof) == NEEDS
     for other in (dict(file, patch=None), dict(file, previous_filename="other"), dict(file, additions=2),
-                  dict(file, status="added"), dict(file, patch=file["patch"].replace("2.2.21", "2.3.0"))):
+                  dict(file, status="added"), dict(file, patch=file["patch"] + "\n+    debug: true")):
         assert check(other) == NEEDS
-    assert policy_stage(pr, paths + ["other"], [], POLICY, details=[file], proof=result.reason).verdict == NEEDS
-    assert policy_stage(pr, paths, [], extra, details=[file], awaiting_render=True).verdict == NEEDS
-    assert policy_stage(pr, paths, paths, POLICY, details=[file], awaiting_render=True).verdict == NEEDS
+    assert check(file, paths + ["kubernetes/apps/kube-system/other.yaml"]) == NEEDS
     pr["labels"].append({"name": "breaking"})
-    assert policy_stage(pr, paths, [], POLICY, details=[file], awaiting_render=True).verdict == NEEDS
     assert check(file) == NEEDS
 
 
@@ -72,7 +63,7 @@ def test_forward_patch_is_strict(old, new):
 
 
 def test_chart_labels_do_not_mask_other_changes():
-    pr, file, changes = controller()
+    _, _, changes = controller()
     for edit in ("rbac", "repository", "minor", "ambiguous", "label", "missing", "release", "extra"):
         data = deepcopy(changes)
         source, deploy, role = data
@@ -92,26 +83,96 @@ def test_chart_labels_do_not_mask_other_changes():
             role["release"] = ["other", "reloader"]
         else:
             data.append(pair("ConfigMap", "kube-system", "other", {"data": {"a": "1"}}, {"data": {"a": "2"}}))
-        result = render.classify(data)[0]
-        proof = result.reason if result.verdict == PASS else None
-        assert policy_stage(pr, [file["filename"]], [], POLICY, details=[file], proof=proof).verdict == NEEDS, edit
+        assert render.classify(data, strict=True)[0].verdict == NEEDS, edit
 
 
 def cron(image):
     return {"spec": {"jobTemplate": {"spec": pod(image)["spec"]}}}
 
 
-def test_scheduled_utility_patch_is_image_only():
-    old, new = "alpine/k8s:1.37.2", "alpine/k8s:1.37.4"
-    a, b = "@sha256:" + "a" * 64, "@sha256:" + "b" * 64
-    assert verdict("CronJob", cron(old), cron(new)).verdict == PASS
-    assert verdict("CronJob", cron(old + a), cron(new + b)).verdict == PASS
-    for image in (new, new + a, new + "@sha256:bad", "other:1.37.4" + b, "alpine/k8s:1.38.0" + b):
+def test_scheduled_image_follows_the_workload_rules():
+    old, a, b = "alpine/k8s:1.37.4", "@sha256:" + "a" * 64, "@sha256:" + "b" * 64
+    for image in ("alpine/k8s:1.37.5" + b, "alpine/k8s:1.38.0" + b, old + b):
+        assert verdict("CronJob", cron(old + a), cron(image)).verdict == PASS
+    for image in ("alpine/k8s:1.38.0", "other:1.37.5" + b, "alpine/k8s:2.0.0" + b, "alpine/k8s:latest" + b):
         assert verdict("CronJob", cron(old + a), cron(image)).verdict == NEEDS
-    changed = cron(new)
+    changed = cron("alpine/k8s:1.38.0")
     changed["spec"]["schedule"] = "@hourly"
     assert verdict("CronJob", cron(old), changed).verdict == NEEDS
-    assert verdict("Job", pod(old), pod(new)).verdict == NEEDS
+    assert verdict("Job", pod(old), pod("alpine/k8s:1.38.0")).verdict == NEEDS
+
+
+def hook(kind, name, image, annotation="pre-install, pre-upgrade", **spec):
+    body = pod(image)["spec"] if kind == "Job" else pod(image)["spec"]["template"]["spec"]
+    return {"metadata": {"namespace": "network", "name": name, "annotations": {"helm.sh/hook": annotation} if annotation else {}},
+            "spec": dict(body, **spec)}
+
+
+def test_only_a_named_helm_hook_can_change_its_image():
+    hooks = POLICY["replaceable_hooks"]
+    name, old, new = "envoy-gateway-gateway-helm-certgen", "envoyproxy/gateway:v1.9.3", "envoyproxy/gateway:v1.9.5"
+
+    def check(before, after, kind="Job", allowed=hooks):
+        return render.classify([pair(kind, "network", name, before, after)], hooks=allowed, strict=True)[0].verdict
+
+    assert check(hook("Job", name, old), hook("Job", name, new)) == PASS
+    assert check(hook("Job", name, old), hook("Job", name, new), allowed=()) == NEEDS
+    assert check(hook("Job", name, old, None), hook("Job", name, new, None)) == NEEDS  # not a hook: immutable
+    assert check(hook("Job", "db-migrate", old), hook("Job", "db-migrate", new)) == NEEDS
+    assert check(hook("Pod", name, old), hook("Pod", name, new), kind="Pod") == NEEDS  # named as a Job
+    assert check(hook("Job", name, old), hook("Job", name, "envoyproxy/gateway:v2.0.0")) == NEEDS
+    assert check(hook("Job", name, old), hook("Job", name, new, backoffLimit=9)) == NEEDS
+
+
+def test_guarded_paths_flag_configuration_a_chart_changed():
+    def check(before, after, strict):
+        return render.classify([pair("ConfigMap", "network", "c", {"data": {"a": before}}, {"data": {"a": after}})],
+                               strict=strict)[0].verdict
+
+    text = "kind: EnvoyGateway\nshutdown:\n  image: envoyproxy/gateway:{}\nlevel: {}"
+    assert check(text.format("v1.9.3", "info"), text.format("v1.9.5", "info"), True) == PASS
+    for after in (text.format("v1.9.5", "debug"), text.format("v2.0.0", "info"), text.format("v1.9.5", "info") + "\nx: 1"):
+        assert check(text.format("v1.9.3", "info"), after, True) == NEEDS
+        assert check(text.format("v1.9.3", "info"), after, False) == PASS
+
+
+def test_runner_image_patch_passes_with_its_values_hash():
+    def runner(tag, digit, **spec):
+        doc = pod("ghcr.io/actions/actions-runner:" + tag)
+        doc["metadata"] = {"annotations": {"actions.github.com/values-hash": digit * 63}}
+        doc["spec"].update(spec)
+        return doc
+
+    old = runner("2.339.0", "a", maxRunners=1)
+    assert verdict("AutoscalingRunnerSet", old, runner("2.339.1", "b", maxRunners=1)).verdict == PASS
+    assert verdict("AutoscalingRunnerSet", old, runner("2.339.1", "b", maxRunners=9)).verdict == NEEDS
+    assert verdict("AutoscalingRunnerSet", old, runner("3.0.0", "b", maxRunners=1)).verdict == NEEDS
+
+    def template(tag, extra=""):
+        return {"spec": {"resourcesTemplate": f"<<- range >>\n  - image: ghcr.io/actions/actions-runner:{tag}\n{extra}"}}
+
+    assert verdict("ResourceSet", template("2.339.0"), template("2.339.1")).verdict == PASS
+    for after in (template("3.0.0"), template("2.339.1", "    privileged: true")):
+        assert verdict("ResourceSet", template("2.339.0"), after).verdict == NEEDS
+
+
+def test_python_requirement_behind_a_hashed_configmap_needs_a_human():
+    """#2117: the package wanted Python 3.15 while the pod image stayed on 3.12, so it could not start."""
+    data = {"data": {"pyproject.toml": 'requires-python = ">=3.12,<3.13"'}}
+    after = {"data": {"pyproject.toml": 'requires-python = ">=3.15,<3.16"'}}
+    objects = [pair("ConfigMap", "mcp", "proxmox-mcp-package-bt4gmmth47", data, None),
+               pair("ConfigMap", "mcp", "proxmox-mcp-package-tkdc868777", None, after)]
+    assert render.classify(objects)[0].verdict == NEEDS
+
+
+def test_changed_secret_checksum_needs_a_human():
+    """Secrets are not rendered, so a changed checksum is the only sign that one moved."""
+    def app(digit):
+        doc = pod("app:1.0.1")
+        doc["spec"]["template"]["metadata"] = {"annotations": {"checksum/secret": digit * 64}}
+        return doc
+
+    assert verdict("Deployment", app("a"), app("b")).verdict == NEEDS
 
 
 def test_fileflows_months_only():

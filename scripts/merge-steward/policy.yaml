@@ -137,16 +137,20 @@ release_exceptions:
       name: nyctr
       url: oci://ghcr.io/homelab-0/charts/nyctr
 
-# Matching files need a human. Only the kube-system glob has an exception.
-# chart_patch.py verifies single-file reloader and snapshot-controller tag
-# patches against their rendered images and version labels on the same head.
+# Matching files always need a human: a mistake here loses data, leaks a secret, locks people
+# out, or takes down the nodes, the network or Flux itself.
 protected_paths:
   # Node lifecycle and upgrade automation
   - talos/**
   - terraform/**
   - kubernetes/apps/system-upgrade/**
-  # CI and automation: workflows, Renovate config, labels, repo scripts
-  - .github/**
+  - kubernetes/apps/network/netbootxyz/app/configmap.yaml
+  # The steward itself, and what decides which updates arrive and who reviews them
+  - .github/workflows/merge-steward*.yaml
+  - .github/actions/merge-steward-*/**
+  - .github/renovate*
+  - .github/renovate/**
+  - .github/CODEOWNERS
   - .gitleaks.toml
   - scripts/merge-steward/**
   - services/merge-evidence/**
@@ -164,8 +168,7 @@ protected_paths:
   - kubernetes/apps/object-store/**
   - kubernetes/flux/**
   - kubernetes/apps/flux-system/**
-  - kubernetes/apps/kube-system/**
-  - kubernetes/apps/network/**
+  - kubernetes/apps/kube-system/cilium/**
   # Renovate rules that match on file names with "automerge": false
   - kubernetes/apps/siem/copilot/app/statefulset.yaml
   - kubernetes/apps/siem/copilot/access/deployment.yaml
@@ -179,6 +182,21 @@ protected_paths:
   - scripts/hindsight-logging-ci-assets.py
   - kubernetes/apps/observability/kube-prometheus-stack/app/helmrelease.yaml
   - kubernetes/apps/crossplane-system/provider-azuread/app/provider.yaml
+
+# Matching files pass only when nothing but versions changed: every changed line differs in a
+# version, digest or commit SHA alone (classify.version_only), and the render shows no changed
+# configuration (render.py strict). The rest of the policy still applies. CI files belong here
+# because each PR runs its own copy of the workflow it changes.
+guarded_paths:
+  - .github/**
+  - kubernetes/apps/kube-system/**
+  - kubernetes/apps/network/**
+
+# Helm hooks whose image may change. Helm deletes and recreates a hook, so its immutable pod
+# template is no obstacle. Name only hooks that touch no data: a migration hook never belongs here.
+replaceable_hooks:
+  - {kind: Job, namespace: network, name: envoy-gateway-gateway-helm-certgen}
+  - {kind: Pod, namespace: kube-system, name: spegel-cleanup-wait}
 
 # Packages a human merges. update_types lists the update types that need a human;
 # "all" means every update type.
@@ -217,9 +235,9 @@ manual_packages:
             "/cloudnative-pg/", "/flux-operator/", "/flux-instance/", "/coredns/", "/multus/",
             "siderolabs/talos", "ghcr.io/siderolabs/kubelet"]
     update_types: [minor, major]
-  - reason: stateful data layer minor or major
-    match: ["/postgresql/", "/postgres/", "/valkey/", "/redis/", "/mariadb/"]
-    update_types: [minor, major]
+  - reason: stateful data layer minor, major or rebuilt image
+    match: ["/postgresql/", "/postgres/", "/valkey/", "/redis/", "/mariadb/", "/mysql/"]
+    update_types: [minor, major, digest, pinDigest]
   - reason: app runs database or storage migrations on minor or major
     match: ["/open-webui/", "/qdrant/", "n8n", "n8nio/n8n", "docker.io/n8nio/n8n"]
     update_types: [minor, major]
