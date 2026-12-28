@@ -1,32 +1,18 @@
-# Hindsight 1.4.1 upgrade rehearsal
+# Hindsight 1.2.1 and 1.4.1 search speed
 
-Runs once: restores last night's `hindsight` dump into a throwaway PostgreSQL, starts the real
-1.4.1 image on it with the production settings, and checks the result. The upgrade's database
-migrations cannot be undone, so they are tried on a copy first.
+Runs once: restores the 2026-12-28 `hindsight` dump into a throwaway PostgreSQL and times the same
+eight searches on 1.2.1, then on 1.4.1. The upgrade rehearsal (#2552) passed, but a search in the
+largest bank took 38 seconds, with nothing to compare it to.
 
 Production is not touched. The pod has no network access, reads the backup repository read-only,
 and keeps everything on one Ceph volume that is deleted with the pod. It holds no database
 password and no model credential: the server is a private one, and the model is Hindsight's
 built-in mock.
 
-The log shows table names, counts and timings. It never shows a row, a bank name or a server
-message, so a failure names its stage and error class only.
-
-## Passing
-
-The `rehearse` container ends with `PASS`. That means:
-
-- the migrations finished, and Hindsight became healthy inside the liveness budget
-- every table that existed before has the same rows, compared over its old columns; tables that
-  Hindsight itself writes to at start are reported instead
-- no index or constraint is left invalid
-- search answers for the largest banks
-- the new backlog function applies, and the metrics role can read it
-- a second start works
-
-It does not test the real model, sign-in, or the control plane.
+The logs of `search-1-2-1` and `search-1-4-1` show bank sizes, times and result counts, nothing
+else. Compare the second runs: by then both versions read from memory.
 
 ## Afterwards
 
-Remove this directory, its entry in `../kustomization.yaml` and `REHEARSAL_REFERENCES` in
-`tests/hindsight-observability/test_backlog_function.py` in a pull request, also after a failure. The Job has no TTL because Flux would create it again.
+Remove this directory and its entry in `../kustomization.yaml` in a pull request, also after a
+failure. The Job has no TTL because Flux would create it again.

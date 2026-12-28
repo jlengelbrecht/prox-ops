@@ -4,7 +4,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: hindsight-rehearsal-1-4-1
+  name: hindsight-search-speed
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 5400
@@ -77,11 +77,11 @@ spec:
           securityContext: *as-postgres
           resources: *database
           volumeMounts: *database-mounts
-      containers:
-        - name: rehearse
-          image: ghcr.io/vectorize-io/hindsight-api:1.4.1@sha256:1725126377c91ae634eb2cdac6056f9344402780e89bbbc1b05b9df11b2b70fc
-          command: [python, -B, /checks/rehearse.py]
-          env:
+        # The old version first: 1.4.1 changes the database when it starts.
+        - name: search-1-2-1
+          image: ghcr.io/vectorize-io/hindsight-api:1.2.1@sha256:662109ece429871a81e036427fb93fbb09ba9dc4b01d320d356f114c0e1aedd8
+          command: [python, -B, /checks/search.py, "1.2.1"]
+          env: &settings
             # Different from production: the model is a mock, and no worker runs, so nothing
             # but the start itself changes the copy.
             - {name: HINDSIGHT_API_LLM_PROVIDER, value: "mock"}
@@ -90,7 +90,7 @@ spec:
             - {name: HINDSIGHT_API_DATABASE_URL, value: "postgresql://hindsight@127.0.0.1:5432/hindsight"}
             - {name: HINDSIGHT_API_WORKER_ENABLED, value: "false"}
             - {name: HINDSIGHT_ENABLE_CP, value: "false"}
-            # The upgrade's own settings.
+            # The upgrade's own settings. 1.2.1 ignores the two it does not know.
             - {name: HINDSIGHT_API_LLM_MODEL, value: "hindsight-retain"}
             - {name: HINDSIGHT_API_RETAIN_LLM_MODEL, value: "hindsight-retain"}
             - {name: HINDSIGHT_API_REFLECT_LLM_MODEL, value: "hindsight-reflect"}
@@ -124,17 +124,25 @@ spec:
             - {name: HINDSIGHT_API_LOG_FORMAT, value: "json"}
             - {name: HINDSIGHT_API_LOG_JSON_FIELDS, value: "severity,message,timestamp,logger"}
             - {name: HINDSIGHT_API_WORKER_ID, value: "hindsight-api"}
-          securityContext:
+          securityContext: &writable
             allowPrivilegeEscalation: false
             # As in production: the image writes under its home directory.
             readOnlyRootFilesystem: false
             capabilities: {drop: [ALL]}
-          resources:
+          resources: &api
             requests: {cpu: 500m, memory: 1536Mi}
             limits: {cpu: "2", memory: 3Gi}
-          volumeMounts:
+          volumeMounts: &api-mounts
             - {name: checks, mountPath: /checks, readOnly: true}
             - {name: work, mountPath: /work}
+      containers:
+        - name: search-1-4-1
+          image: ghcr.io/vectorize-io/hindsight-api:1.4.1@sha256:1725126377c91ae634eb2cdac6056f9344402780e89bbbc1b05b9df11b2b70fc
+          command: [python, -B, /checks/search.py, "1.4.1"]
+          env: *settings
+          securityContext: *writable
+          resources: *api
+          volumeMounts: *api-mounts
       volumes:
         - name: checks
           configMap: {name: hindsight-rehearsal}

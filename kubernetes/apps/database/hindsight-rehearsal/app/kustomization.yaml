@@ -8,8 +8,7 @@ configMapGenerator:
     files:
       - extract.sh
       - restore.sh
-      - rehearse.py
-      - runnable-backlog.sql
+      - search.py
 generatorOptions:
   # A Job's pod cannot change, so a name with a hash would fail the next apply.
   disableNameSuffixHash: true
