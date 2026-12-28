@@ -79,7 +79,7 @@ spec:
           volumeMounts: *database-mounts
         # The old version first: 1.4.1 changes the database when it starts.
         - name: search-1-2-1
-          image: ghcr.io/vectorize-io/hindsight-api:1.2.1@sha256:662109ece429871a81e036427fb93fbb09ba9dc4b01d320d356f114c0e1aedd8
+          image: ghcr.io/vectorize-io/hindsight-api:1.4.1@sha256:1725126377c91ae634eb2cdac6056f9344402780e89bbbc1b05b9df11b2b70fc
           command: [python, -B, /checks/search.py, "1.2.1"]
           env: &settings
             # Different from production: the model is a mock, and no worker runs, so nothing
