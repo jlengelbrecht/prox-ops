@@ -236,7 +236,7 @@ def problems(found, before, now, contains):
         if row is None:
             wrong.append(f"{kind} {namespace}/{name} is not there")
         elif kind == "Cluster":
-            if row.get("image") not in images:
+            if images and row.get("image") not in images:  # none when the operator picks it
                 wrong.append(f"database {namespace}/{name} does not have the new version yet")
             elif not _is_settled(row):
                 wrong.append(f"database {namespace}/{name} is not ready")
@@ -284,8 +284,8 @@ def unseen(found, seen):
 def unapplied(found, seen):
     """True when nothing would show whether Flux applied the update: only settings change, and its Kustomization is out of sight."""
     owners = [owner.split("/") for owner in found["kustomizations"]]
-    return bool(found["config"]) and not found["expected"] and not all(
-        name in _by_name(seen.get(namespace), "kustomizations") for namespace, name in owners)
+    in_sight = bool(owners) and all(name in _by_name(seen.get(namespace), "kustomizations") for namespace, name in owners)
+    return bool(found["config"]) and not found["expected"] and not in_sight
 
 
 def _area(path):

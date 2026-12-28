@@ -311,7 +311,10 @@ def test_a_database_is_healthy_once_its_instances_run_the_new_image():
         after = seen("x/y:1.2.3", applied=MERGE)
         after["media"]["postgres"] = [{"name": "db", "ready": {"status": "True"}, "settled": True, "instances": 2, "ready_instances": 2,
                                        "image": "pg:16.9", **row}]
-        return wrong(after, found(expected={DB: ["pg:16.9"]}))
+        return wrong(after, found(expected={DB: images}))
+    images = []
+    assert now() == [], "the operator picks the image"
+    images = ["pg:16.9"]
     assert now() == []
     assert now(image="pg:16.8") == ["database media/db does not have the new version yet"]
     assert now(settled=False) == now(ready_instances=1) == now(ready={"status": "False"}) == ["database media/db is not ready"]
@@ -344,6 +347,7 @@ def test_settings_alone_need_a_kustomization_in_sight():
     hidden = seen()
     hidden["media"]["kustomizations"] = None
     assert judged(facts=facts, before=hidden)[0] == "question"
+    assert judged(facts={**facts, "kustomizations": []})[0] == "question", "a shared component belongs to no single one"
 
 
 def test_a_surge_cannot_be_watched():
