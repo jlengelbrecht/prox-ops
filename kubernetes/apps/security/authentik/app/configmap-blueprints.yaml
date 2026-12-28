@@ -361,7 +361,7 @@ data:
 
   # =============================================================
   # PROXY PROVIDERS BLUEPRINT
-  # Forward auth providers for n8n, Wizarr, GlycemicGPT, Hindsight, Paperclip,
+  # Forward auth providers for n8n, Wizarr, GlycemicGPT, Hindsight,
   # Obsidian, VoiceStudio, netboot.xyz, Wazuh, CoPilot
   # =============================================================
   providers-proxy.yaml: |
@@ -494,29 +494,6 @@ data:
           access_token_validity: hours=24
           refresh_token_validity: days=30
           intercept_header_auth: false
-          internal_host_ssl_validation: true
-      # Paperclip UI - Forward Auth. Paperclip has no OIDC (email/password
-      # login only), so authentik gates the UI and Paperclip's own login sits
-      # behind it. Bound to the embedded outpost by outposts.yaml below.
-      - model: authentik_providers_proxy.proxyprovider
-        id: proxy-paperclip
-        identifiers:
-          name: Paperclip
-        attrs:
-          name: Paperclip
-          mode: forward_single
-          external_host: https://paperclip.homelab0.org
-          authorization_flow: !Context authorization_flow
-          invalidation_flow: !Context invalidation_flow
-          property_mappings:
-            - !Context scope_proxy
-            - !Context scope_email
-            - !Context scope_profile
-            - !Context scope_openid
-            - !Context scope_entitlements
-          access_token_validity: hours=24
-          refresh_token_validity: days=30
-          intercept_header_auth: true
           internal_host_ssl_validation: true
       # Obsidian desktop - Forward Auth. The streamed desktop has no login of
       # its own, so authentik is the only gate. Bound to the embedded outpost
@@ -656,7 +633,6 @@ data:
               - !Find [authentik_providers_proxy.proxyprovider, [name, "GlycemicGPT"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "LightRAG"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Hindsight"]]
-              - !Find [authentik_providers_proxy.proxyprovider, [name, "Paperclip"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Obsidian"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "VoiceStudio"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "netboot.xyz"]]
@@ -666,7 +642,6 @@ data:
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Wizarr"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "GlycemicGPT"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Hindsight"]]
-              - !Find [authentik_providers_proxy.proxyprovider, [name, "Paperclip"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "Obsidian"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "VoiceStudio"]]
               - !Find [authentik_providers_proxy.proxyprovider, [name, "netboot.xyz"]]
@@ -685,7 +660,7 @@ data:
       labels:
         blueprints.goauthentik.io/description: "Homelab applications with SSO"
     entries:
-      # Every application except Paperclip requires the exclusion policy below;
+      # Every application here requires the exclusion policy below;
       # !KeyOf resolves the account's actual PK after the user entry.
       # Direct OIDC Applications
       - model: authentik_core.application
@@ -844,8 +819,8 @@ data:
         attrs:
           group: !Find [authentik_core.group, [name, "authentik Admins"]]
           enabled: true
-      # Browser-test identity. Keep this in applications.yaml so the user,
-      # identity classification and Paperclip grant apply in file order.
+      # Browser-test identity. Keep this in applications.yaml so the user and
+      # its identity classification apply in file order.
       # state: created preserves admin rotation, deactivation and MFA changes.
       - model: authentik_core.user
         id: user-ai-browser-test
@@ -873,17 +848,6 @@ data:
           name: ai-browser-test-identity
         attrs:
           name: ai-browser-test-identity
-          is_superuser: false
-          parents: []
-          roles: []
-          users:
-            - !KeyOf user-ai-browser-test
-      - model: authentik_core.group
-        id: group-ai-browser-test-paperclip
-        identifiers:
-          name: ai-browser-test-paperclip
-        attrs:
-          name: ai-browser-test-paperclip
           is_superuser: false
           parents: []
           roles: []
@@ -1069,34 +1033,6 @@ data:
       - model: authentik_policies.policybinding
         identifiers: {target: !KeyOf binding-ai-browser-test-initial-setup-login, order: 0}
         attrs: {policy: !KeyOf policy-ai-browser-test-source-login, failure_result: false}
-      # Owner and agent grants are separate; Paperclip still has its own login.
-      - model: authentik_core.application
-        id: app-paperclip
-        identifiers:
-          slug: paperclip
-        attrs:
-          name: Paperclip
-          slug: paperclip
-          group: AI
-          policy_engine_mode: any
-          meta_launch_url: https://paperclip.homelab0.org
-          provider: !Find [authentik_providers_proxy.proxyprovider, [name, "Paperclip"]]
-      - model: authentik_policies.policybinding
-        id: binding-paperclip-admins
-        identifiers:
-          target: !Find [authentik_core.application, [slug, paperclip]]
-          order: 0
-        attrs:
-          group: !Find [authentik_core.group, [name, "authentik Admins"]]
-          enabled: true
-      - model: authentik_policies.policybinding
-        id: binding-paperclip-ai-browser-test
-        identifiers:
-          target: !Find [authentik_core.application, [slug, paperclip]]
-          order: 10
-        attrs:
-          group: !KeyOf group-ai-browser-test-paperclip
-          enabled: true
       # Obsidian desktop remains owner/admin-only, enforced by the
       # forward-auth SecurityPolicy on its route.
       - model: authentik_core.application
@@ -1304,6 +1240,22 @@ data:
         state: absent
         identifiers:
           name: ToolHive MCP Gateway
+      # Paperclip retirement tombstones, same ordering rule: application first.
+      - model: authentik_core.application
+        id: app-paperclip
+        state: absent
+        identifiers:
+          slug: paperclip
+      - model: authentik_providers_proxy.proxyprovider
+        id: proxy-paperclip
+        state: absent
+        identifiers:
+          name: Paperclip
+      - model: authentik_core.group
+        id: group-ai-browser-test-paperclip
+        state: absent
+        identifiers:
+          name: ai-browser-test-paperclip
 
   # =============================================================
   # SOURCES BLUEPRINT
@@ -2003,8 +1955,8 @@ data:
       scope_profile: !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
       scope_openid: !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
     entries:
-      # The local browser-test account and its existing Paperclip grant must
-      # exist before the path/group lookups below. Blueprint discovery order
+      # The local browser-test account and its identity group must exist
+      # before the path/group lookups below. Blueprint discovery order
       # is otherwise unspecified.
       - model: authentik_blueprints.metaapplyblueprint
         attrs:
@@ -2035,7 +1987,7 @@ data:
         attrs:
           name: nyctr-members
           attributes: {}
-      # Separate application grant, like Paperclip's. Do not use the identity
+      # Separate application grant. Do not use the identity
       # classification group as an application grant.
       - model: authentik_core.group
         id: group-ai-browser-test-nyctr
@@ -2048,7 +2000,7 @@ data:
           roles: []
       # Manage only this account's explicit, reviewed group list. Updating the
       # shared role groups' users would replace their human membership. Keep
-      # the identity classification and Paperclip grant alongside Nyctr's
+      # the identity classification alongside Nyctr's
       # application grant and both direct role memberships. Do not manage
       # password, MFA, active status or account attributes from this entry.
       - model: authentik_core.user
@@ -2059,7 +2011,6 @@ data:
         attrs:
           groups:
             - !Find [authentik_core.group, [name, ai-browser-test-identity]]
-            - !Find [authentik_core.group, [name, ai-browser-test-paperclip]]
             - !KeyOf group-ai-browser-test-nyctr
             - !KeyOf group-nyctr-admins
             - !KeyOf group-nyctr-members
@@ -2101,8 +2052,8 @@ data:
           include_claims_in_id_token: true
           sub_mode: hashed_user_id
           issuer_mode: per_provider
-      # Human role access and the explicit browser-test grant are alternatives,
-      # as on Paperclip. Direct membership, not ak_is_group_member(): Nyctr
+      # Human role access and the explicit browser-test grant are alternatives.
+      # Direct membership, not ak_is_group_member(): Nyctr
       # applies the same two groups again from the token, which lists direct
       # groups only, so an inherited
       # member would pass here and then be refused by Nyctr.

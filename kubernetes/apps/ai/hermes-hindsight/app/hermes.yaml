@@ -207,59 +207,11 @@ spec:
           secretKeyRef:
             name: hermes-browser-token
             key: BROWSER_CDP_URL
-      # Gateway API server (OpenAI-compatible runs API): Paperclip's
-      # hermes_gateway adapter wakes this Hermes with POST /v1/runs and
-      # follows the run over SSE, Bearer-authenticated with API_SERVER_KEY.
-      # Configured through the gateway's own API_SERVER_* environment
-      # overrides rather than the chart's apiServer block (left disabled
-      # below): the env contract is the image's, so the enable flag, bind
-      # address and key cannot drift with a chart release, and the chart
-      # renders no second Service port or key Secret next to these. Bound on
-      # the pod IP because the caller is another pod; the bind is admitted
-      # only for the Paperclip pod and the envoy-internal gateway
-      # (hermes-api.homelab0.org, pod-CIDR only; networkpolicy.yaml,
-      # access.yaml) and the key is required on every request.
-      # PRECEDENCE: Hermes resolves API_SERVER_KEY with _get_scoped_secret,
-      # which prefers /opt/data/.env on the PVC over this env. A stale
-      # .env entry silently overrides the 1Password key (the first-boot
-      # entry was removed 2026-09-24). If API auth breaks, check .env first.
-      # The key is a Secret reference from
-      # 1Password (externalsecrets.yaml); a missing item keeps the pod from
-      # starting rather than serving the API without a key.
-      - name: API_SERVER_ENABLED
-        value: "true"
-      - name: API_SERVER_HOST
-        value: "0.0.0.0"
-      - name: API_SERVER_PORT
-        value: "8642"
-      - name: API_SERVER_KEY
-        valueFrom:
-          secretKeyRef:
-            name: hermes-api-server
-            key: API_SERVER_KEY
-      # Paperclip identity for this agent (Jarvis). With hermes_gateway,
-      # Paperclip only sends work here and passes no Paperclip key; the
-      # agent calls back with Authorization: Bearer $PAPERCLIP_API_KEY
-      # (upstream hermes adapter README, Runtime API guidance). The URL is
-      # the TLS internal hostname (/api is not Authentik-gated; reached via
-      # the existing envoy-internal 443/10443 egress in networkpolicy.yaml),
-      # never the plain-HTTP Service.
-      - name: PAPERCLIP_API_URL
-        value: "https://paperclip.homelab0.org"
-      - name: PAPERCLIP_API_KEY
-        valueFrom:
-          secretKeyRef:
-            name: paperclip-agent-jarvis
-            key: PAPERCLIP_API_KEY
 
-    # 1Password-backed values Hermes reads: the API server key
-    # (hermes-api-server) and the Paperclip agent key (paperclip-agent-jarvis),
-    # both above; the other Secret is the app-generated browser token. All are
-    # single secretKeyRef entries in extraEnv, and each 1Password item must
-    # exist or the pod cannot start. The chart's own env Secret is
-    # kept empty by nulling its example key, so `OPENAI_API_KEY:
-    # sk-REPLACE_ME` never renders, and the chart's externalSecret stays off:
-    # the ExternalSecrets are authored in externalsecrets.yaml.
+    # Hermes reads no 1Password value here: its one Secret is the app-generated
+    # browser token, a secretKeyRef in extraEnv above. The chart's own env
+    # Secret is kept empty by nulling its example key, so `OPENAI_API_KEY:
+    # sk-REPLACE_ME` never renders, and the chart's externalSecret stays off.
     env:
       OPENAI_API_KEY: null
     externalSecret:
@@ -274,9 +226,7 @@ spec:
       existingClaim: hermes-data
       mountPath: /opt/data
 
-    # Disabled on purpose: the API server is switched on through the
-    # API_SERVER_* environment in extraEnv above, and its Service port is the
-    # `api` entry below.
+    # The gateway API server is off: nothing calls it.
     apiServer:
       enabled: false
     webhook:
@@ -289,10 +239,6 @@ spec:
         - name: dashboard
           port: 9119
           targetPort: 9119
-        # Gateway API server for Paperclip (hermes.ai.svc.cluster.local:8642).
-        - name: api
-          port: 8642
-          targetPort: 8642
 
     # Routing and network policy are authored in Git (access.yaml,
     # networkpolicy.yaml): the chart's HTTPRoute drops filters and its
@@ -399,8 +345,7 @@ spec:
           - name: onepassword-cli
             mountPath: /target
     # The Webapp's public status returns 503 until the gateway is ready.
-    # Probe it on the existing Service port. s6 handles gateway restarts,
-    # and Paperclip checks its own port 8642 via GET /health.
+    # Probe it on the existing Service port. s6 handles gateway restarts.
     probes:
       startup:
         httpGet:
@@ -420,7 +365,7 @@ spec:
     # mounts never refresh in place) or a referenced Secret rotates.
     deploymentAnnotations:
       configmap.reloader.stakater.com/reload: "hermes-managed"
-      secret.reloader.stakater.com/reload: "hermes-browser-token,hermes-api-server,paperclip-agent-jarvis"
+      secret.reloader.stakater.com/reload: "hermes-browser-token"
 
     resources:
       requests:

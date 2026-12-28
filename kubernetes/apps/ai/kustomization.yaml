@@ -51,8 +51,7 @@ resources:
   # (prune: false) and app Kustomization are both declared in this file.
   - ./hermes-hindsight/ks.yaml
   #
-  # EPIC-036: Paperclip agent-orchestration control plane
-  - ./paperclip/storage/ks.yaml  # Storage with prune: false - MUST come before paperclip
-  - ./paperclip/ks.yaml          # STORY-036-3: app, routes, forward auth, network policy
-  - ./paperclip-snapshots/ks.yaml  # STORY-036-4: scheduled paperclip-data snapshots (ceph-block-snapshot)
+  # Paperclip is retired. Only its data volume is still declared, until the
+  # data itself is deleted.
+  - ./paperclip/storage/ks.yaml
   - ./langfuse/ks.yaml  # Langfuse tracing and evaluation

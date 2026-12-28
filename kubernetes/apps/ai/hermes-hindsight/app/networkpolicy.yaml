@@ -25,13 +25,6 @@
 # SEARXNG_URL in hermes.yaml. Both are single-workload toEndpoints lanes; the
 # browser pod gets neither.
 #
-# Paperclip (kubernetes/apps/ai/paperclip) drives Hermes as an agent: one
-# lane in each direction, mirrored in Paperclip's own policy. Paperclip calls
-# the gateway API server on 8642 (Bearer API_SERVER_KEY), and Hermes calls
-# back into Paperclip's API on 3100 with the per-run key Paperclip injects.
-# The adapter reaches 8642 over TLS through the hermes-api route on the
-# internal gateway (access.yaml); the direct pod lane stays admitted.
-#
 # Hermes (chart labels: app.kubernetes.io/name=hermes-agent, instance=hermes)
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -44,9 +37,8 @@ spec:
       app.kubernetes.io/name: hermes-agent
       app.kubernetes.io/instance: hermes
   ingress:
-    # Dashboard (9119) and the gateway API server (8642, hermes-api route)
-    # from the internal gateway only. The envoy-external proxy pods carry a
-    # different owning-gateway-name label and stay excluded.
+    # Dashboard (9119) from the internal gateway only. The envoy-external
+    # proxy pods carry a different owning-gateway-name label and stay excluded.
     - fromEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: network
@@ -54,18 +46,6 @@ spec:
       toPorts:
         - ports:
             - port: "9119"
-              protocol: TCP
-            - port: "8642"
-              protocol: TCP
-    # Gateway API server directly from the Paperclip pod (hermes_gateway
-    # adapter).
-    - fromEndpoints:
-        - matchLabels:
-            io.kubernetes.pod.namespace: ai
-            app.kubernetes.io/name: paperclip
-      toPorts:
-        - ports:
-            - port: "8642"
               protocol: TCP
   egress:
     # DNS
@@ -277,17 +257,6 @@ spec:
       toPorts:
         - ports:
             - port: "3000"
-              protocol: TCP
-    # Paperclip API callbacks (paperclipApiUrl
-    # http://paperclip.ai.svc.cluster.local:3100) with the per-run key
-    # Paperclip injects into each run. The browser pod gets no such rule.
-    - toEndpoints:
-        - matchLabels:
-            io.kubernetes.pod.namespace: ai
-            app.kubernetes.io/name: paperclip
-      toPorts:
-        - ports:
-            - port: "3100"
               protocol: TCP
 ---
 # Hindsight API (chart labels: name=hindsight, instance=hindsight, component=api)

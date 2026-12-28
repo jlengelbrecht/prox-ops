@@ -14,7 +14,7 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   # The database root applies `namespace: database`, so postgres-cluster's CR
-  # lands there (same as ai/paperclip/ks.yaml). Authentik is not listed: Nyctr
+  # lands there. Authentik is not listed: Nyctr
   # starts without it and only sign-in waits for the blueprint.
   dependsOn:
     - name: external-secrets-operator

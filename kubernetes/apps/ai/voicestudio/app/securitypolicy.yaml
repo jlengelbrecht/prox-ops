@@ -1,7 +1,6 @@
 ---
-# Authentik forward auth (Envoy ext_authz) for the voicestudio route only,
-# same shape as paperclip/app/securitypolicy.yaml. The outpost route is not
-# targeted (it would loop).
+# Authentik forward auth (Envoy ext_authz) for the voicestudio route only.
+# The outpost route is not targeted (it would loop).
 # failOpen: false: if Authentik is unreachable, or the VoiceStudio provider is
 # not assigned to the embedded outpost, the UI is unreachable rather than
 # open. Who may pass is the VoiceStudio application's group binding in the

@@ -1,7 +1,6 @@
 ---
 # Video uploads, long dub jobs and the UI's WebSockets (job progress,
-# dictation) outlive the gateway's default timeouts. Same shape as
-# paperclip/app/backendtrafficpolicy.yaml.
+# dictation) outlive the gateway's default timeouts.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:

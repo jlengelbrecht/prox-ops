@@ -74,8 +74,8 @@ spec:
     portalUrl: https://blocked.homelab0.org
 
     # Peers allowed to supply X-Forwarded-*: the pod CIDR the envoy-internal
-    # gateway pods live in (talos/talconfig.yaml clusterPodNets), same range
-    # Paperclip trusts. ingressFrom below admits the envoy-internal pods and
+    # gateway pods live in (talos/talconfig.yaml clusterPodNets).
+    # ingressFrom below admits the envoy-internal pods and
     # nothing else, and no other policy may select the Nyctr pod and admit
     # more (networkpolicy.yaml is egress only).
     #
