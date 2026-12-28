@@ -8,4 +8,5 @@ resources:
   - ./homepage/ks.yaml
   - ./n8n/storage/ks.yaml
   - ./n8n/ks.yaml
+  - ./n8n/backup/ks.yaml
   - ./glycemicgpt-bot/ks.yaml

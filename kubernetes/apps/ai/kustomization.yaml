@@ -12,6 +12,7 @@ resources:
   # Phase 1: Core Platform
   - ./open-webui/storage/ks.yaml  # Storage with prune: false - MUST come before open-webui
   - ./open-webui/ks.yaml          # STORY-081: Chat UI
+  - ./open-webui/backup/ks.yaml   # Daily VolSync backup of its data
   #
   # Phase 2: API Layer
   - ./litellm-postgres/storage/ks.yaml  # PostgreSQL storage with prune: false
