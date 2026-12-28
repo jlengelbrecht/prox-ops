@@ -22,7 +22,8 @@ spec:
     policy:
       existingSecret: open-approval-policy
     gate:
-      enabled: false
+      enabled: true
+      existingSecret: open-approval-gate
   # The pre-install/upgrade hook and service both verify the CNPG server.
   # Project only ca.crt from the CA Secret, never its signing key.
   postRenderStrategy: combined
@@ -53,6 +54,15 @@ spec:
               - op: add
                 path: /spec/template/spec/containers/0/volumeMounts/-
                 value: {name: database-ca, mountPath: /database-ca, readOnly: true}
+              - op: add
+                path: /spec/template/spec/containers/0/resources
+                value:
+                  requests: {cpu: 25m, memory: 64Mi}
+                  limits: {memory: 256Mi}
+          - target:
+              kind: Deployment
+              name: oa-approval-gate
+            patch: |
               - op: add
                 path: /spec/template/spec/containers/0/resources
                 value:

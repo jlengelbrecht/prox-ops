@@ -6,5 +6,6 @@ resources:
   - login.sops.yaml
   - service.sops.yaml
   - policy.sops.yaml
+  - gate.sops.yaml
   - networkpolicy.yaml
   - cluster.yaml

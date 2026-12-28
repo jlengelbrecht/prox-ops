@@ -13,6 +13,8 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: open-approval
+            matchExpressions:
+              - {key: app.kubernetes.io/component, operator: In, values: [service, migration]}
       ports:
         - {port: 5432, protocol: TCP}
     - from:
@@ -29,7 +31,7 @@ spec:
         - {port: 5432, protocol: TCP}
         - {port: 8000, protocol: TCP}
 ---
-# Install before Helm runs the pre-install Job. No Integration API, metrics or Gate ingress.
+# Keep the database reachable only from the service and migration hook.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -38,6 +40,8 @@ spec:
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: open-approval
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [service, migration]}
   ingress:
     - fromEndpoints:
         - matchLabels:
@@ -75,3 +79,59 @@ spec:
       toPorts:
         - ports: [{port: "443", protocol: TCP}, {port: "10443", protocol: TCP}]
           serverNames: [authentik.homelab0.org]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: open-approval-api
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: open-approval
+      app.kubernetes.io/component: service
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: open-approval
+            app.kubernetes.io/instance: approval
+            app.kubernetes.io/component: gate
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: open-approval-gate
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: open-approval
+      app.kubernetes.io/component: gate
+  enableDefaultDeny: {ingress: true, egress: true}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: network
+            gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+      toPorts:
+        - ports: [{port: "8090", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: open-approval
+            app.kubernetes.io/instance: approval
+            app.kubernetes.io/component: service
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: proxmox-approval-mcp
+      toPorts:
+        - ports: [{port: "8000", protocol: TCP}]

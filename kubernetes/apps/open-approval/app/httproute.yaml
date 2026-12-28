@@ -10,6 +10,11 @@ spec:
     - {name: envoy-internal, namespace: network, sectionName: https}
   hostnames: [approval.homelab0.org]
   rules:
+    # Only this exact MCP endpoint reaches the bearer-authenticated Gate.
+    - matches:
+        - path: {type: Exact, value: /proxmox/mcp}
+      backendRefs:
+        - {name: oa-approval-gate, port: 8090}
     - backendRefs:
         - {name: oa-approval-inbox, port: 8080}
       filters:
