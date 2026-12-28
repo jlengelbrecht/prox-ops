@@ -23,18 +23,18 @@ def pr(kind='patch', foreign=False):
 
 @pytest.mark.parametrize('kind', ['patch', 'minor', 'major', 'digest', 'pinDigest'])
 def test_nyctr_paired_release_can_pass(kind):
-    assert policy_stage(pr(kind), FILES, [], POLICY).verdict == PASS
+    assert policy_stage(pr(kind), FILES, POLICY).verdict == PASS
 
 
 @pytest.mark.parametrize('kind', ['rollback', 'replacement', 'bump'])
 def test_nyctr_exception_never_allows_replacement_or_rollback(kind):
-    assert policy_stage(pr(kind), FILES, [], POLICY).verdict == NEEDS
+    assert policy_stage(pr(kind), FILES, POLICY).verdict == NEEDS
 
 
 def test_nyctr_exception_refuses_foreign_package_file_and_partial_release():
-    assert policy_stage(pr(foreign=True), FILES, [], POLICY).verdict == NEEDS
-    assert policy_stage(pr(), FILES + ['kubernetes/apps/other/file.yaml'], [], POLICY).verdict == NEEDS
-    assert policy_stage(pr(), FILES[:1], [], POLICY).verdict == NEEDS
+    assert policy_stage(pr(foreign=True), FILES, POLICY).verdict == NEEDS
+    assert policy_stage(pr(), FILES + ['kubernetes/apps/other/file.yaml'], POLICY).verdict == NEEDS
+    assert policy_stage(pr(), FILES[:1], POLICY).verdict == NEEDS
 
 
 def test_only_the_exact_nyctr_oci_object_gets_render_exception():

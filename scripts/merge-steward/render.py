@@ -4,15 +4,17 @@ Input is the list render_pairs.py builds from two full `flate build` renders, on
 base and one of the PR merge ref. Each entry carries the whole object on both sides, so
 the before and after documents are compared field by field. Only these changes may pass:
 
-- a pod-template container image on a Deployment, DaemonSet, StatefulSet or ReplicaSet:
-  same repository, a non-major tag change (or a new digest on the same tag), and no
-  version skew against an unchanged app.kubernetes.io/version label
+- a pod-template container image on a Deployment, DaemonSet, StatefulSet, ReplicaSet,
+  AutoscalingRunnerSet or CronJob: same repository, a non-major tag change (or a new digest
+  on the same tag), and no version skew against an unchanged app.kubernetes.io/version label
+- the image of a Helm hook Job or Pod that policy replaceable_hooks names. Helm deletes and
+  recreates a hook, so its immutable pod template does not matter
+- an `image:` line inside a ResourceSet template, under the same image rules
 - the image of the LiteLLM migration hook container and its generated config
   checksum, when both images are pinned in the same stable upstream release series
-- FileFlows monthly releases, patch updates to the Alpine Kubernetes utility in
-  CronJobs and paired stable Agentgateway chart and image upgrades
+- FileFlows monthly releases and paired stable Agentgateway chart and image upgrades
 - strictly matched kube-system controller patches (chart_patch.py)
-- ConfigMap `data`
+- ConfigMap `data`. When the PR touches a guarded path, only `image:` lines in it
 - HelmRelease `spec.chart.spec.version`, non-major
 - HelmRelease `spec.values`, but only when the render shows a changed object from that
   release, so the effect of the values is classified object by object
@@ -36,10 +38,15 @@ from collections import Counter
 from pathlib import Path
 
 import chart_patch
-from classify import HOLD, NEEDS, PASS, Stage
+from classify import HOLD, NEEDS, PASS, Stage, guarded
 from fold import clean
 
-WORKLOADS = {"Deployment", "DaemonSet", "StatefulSet", "ReplicaSet"}
+# AutoscalingRunnerSet keeps its pod template where a Deployment does.
+WORKLOADS = {"Deployment", "DaemonSet", "StatefulSet", "ReplicaSet", "AutoscalingRunnerSet"}
+_CRONJOB_POD = ("spec", "jobTemplate", "spec", "template", "spec")
+# A hash of the release's values that the runner chart writes. The values themselves are in the diff.
+_VALUES_HASH = ("metadata", "annotations", "actions.github.com/values-hash")
+_IMAGE_LINE = re.compile(r"(\s*(?:- )?image:\s*)([\"']?)([^\s\"'#]+)\2\s*")
 # Reason names for kinds and fields that have their own label; anything else is "changed".
 KIND_FLAGS = {
     "CustomResourceDefinition": "CRD", "PersistentVolumeClaim": "PVC",
@@ -63,7 +70,7 @@ SERVICE_ACCOUNT = {"serviceAccountName", "serviceAccount", "automountServiceAcco
 PRIORITY = ["render", "CRD", "webhook", "removed", "added", "privileged pod spec", "service account", "RBAC",
             "network policy", "external secret", "CNPG cluster", "PVC", "Job template", "CronJob template",
             "StatefulSet", "major", "version", "version skew", "image", "replicas", "routing", "namespace", "values",
-            "changed"]
+            "config data", "changed"]
 # Each number is at most nine digits: int() refuses a longer one (a PR can put any text in a tag), and a
 # version that long is not one we can compare, which already means needs-human.
 _SEMVER = re.compile(r"^v?(\d{1,9})\.(\d{1,9})(?!\d)")
@@ -243,13 +250,30 @@ def _release_flag(rule, path, old, new):
     return "version" if b < a else None
 
 
-def _utility_patch(old, new):
-    """Only the alpine/k8s utility can move in a scheduled job. Preserve pinning."""
-    old_repo, old_tag, old_digest = _split_image(old)
-    new_repo, new_tag, new_digest = _split_image(new)
-    return (old_repo == new_repo == "alpine/k8s" and chart_patch.forward_patch(old_tag, new_tag)
-            and (not old_digest and not new_digest or
-                 old_digest != new_digest and all(_DIGEST.fullmatch(d) for d in (old_digest, new_digest))))
+def _only_images(before, after, old, new):
+    """True when two texts differ only on `image:` lines, and each image change could pass on a workload."""
+    if not isinstance(old, str) or not isinstance(new, str):
+        return False
+    a, b = old.split("\n"), new.split("\n")
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if x == y:
+            continue
+        i, j = _IMAGE_LINE.fullmatch(x), _IMAGE_LINE.fullmatch(y)
+        if not i or not j or i.group(1, 2) != j.group(1, 2) or _image_flag(before, after, i[3], j[3]):
+            return False
+    return True
+
+
+def _hook_image(kind, path, before, after, hooks):
+    """True for the container image of a Helm hook that the policy names, on both sides."""
+    at = ("spec", "template", "spec") if kind == "Job" else ("spec",)
+    if len(path) != len(at) + 3 or path[:len(at)] != at or path[-3] != "containers" or path[-1] != "image":
+        return False
+    metas = [doc.get("metadata") or {} for doc in (before, after)]
+    return all((m.get("annotations") or {}).get("helm.sh/hook")
+               and {"kind": kind, "namespace": m.get("namespace"), "name": m.get("name")} in hooks for m in metas)
 
 
 def _pinned_chart_upgrade(before, after):
@@ -266,15 +290,19 @@ def _pinned_chart_upgrade(before, after):
     return bool(a and b and a[3] and b[3] and b > a and not _major_change(refs[0]["tag"], refs[1]["tag"]))
 
 
-def field_flag(kind, path, old, new, before, after, rendered, exceptions=()):
+def field_flag(kind, path, old, new, before, after, rendered, exceptions=(), hooks=(), strict=False):
     """None when the change is on the allowlist, else the reason flag."""
     if _metadata_churn(path, old, new):
         return None
-    if (kind == "CronJob" and len(path) == 8
-            and path[:5] == ("spec", "jobTemplate", "spec", "template", "spec")
-            and path[5] in ("containers", "initContainers") and type(path[6]) is int
-            and path[7] == "image" and _utility_patch(old, new)):
-        return None
+    if (kind == "CronJob" and len(path) == 8 and path[:5] == _CRONJOB_POD
+            and path[5] in ("containers", "initContainers") and path[7] == "image"):
+        return "image" if old is _MISSING or new is _MISSING else _image_flag(before, after, old, new)
+    if kind in ("Job", "Pod") and _hook_image(kind, path, before, after, hooks):
+        return "image" if old is _MISSING or new is _MISSING else _image_flag(before, after, old, new)
+    if kind == "AutoscalingRunnerSet" and path == _VALUES_HASH:
+        return None if all(re.fullmatch(r"[0-9a-f]{32,64}", str(v)) for v in (old, new)) else "changed"
+    if kind == "ResourceSet" and path == ("spec", "resourcesTemplate"):
+        return None if _only_images(before, after, old, new) else "changed"
     if kind == "Job":
         old_image, new_image = _litellm_migration_image(before), _litellm_migration_image(after)
         if old_image and new_image and old_image != new_image:
@@ -296,7 +324,7 @@ def field_flag(kind, path, old, new, before, after, rendered, exceptions=()):
             return "replicas"
         return "StatefulSet" if kind == "StatefulSet" else "changed"
     if kind == "ConfigMap" and path[:1] == ("data",):
-        return None
+        return "config data" if strict and not _only_images(before, after, old, new) else None
     if kind == "HelmRelease" and path == ("spec", "chart", "spec", "version"):
         return _major_change(old, new)
     if kind == "HelmRelease" and path[:2] == ("spec", "values"):
@@ -315,7 +343,7 @@ def field_flag(kind, path, old, new, before, after, rendered, exceptions=()):
     return KIND_FLAGS.get(kind, "changed")
 
 
-def object_flags(kind, before, after, rendered=False, exceptions=()):
+def object_flags(kind, before, after, rendered=False, exceptions=(), hooks=(), strict=False):
     """Flags for one object. rendered: the render shows a changed object from this HelmRelease."""
     if before is None and after is None:
         return []
@@ -325,7 +353,7 @@ def object_flags(kind, before, after, rendered=False, exceptions=()):
         return ["removed"]
     flags = []
     for path, old, new in changes(before, after):
-        flag = field_flag(kind, path, old, new, before, after, rendered, exceptions)
+        flag = field_flag(kind, path, old, new, before, after, rendered, exceptions, hooks, strict)
         if flag:
             flags.append(flag if flag != "changed" else f"changed {'.'.join(map(str, path))[:60]}")
     return flags
@@ -336,12 +364,13 @@ def _rank(flag):
     return PRIORITY.index(flag) if flag in PRIORITY else len(PRIORITY)
 
 
-def classify(*reports, exceptions=()):
+def classify(*reports, exceptions=(), hooks=(), strict=False):
     """reports: lists of changes from render_pairs.py. Returns (Stage, Counter of changed kinds).
 
-    exceptions: the policy's release_exceptions. Without them no release exception applies.
+    exceptions and hooks: the policy's release_exceptions and replaceable_hooks. Without them
+    none applies. strict: the PR touches a guarded path, so changed configuration is flagged.
     """
-    found, counts, proof = _scan(reports, exceptions)
+    found, counts, proof = _scan(reports, exceptions, hooks, strict)
     if proof:
         return Stage("render", PASS, proof), counts
     if not found:
@@ -370,7 +399,7 @@ def _agentgateway_image(objects, source):
     return False
 
 
-def _scan(reports, exceptions=()):
+def _scan(reports, exceptions=(), hooks=(), strict=False):
     """Return flags, counts by kind and any verified controller patch."""
     objects = [obj for report in reports for obj in report]
     proof = chart_patch.verified(objects, changes)
@@ -393,8 +422,14 @@ def _scan(reports, exceptions=()):
             was_rendered = (obj.get("namespace"), obj["name"]) in rendered
             if kind == "OCIRepository":
                 was_rendered = bool(before and after and _agentgateway_image(objects, obj))
-            found += [(flag, obj) for flag in object_flags(kind, before, after, was_rendered, exceptions)]
+            found += [(flag, obj) for flag in object_flags(kind, before, after, was_rendered, exceptions, hooks, strict)]
     return found, counts, None
+
+
+def rules(policy, files):
+    """The keyword arguments classify needs for a PR that changes these paths."""
+    return {"exceptions": policy["release_exceptions"], "hooks": policy["replaceable_hooks"],
+            "strict": bool(guarded(files, policy))}
 
 
 def _load(directory):
@@ -408,8 +443,8 @@ def _load(directory):
     return data["changes"]
 
 
-def from_artifact(directory, head_sha, exceptions=()):
-    """Classify the render job's artifact for head_sha.
+def from_artifact(directory, head_sha, **rules):
+    """Classify the render job's artifact for head_sha. rules: what classify takes, from rules().
 
     Returns None when the artifact belongs to another commit (a newer push superseded
     it), so the caller leaves the verdict to the newer run. Any other problem is
@@ -427,15 +462,15 @@ def from_artifact(directory, head_sha, exceptions=()):
     if meta.get("failed") != 0:
         return Stage("render", NEEDS, "render failed (flate exited non-zero)")
     try:
-        return classify(_load(directory), exceptions=exceptions)[0]
+        return classify(_load(directory), **rules)[0]
     except Exception as err:  # fail closed
         return Stage("render", NEEDS, f"render failed ({type(err).__name__})")
 
 
-def object_lines(directory, exceptions=(), limit=40):
+def object_lines(directory, limit=40, **rules):
     """One line per flag found in the artifact, for the AI review's context. Empty on any problem."""
     try:
-        found, counts, _ = _scan([_load(directory)], exceptions)
+        found, counts, _ = _scan([_load(directory)], **rules)
     except Exception:  # the review goes on without it; the verdict comes from the render stage
         return []
     lines = [f"flagged: {flag}: {obj['kind']} {obj.get('namespace') or '-'}/{obj['name']}" for flag, obj in found]

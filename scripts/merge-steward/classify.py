@@ -10,14 +10,17 @@ from pathlib import Path
 
 import yaml
 
-import chart_patch
-
 PASS, HOLD, NEEDS = "pass", "hold", "needs-human"
 OUT_OF_SCOPE = "not a Renovate PR, out of scope"
 ALL_TYPES = ["digest", "pinDigest", "pin", "patch", "minor", "major", "replacement", "rollback", "bump"]
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 # A version number standing on its own: not part of a digest, hash or longer word.
 _VERSION = re.compile(r"(?<![0-9A-Za-z])v?(\d+(?:\.\d+)*)(?![0-9A-Za-z])")
+# What Renovate rewrites on a line: an image digest, a commit SHA, or a dotted version.
+_IMAGE_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\b")
+_BARE_DIGEST = re.compile(r"\bsha256:[0-9a-f]{64}\b")
+_COMMIT_SHA = re.compile(r"(?<=@)[0-9a-f]{40}\b")
+_DOTTED = re.compile(r"(?<![0-9A-Za-z.])v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.]+)*(?![0-9A-Za-z])")
 
 
 @dataclass
@@ -31,8 +34,8 @@ def load_policy(path):
     policy = yaml.safe_load(Path(path).read_text())
     if not isinstance(policy, dict) or policy.get("version") != 1:
         raise ValueError("unsupported policy file")
-    for key in ("authors", "protected_paths", "manual_packages", "pass_update_types", "ignore_checks",
-                "release_exceptions"):
+    for key in ("authors", "protected_paths", "guarded_paths", "replaceable_hooks", "manual_packages",
+                "pass_update_types", "ignore_checks", "release_exceptions"):
         if not isinstance(policy.get(key), list):
             raise ValueError(f"policy key {key} must be a list")
     _check_trusted_apps(policy)
@@ -63,6 +66,10 @@ def load_policy(path):
         if not rule.get("update_types") or not set(rule["update_types"]) <= allowed:
             raise ValueError("a release exception may only name update types that can pass")
         re.compile(rule["tag_pattern"])
+    for hook in policy["replaceable_hooks"]:
+        if (not isinstance(hook, dict) or set(hook) != {"kind", "namespace", "name"} or hook["kind"] not in ("Job", "Pod")
+                or not all(isinstance(v, str) and v for v in hook.values())):
+            raise ValueError("each replaceable hook needs a kind (Job or Pod), a namespace and a name")
     _check_ai(policy.get("ai"))
     for rule in policy["manual_packages"]:
         if rule["update_types"] == "all":
@@ -278,26 +285,49 @@ def release_exception(packages, files, policy):
     return None
 
 
-def policy_stage(pr, files, job_files, policy, *, details=(), proof=None, awaiting_render=False):
-    """Hard policy: protected paths, Job manifests, breaking markers, then per package."""
+def _versions_masked(line):
+    for pattern, mark in ((_IMAGE_DIGEST, ""), (_BARE_DIGEST, "<digest>"), (_COMMIT_SHA, "<sha>"), (_DOTTED, "<version>")):
+        line = pattern.sub(mark, line)
+    return line
+
+
+def version_only(file):
+    """True when every changed line of a file differs only in a version, a digest or a commit SHA.
+
+    Anything GitHub will not show in full, a rename, an added or removed line, or a dropped
+    digest pin is False.
+    """
+    if file.get("status") != "modified" or file.get("previous_filename") or not file.get("patch"):
+        return False
+    lines = file["patch"].splitlines()
+    old = [l[1:] for l in lines if l.startswith("-")]
+    new = [l[1:] for l in lines if l.startswith("+")]
+    # A patch GitHub cut short does not hold every line the file's own counts promise.
+    if not old or len(old) != len(new) or (len(new), len(old)) != (file.get("additions"), file.get("deletions")):
+        return False
+    return all(a != b and _versions_masked(a) == _versions_masked(b)
+               and (_IMAGE_DIGEST.search(b) or not _IMAGE_DIGEST.search(a)) for a, b in zip(old, new))
+
+
+def guarded(files, policy):
+    """The changed files under policy guarded_paths."""
+    return [f for f in files if any(glob_match(g, f) for g in policy["guarded_paths"])]
+
+
+def policy_stage(pr, files, policy, *, details=()):
+    """Hard policy: protected and guarded paths, breaking markers, then per package.
+
+    A Job manifest has no rule here. The render flags every Job Flux would apply, and one
+    that Flux does not apply cannot break it.
+    """
     packages = parse_packages(pr.get("body"))
-    expected = None
-    waiting_for_patch = False
-    if len(files) == len(details) == 1 and details[0]["filename"] == files[0]:
-        expected = chart_patch.expected(details, packages)
     for path in files:
-        for pattern in policy["protected_paths"]:
-            if not glob_match(pattern, path):
-                continue
-            if expected and pattern == "kubernetes/apps/kube-system/**":
-                if awaiting_render:
-                    waiting_for_patch = True
-                    continue
-                if proof == expected:
-                    continue
+        if any(glob_match(pattern, path) for pattern in policy["protected_paths"]):
             return Stage("policy", NEEDS, f"changes protected path {path}")
-    if job_files:
-        return Stage("policy", NEEDS, f"changes a Job manifest: {job_files[0]}")
+    by_name = {f["filename"]: f for f in details}
+    for path in guarded(files, policy):
+        if path not in by_name or not version_only(by_name[path]):
+            return Stage("policy", NEEDS, f"changes more than a version in guarded path {path}")
     labels = {l["name"] for l in pr["labels"]}
     fallback = _label_update_type(labels)
     exception = release_exception(packages, files, policy)
@@ -326,7 +356,5 @@ def policy_stage(pr, files, job_files, policy, *, details=(), proof=None, awaiti
             patterns = (p for p in rule["match"] if not (stock_litellm and p == "/litellm/"))
             if kind in rule["update_types"] and any(name_match(p, pkg["name"]) for p in patterns):
                 return Stage("policy", NEEDS, f"{pkg['name']} {kind}: {rule['reason']}")
-    if waiting_for_patch:
-        return Stage("policy", HOLD, "waiting for the controller patch render")
     names = ", ".join(f"{p['name']} ({p['update'] or fallback})" for p in packages)
     return Stage("policy", PASS, f"{'release exception' if exception else 'default tier'}: {names}")

@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from classify import (NEEDS, PASS, glob_match, identity, is_renovate_push, load_policy, out_of_scope,
-                      parse_packages, policy_stage)
+                      parse_packages, policy_stage, version_only)
 
 POLICY = load_policy(Path(__file__).resolve().parents[1] / "policy.yaml")
 REPO = {"full_name": "o/r"}
@@ -58,12 +58,12 @@ def test_stock_litellm_can_only_automerge_image_updates_in_its_release_file():
     image = "ghcr.io/berriai/litellm"
     file = "kubernetes/apps/ai/litellm/app/helmrelease.yaml"
     pr = make_pr(table(f"| {image} | minor | `v1.111.0` → `v1.112.0` |"))
-    assert policy_stage(pr, [file], [], POLICY).verdict == PASS
-    assert policy_stage(pr, [file, "other.yaml"], [], POLICY).verdict == NEEDS
-    assert policy_stage(pr, ["other.yaml"], [], POLICY).verdict == NEEDS
+    assert policy_stage(pr, [file], POLICY).verdict == PASS
+    assert policy_stage(pr, [file, "other.yaml"], POLICY).verdict == NEEDS
+    assert policy_stage(pr, ["other.yaml"], POLICY).verdict == NEEDS
     for package, kind in ((image, "major"), ("ghcr.io/berriai/litellm-database", "patch")):
         candidate = make_pr(table(f"| {package} | {kind} | `v1.111.0` → `v1.112.0` |"))
-        assert policy_stage(candidate, [file], [], POLICY).verdict == NEEDS
+        assert policy_stage(candidate, [file], POLICY).verdict == NEEDS
 
 
 def test_parse_packages_ignores_tables_after_the_first():
@@ -229,8 +229,8 @@ def test_identity_rejects_forks_other_bases_and_foreign_commits():
 
 
 def stage(rows, labels=("update/patch",), files=("kubernetes/apps/observability/uptime-kuma/app/helmrelease.yaml",),
-          jobs=(), title="fix(container): update app"):
-    return policy_stage(make_pr(table(*rows), labels, title), list(files), list(jobs), POLICY)
+          title="fix(container): update app", details=()):
+    return policy_stage(make_pr(table(*rows), labels, title), list(files), POLICY, details=details)
 
 
 def test_tier_one_patch_passes():
@@ -247,15 +247,95 @@ def test_update_type_falls_back_to_the_label():
     assert stage(["| [anyio](https://x) | `==4.15.1` → `==5.0.0` | a | c |"], labels=("update/major",)).verdict == NEEDS
 
 
-def test_protected_path_and_job_manifest_are_needs_human():
+def test_protected_path_is_needs_human():
     rows = ["| app | patch | `1.0.0` → `1.0.1` |"]
     assert "protected path" in stage(rows, files=["talos/talenv.yaml"]).reason
     assert "protected path" in stage(rows, files=["kubernetes/apps/a/app/secret.sops.yaml"]).reason
-    assert "Job manifest" in stage(rows, jobs=["kubernetes/apps/a/job.yaml"]).reason
+    assert "protected path" in stage(rows, files=["kubernetes/apps/kube-system/cilium/app/ocirepository.yaml"]).reason
+
+
+def changed(path, old, new, **fields):
+    """One modified file the way the API lists it: old and new are lists of lines."""
+    patch = "\n".join(["@@ -1,3 +1,3 @@", " context"] + [f"-{l}" for l in old] + [f"+{l}" for l in new])
+    return {"filename": path, "status": "modified", "additions": len(new), "deletions": len(old), "patch": patch, **fields}
+
+
+D1, D2 = "@sha256:" + "a" * 64, "@sha256:" + "b" * 64
+VERSION_EDITS = [
+    ("      tag: 2.2.19", "      tag: 2.2.21"),
+    ("  image: repo/app:v1.2.3" + D1, "  image: repo/app:v1.3.0" + D2),
+    ("  image: repo/app:1.2.3", "  image: repo/app:1.2.3" + D2),
+    ("  uses: owner/action@" + "a" * 40 + " # v4.39.2", "  uses: owner/action@" + "b" * 40 + " # v4.39.7"),
+    ("  python-version: '3.13'", "  python-version: '3.15'"),
+    ('  TERRAFORM_VERSION="1.17.1"', '  TERRAFORM_VERSION="1.17.3"'),
+]
+OTHER_EDITS = [
+    ("  image: repo/app:1.2.3", "  image: other/app:1.2.4"),
+    ("  image: repo/app:1.2.3" + D1, "  image: repo/app:1.2.4"),
+    ("  uses: owner/action@" + "a" * 40, "  uses: evil/action@" + "b" * 40),
+    ("  run: tool 1.2.3", "  run: tool 1.2.4 --force"),
+    ("  hostNetwork: false", "  hostNetwork: true"),
+    ("  tag: 1.2.3", "  tag: 1.2.3"),
+]
+
+
+@pytest.mark.parametrize("old,new", VERSION_EDITS)
+def test_a_version_edit_is_version_only(old, new):
+    assert version_only(changed("x.yaml", [old], [new]))
+
+
+@pytest.mark.parametrize("old,new", OTHER_EDITS)
+def test_any_other_edit_is_not_version_only(old, new):
+    assert not version_only(changed("x.yaml", [old], [new]))
+    assert not version_only(changed("x.yaml", ["tag: 1.2.3", old], ["tag: 1.2.4", new]))
+
+
+def test_version_only_needs_the_whole_plain_diff():
+    old, new = ["tag: 1.2.3"], ["tag: 1.2.4"]
+    for fields in ({"patch": None}, {"status": "renamed"}, {"status": "added"}, {"previous_filename": "y.yaml"},
+                   {"additions": 2, "deletions": 2}):
+        assert not version_only(changed("x.yaml", old, new, **fields)), fields
+    assert not version_only(changed("x.yaml", old, new + ["debug: 1.0.0"]))
+    assert not version_only(changed("x.yaml", [], ["tag: 1.2.4"]))
+
+
+@pytest.mark.parametrize("path", [".github/workflows/security-gate.yaml", "kubernetes/apps/kube-system/spegel/app/ocirepository.yaml",
+                                  "kubernetes/apps/network/netbootxyz/app/deployment.yaml"])
+def test_guarded_path_passes_only_for_a_version_edit(path):
+    rows = ["| app | patch | `1.0.0` → `1.0.1` |"]
+    good = changed(path, ["tag: 1.0.0"], ["tag: 1.0.1"])
+    assert stage(rows, files=[path], details=[good]).verdict == PASS
+    for details in ([], [dict(good, patch=None)], [changed(path, ["on: push"], ["on: pull_request_target"])]):
+        result = stage(rows, files=[path], details=details)
+        assert result.verdict == NEEDS and "guarded path" in result.reason
+    # The path is not a way around the package rules.
+    assert stage(["| app | major | `1.0.0` → `2.0.0` |"], files=[path], details=[good]).verdict == NEEDS
+    assert stage(["| cilium/cilium | minor | `1.0.0` → `1.1.0` |"], files=[path], details=[good]).verdict == NEEDS
+    assert stage(rows, files=[path, "talos/talenv.yaml"], details=[good]).verdict == NEEDS
+
+
+@pytest.mark.parametrize("path", [".github/workflows/merge-steward.yaml", ".github/workflows/merge-steward-ask.yaml",
+                                  ".github/actions/merge-steward-review/action.yaml", ".github/renovate.json5",
+                                  ".github/renovate/autoMerge.json5", ".github/CODEOWNERS",
+                                  "kubernetes/apps/network/netbootxyz/app/configmap.yaml"])
+def test_the_gate_itself_always_needs_a_human(path):
+    good = changed(path, ["v: 1.0.0"], ["v: 1.0.1"])
+    assert "protected path" in stage(["| app | patch | `1.0.0` → `1.0.1` |"], files=[path], details=[good]).reason
+
+
+@pytest.mark.parametrize("hook", ["envoy", {"kind": "Deployment", "namespace": "a", "name": "b"},
+                                  {"kind": "Job", "namespace": "a"}, {"kind": "Job", "namespace": "a", "name": ""}])
+def test_a_malformed_replaceable_hook_is_refused(tmp_path, hook):
+    base = yaml.safe_load((Path(__file__).resolve().parents[1] / "policy.yaml").read_text())
+    path = tmp_path / "policy.yaml"
+    path.write_text(yaml.safe_dump(dict(base, replaceable_hooks=[hook])))
+    with pytest.raises(ValueError):
+        load_policy(path)
 
 
 def test_manual_package_respects_update_types():
     assert stage(["| docker.io/mariadb | minor | `11.4.8` → `11.8.9` |"], labels=("update/minor",)).verdict == NEEDS
+    assert stage(["| docker.io/mariadb | digest | `abc1234` → `def5678` |"], labels=("update/digest",)).verdict == NEEDS
     assert stage(["| docker.io/mariadb | patch | `11.4.8` → `11.4.9` |"]).verdict == PASS
     assert stage(["| ghcr.io/paperclipai/paperclip | patch | `1.0.0` → `1.0.1` |"]).verdict == NEEDS
 
@@ -274,7 +354,7 @@ def test_grouped_pr_worst_package_wins():
 
 
 def test_unclassifiable_is_needs_human():
-    assert "no Renovate package table" in policy_stage(make_pr("no table"), [], [], POLICY).reason
+    assert "no Renovate package table" in policy_stage(make_pr("no table"), [], POLICY).reason
     assert stage(["| app | `1.0.0` → `1.0.1` | x |"], labels=()).verdict == NEEDS
     assert stage(["| app | replacement | `1.0.0` → `1.0.1` |"]).verdict == NEEDS
 
@@ -350,7 +430,7 @@ def test_the_exception_needs_that_exact_file():
 def test_anything_else_in_the_pr_gets_the_normal_verdict():
     assert release(files=(SPEKTR_FILE, "kubernetes/apps/ai/other/app/helmrelease.yaml")).verdict == NEEDS
     assert release(extra_rows=("| other/app | patch | `1.0.0` → `1.0.1` |",)).verdict == NEEDS
-    assert release(files=(SPEKTR_FILE, ".github/workflows/x.yaml")).reason.startswith("changes protected path")
+    assert release(files=(SPEKTR_FILE, "talos/talenv.yaml")).reason.startswith("changes protected path")
 
 
 def test_exception_does_not_cover_a_major():
@@ -378,12 +458,12 @@ def test_a_malformed_release_exception_is_refused(tmp_path, change):
 @pytest.mark.parametrize("name", ["n8n", "n8nio/n8n", "docker.io/n8nio/n8n"])
 def test_n8n_application_minor_still_requires_migration_review(name):
     pr = make_pr(table(f"| {name} | minor | `2.46.6` → `2.49.9` |"))
-    result = policy_stage(pr, ["kubernetes/apps/tools/n8n/app/helmrelease.yaml"], [], POLICY)
+    result = policy_stage(pr, ["kubernetes/apps/tools/n8n/app/helmrelease.yaml"], POLICY)
     assert result.verdict == NEEDS
     assert "database or storage migrations" in result.reason
 
 
 def test_stateless_n8n_mcp_minor_can_pass_automatic_policy():
     pr = make_pr(table("| ghcr.io/czlonkowski/n8n-mcp | minor | `2.101.4` → `2.104.2` |"))
-    result = policy_stage(pr, ["kubernetes/apps/mcp/mcp-servers/app/n8n-mcp.yaml"], [], POLICY)
+    result = policy_stage(pr, ["kubernetes/apps/mcp/mcp-servers/app/n8n-mcp.yaml"], POLICY)
     assert result.verdict == PASS
