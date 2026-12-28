@@ -10,6 +10,9 @@
 # decides on updates of Cilium, Envoy, Authentik and those operators.
 # siem is here so it can judge updates of the images used there.
 #
+# Wazuh keeps the same list, GATE_NAMESPACES in siem/wazuh/app/audit.py. Change
+# both together, or the Wazuh audit test fails.
+#
 # steward is here for the cluster-wide objects in gate-reader-cluster (rbac.yaml).
 #
 # flux-system is here only for reading Kustomization status, through a Role
