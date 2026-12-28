@@ -212,6 +212,15 @@ def test_a_dump_only_covers_the_server_it_reads():
         assert bool(Cluster([database, job]).data(workload)["backed_up"]) is saved
 
 
+def test_a_dump_covers_the_server_and_not_the_app_that_uses_it():
+    server, app = deployment(name="db", claim="db-data"), deployment(claim="uploads")
+    server["spec"]["template"]["metadata"] = {"labels": {"app": "db", "x": "y"}}
+    app["spec"]["template"]["metadata"] = {"labels": {"app": "app"}}
+    docs = [server, app, claim(), obj("Service", "db-svc", {"selector": {"app": "db"}}), dump("db-svc", "app-dbdump", "media")]
+    assert Cluster(docs).data([("Deployment", "media", "db")]) == {"backed_up": ["volume media/db-data"], "not_backed_up": []}
+    assert Cluster(docs).data([("Deployment", "media", "app")]) == {"backed_up": [], "not_backed_up": ["volume media/uploads"]}
+
+
 def test_a_render_that_failed_without_saying_where_is_refused(tmp_path):
     log = tmp_path / "x.log"
     log.write_text("warning\nexit 0\n")
