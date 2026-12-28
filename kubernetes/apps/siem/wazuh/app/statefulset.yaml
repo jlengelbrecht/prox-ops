@@ -26,7 +26,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       initContainers:
         - name: security-sync
-          image: &indexerImage docker.io/wazuh/wazuh-indexer:4.14.11@sha256:643ee13cf892d8c460d1e8c14f3d71ee43725f6e3c7ab00aa17f267ffe228fde
+          image: &indexerImage docker.io/wazuh/wazuh-indexer:4.14.12@sha256:38b18839e48959dc58a8d72b5e47a50d8b51259af39dc70f07d93dac441e8aa0
           securityContext: &nonroot
             runAsNonRoot: true
             runAsUser: 1000
@@ -102,7 +102,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 6
         - name: manager
-          image: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+          image: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: false
@@ -208,7 +208,7 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 10
         - name: dashboard
-          image: docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4
+          image: docker.io/wazuh/wazuh-dashboard:4.14.12@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
           securityContext: *nonroot
           resources:
             requests: {cpu: 250m, memory: 512Mi}
