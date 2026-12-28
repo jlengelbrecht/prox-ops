@@ -134,9 +134,6 @@ spec:
       # See: https://cloudnative-pg.io/documentation/current/declarative_role_management/
       # Note: firecrawl role removed (STORY-062) - using Firecrawl.dev cloud API
       roles:
-        # Retired with ToolHive: dropped once its database is gone.
-        - name: toolhive
-          ensure: absent
         # Zabbix: OpenBao owns the password (static role, rotated every 30 days,
         # kubernetes/apps/observability/zabbix). Deliberately no passwordSecret
         # here, so CNPG leaves it alone instead of overwriting each rotation.
@@ -201,9 +198,6 @@ spec:
           connectionLimit: 2
           passwordSecret:
             name: hindsight-backlog-metrics-db-credentials
-        # Retired with Paperclip: dropped once its database is gone.
-        - name: paperclip
-          ensure: absent
         - name: groschen
           ensure: present
           login: true

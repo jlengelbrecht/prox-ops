@@ -42,7 +42,7 @@ BEGIN
  -- role must be reviewed for the lost TEMPORARY before this file accepts it.
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname !~ '^pg_' AND NOT rolsuper
             AND rolname NOT IN ('hindsight', 'hindsight_backlog_metrics', 'app', 'streaming_replica',
-                                'toolhive', 'zabbix', 'glycemicgpt_bot', 'paperclip', 'groschen',
+                                'zabbix', 'glycemicgpt_bot', 'groschen',
                                 'openbao', 'nyctr', 'cnpg_metrics_exporter', 'langfuse', 'agentgateway')) THEN
   RAISE EXCEPTION 'a role outside the declared roster exists';
  END IF;
