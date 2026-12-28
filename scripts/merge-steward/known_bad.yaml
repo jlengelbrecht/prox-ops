@@ -1,0 +1,10 @@
+# Past updates that caused trouble here, for replay.py. Found by reading every fix and revert that
+# followed an update, and every fix that blames one. Add to it whenever an update breaks something.
+- {pr: 401, what: "uptime-kuma: the new pod waited for a volume the old one held; Helm rolled back until #581"}
+- {pr: 582, what: "Home Assistant: the same volume deadlock, fixed in #587"}
+- {pr: 584, what: "kube-prometheus-stack major: stuck on the old ExternalSecret API until #588"}
+- {pr: 585, what: "external-secrets major: the secret store health check failed until #642 and later fixes"}
+- {pr: 1113, what: "glycemicgpt-bot: the rollout stalled for minutes on its volume, fixed in #1115"}
+- {pr: 1114, what: "glycemicgpt-bot: the same stall"}
+- {pr: 1578, what: "busybox digest in a finished Job, which cannot be changed, so Flux failed until #1614"}
+- {pr: 2405, what: "wazuh-mcp-server minor: healthy pods, but the alert counts returned errors until #2424"}

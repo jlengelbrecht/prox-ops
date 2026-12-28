@@ -1,0 +1,56 @@
+# Who decides about a dependency update. lanes.py reads this file from the default branch only.
+#
+#   owner  the owner merges it
+#   hold   it cannot land as it is (a failing check, or a change Kubernetes refuses)
+#   agent  the investigating agent decides
+#   fast   code decides: only a version changes, and history and rollback are on its side
+#
+# Paths are globs. Packages use Renovate's syntax: "/regex/" or an exact name.
+version: 1
+
+# Authors whose commits are dependency updates.
+bots: ["renovate[bot]", "homebot-0[bot]"]
+
+# Always the owner's. from: the smallest step the rule covers (digest, patch, minor, major).
+owner:
+  - reason: Ceph storage
+    paths: ["kubernetes/apps/rook-ceph/**"]
+    packages: ["/rook/", "/ceph/"]
+    from: digest
+  - reason: OpenBao and the HSM
+    paths: ["kubernetes/apps/openbao/**", "kubernetes/apps/hsm-system/**", "services/openbao-hsm/**", "services/yubihsm-tools/**"]
+    packages: ["/openbao/", "/yubihsm/", "ghcr.io/squat/generic-device-plugin"]
+    from: digest
+  - reason: the steward itself
+    paths: ["scripts/merge-steward/**", "services/merge-evidence/**", "kubernetes/apps/steward/**",
+            ".github/workflows/merge-steward*.yaml", ".github/actions/merge-steward-*/**",
+            ".github/renovate*", ".github/renovate/**", ".github/CODEOWNERS", ".gitleaks.toml"]
+    from: digest
+  - reason: a major database version
+    packages: ["/postgres/", "/mariadb/", "/mysql/", "/mongo/", "/valkey/", "/redis/", "/clickhouse/clickhouse-server/"]
+    from: major
+  - reason: a Kubernetes or Talos minor version
+    paths: ["talos/**", "kubernetes/apps/system-upgrade/tuppr/upgrades/**"]
+    from: minor
+
+# Never on the fast lane. Either the automatic revert needs it to work, or every app does.
+shared:
+  - kubernetes/flux/**
+  - kubernetes/apps/flux-system/**
+  - kubernetes/apps/kube-system/cilium/**
+  - kubernetes/apps/kube-system/coredns/**
+  - kubernetes/apps/kube-system/multus/**
+  - kubernetes/apps/network/envoy-gateway*/**
+  - kubernetes/apps/cert-manager/**
+  - kubernetes/apps/external-secrets/**
+  - kubernetes/apps/security/authentik*/**
+  - kubernetes/apps/database/**
+  - terraform/**
+
+# The fast lane needs a render that shows nothing but new versions, and no trouble with the same
+# line in the last trouble_days. A minor that reaches the cluster also needs clean_minors earlier
+# minors of that line that settled without a rollback or a fix. Replaying 386 past updates set
+# these; see replay.py.
+fast:
+  clean_minors: 2
+  trouble_days: 90
