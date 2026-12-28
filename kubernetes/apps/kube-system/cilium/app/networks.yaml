@@ -29,9 +29,17 @@ spec:
   # net.ifnames=0 is baked into the schematic (f683308f / 26a847a6).
   interfaces:
     - ^(eth0|ens18)$
+  # k8s-work-8 is bare metal: its cluster link is eth1 and eth0 has no carrier.
+  # It can win a lease but never answers ARP on eth0, so its IPs go dark. The
+  # IoT and DMZ policies exclude it too, because it has no link on those VLANs.
   nodeSelector:
     matchLabels:
       kubernetes.io/os: linux
+    matchExpressions:
+      - key: kubernetes.io/hostname
+        operator: NotIn
+        values:
+          - k8s-work-8
   # Only announce services without network label (default pool)
   serviceSelector:
     matchExpressions:
@@ -67,11 +75,16 @@ spec:
   # Defense-in-depth: also match ens20 for net.ifnames drift resilience
   interfaces:
     - ^(eth2|ens20)$
-  # Only select worker nodes (exclude control plane nodes without eth1/eth2)
+  # Only select worker nodes (exclude control plane nodes without eth1/eth2
+  # and k8s-work-8, see l2-policy)
   nodeSelector:
     matchExpressions:
       - key: node-role.kubernetes.io/control-plane
         operator: DoesNotExist
+      - key: kubernetes.io/hostname
+        operator: NotIn
+        values:
+          - k8s-work-8
   # Only announce DMZ services
   serviceSelector:
     matchLabels:
@@ -106,11 +119,16 @@ spec:
   # Defense-in-depth: also match ens19 for net.ifnames drift resilience
   interfaces:
     - ^(eth1|ens19)$
-  # Only select worker nodes (exclude control plane nodes without eth1/eth2)
+  # Only select worker nodes (exclude control plane nodes without eth1/eth2
+  # and k8s-work-8, see l2-policy)
   nodeSelector:
     matchExpressions:
       - key: node-role.kubernetes.io/control-plane
         operator: DoesNotExist
+      - key: kubernetes.io/hostname
+        operator: NotIn
+        values:
+          - k8s-work-8
   # Only announce IoT services
   serviceSelector:
     matchLabels:
