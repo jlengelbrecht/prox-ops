@@ -268,6 +268,8 @@ VERSION_EDITS = [
     ("  uses: owner/action@" + "a" * 40 + " # v4.39.2", "  uses: owner/action@" + "b" * 40 + " # v4.39.7"),
     ("  python-version: '3.13'", "  python-version: '3.15'"),
     ('  TERRAFORM_VERSION="1.17.1"', '  TERRAFORM_VERSION="1.17.3"'),
+    ("    set talos_version v1.14.8", "    set talos_version v1.14.9"),
+    ("  - image: repo/app:1.2-alpine", "  - image: repo/app:1.3-alpine"),
 ]
 OTHER_EDITS = [
     ("  image: repo/app:1.2.3", "  image: other/app:1.2.4"),
@@ -275,6 +277,12 @@ OTHER_EDITS = [
     ("  uses: owner/action@" + "a" * 40, "  uses: evil/action@" + "b" * 40),
     ("  run: tool 1.2.3", "  run: tool 1.2.4 --force"),
     ("  hostNetwork: false", "  hostNetwork: true"),
+    ('  RETRY_DELAY_SECONDS: "0.5"', '  RETRY_DELAY_SECONDS: "1.0"'),
+    ("  address: 10.0.0.1", "  address: 10.0.0.2"),
+    ("  image: 10.0.0.1:5000/app:1.2.3", "  image: 10.0.0.2:5000/app:1.2.4"),
+    ('  minVersion: "1.3"', '  minVersion: "1.2"'),
+    ('  min_version: "1.3"', '  min_version: "1.2"'),
+    ("  delay: 0.5 # version 1.2.3", "  delay: 1.0 # version 1.2.4"),
     ("  tag: 1.2.3", "  tag: 1.2.3"),
 ]
 

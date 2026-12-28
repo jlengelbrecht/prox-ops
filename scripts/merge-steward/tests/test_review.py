@@ -175,7 +175,7 @@ def test_with_ai_off_nothing_changes():
 
 
 def run_with_record(result, app=5615799, sha=SHA, **kw):
-    text = f"{review.record(sha, result)}\n<!-- merge-steward-render sha={SHA} verdict=pass reason=1 Deployment -->"
+    text = f"{review.record(sha, result)}\n<!-- merge-steward-render rules=2 sha={SHA} verdict=pass reason=1 Deployment -->"
     runs = REQUIRED + [dict(recorded(), app={"id": app}, output={"text": text})]
     return evaluate(renovate_pr(), runs=runs, **kw)
 
@@ -325,7 +325,7 @@ def test_a_fence_cannot_open_inside_a_list_item():
 
 def test_clean_keeps_a_render_record_parseable():
     reason = fold.clean("A & B -> done")
-    record = f"<!-- merge-steward-render sha={'a' * 40} verdict=pass reason={reason} -->"
+    record = f"<!-- merge-steward-render rules=2 sha={'a' * 40} verdict=pass reason={reason} -->"
     found = steward._RENDER.search(record)
     assert found and found.group("reason") == reason
 

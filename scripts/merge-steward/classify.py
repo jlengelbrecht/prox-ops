@@ -16,11 +16,15 @@ ALL_TYPES = ["digest", "pinDigest", "pin", "patch", "minor", "major", "replaceme
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 # A version number standing on its own: not part of a digest, hash or longer word.
 _VERSION = re.compile(r"(?<![0-9A-Za-z])v?(\d+(?:\.\d+)*)(?![0-9A-Za-z])")
-# What Renovate rewrites on a line: an image digest, a commit SHA, or a dotted version.
+# What Renovate rewrites on a line: an image digest, a commit SHA, or a dotted version. A dotted
+# number only counts as a version after a field that holds one, so a delay of 0.5 or an address
+# does not, and neither does a lowest or highest allowed version.
 _IMAGE_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\b")
 _BARE_DIGEST = re.compile(r"\bsha256:[0-9a-f]{64}\b")
 _COMMIT_SHA = re.compile(r"(?<=@)[0-9a-f]{40}\b")
-_DOTTED = re.compile(r"(?<![0-9A-Za-z.])v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.]+)*(?![0-9A-Za-z])")
+_DOTTED = re.compile(r"(?<![0-9A-Za-z.])v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.]+)*(?![0-9A-Za-z/:]|\.[0-9])")
+_VERSION_FIELD = re.compile(r"""^[^#]*?(?<![\w.-])(?!(?:min|max)[_-])(?:[\w.]+[_-])*(?:tag|version|appVersion|image|uses|ref|rev)"""
+                            r"""["']?(?:\s*[:=]|\s)\s*""", re.IGNORECASE)
 
 
 @dataclass
@@ -286,9 +290,10 @@ def release_exception(packages, files, policy):
 
 
 def _versions_masked(line):
-    for pattern, mark in ((_IMAGE_DIGEST, ""), (_BARE_DIGEST, "<digest>"), (_COMMIT_SHA, "<sha>"), (_DOTTED, "<version>")):
+    for pattern, mark in ((_IMAGE_DIGEST, ""), (_BARE_DIGEST, "<digest>"), (_COMMIT_SHA, "<sha>")):
         line = pattern.sub(mark, line)
-    return line
+    field = _VERSION_FIELD.match(line)
+    return field.group() + _DOTTED.sub("<version>", line[field.end():]) if field else line
 
 
 def version_only(file):

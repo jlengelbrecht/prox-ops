@@ -29,8 +29,11 @@ from ghapi import GitHub, GitHubError
 POLICY = Path(__file__).with_name("policy.yaml")
 _APPROVAL = re.compile(r"^<!-- merge-steward-approval login=(?P<login>[A-Za-z0-9-]+) event=(?P<event>[0-9]+) "
                        r"fp=(?P<fp>[0-9a-f]{64}) -->$", re.MULTILINE)
-# The render result, kept in the app-written check run so later events can reuse it.
-_RENDER = re.compile(r"^<!-- merge-steward-render sha=(?P<sha>[0-9a-f]{40}) verdict=(?P<verdict>pass|hold|needs-human) "
+# The render result, kept in the app-written check run so later events can reuse it. Raise
+# RENDER_RULES when render.py gets stricter: a result from older rules is then not reused.
+RENDER_RULES = 2
+_RENDER = re.compile(rf"^<!-- merge-steward-render rules={RENDER_RULES} "
+                     r"sha=(?P<sha>[0-9a-f]{40}) verdict=(?P<verdict>pass|hold|needs-human) "
                      r"reason=(?P<reason>[^\n]*?) -->$", re.MULTILINE)
 RENDER_WAITING = "render not evaluated yet"
 # Activity entries that put a commit on a branch.
@@ -91,7 +94,7 @@ def recorded_render(gh, sha, policy):
 
 
 def render_record(sha, stage):
-    return f"<!-- merge-steward-render sha={sha} verdict={stage.verdict} reason={fold.clean(stage.reason)} -->"
+    return f"<!-- merge-steward-render rules={RENDER_RULES} sha={sha} verdict={stage.verdict} reason={fold.clean(stage.reason)} -->"
 
 
 def render_stage(gh, pr, paths, policy, render_dir, age_minutes):

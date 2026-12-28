@@ -26,9 +26,9 @@ COMMITTED_AT = "2026-11-04T11:00:00Z"
 # Every check the policy requires, green, from the expected app.
 REQUIRED = [{"name": c["name"], "app": {"id": c["app_id"]}, "status": "completed", "conclusion": "success"}
             for c in POLICY["required_checks"]]
-def recorded(verdict="pass", reason="1 Deployment", app=5615799, sha=SHA, run_id=10):
+def recorded(verdict="pass", reason="1 Deployment", app=5615799, sha=SHA, run_id=10, rules="rules=2 "):
     """An earlier merge-steward check run carrying a render record."""
-    text = f"<!-- merge-steward-render sha={sha} verdict={verdict} reason={reason} -->"
+    text = f"<!-- merge-steward-render {rules}sha={sha} verdict={verdict} reason={reason} -->"
     return {"id": run_id, "name": "merge-steward", "app": {"id": app}, "status": "completed",
             "conclusion": "failure", "output": {"text": text}}
 
@@ -622,7 +622,8 @@ def test_render_flags_reach_the_verdict():
 
 
 def test_render_record_from_another_app_or_commit_is_ignored(monkeypatch):
-    for other in (recorded(app=15368), recorded(sha="d" * 40)):
+    # Another app, another commit, and results from older render rules.
+    for other in (recorded(app=15368), recorded(sha="d" * 40), recorded(rules=""), recorded(rules="rules=1 ")):
         verdict, check, _ = run(renovate_pr(), runs=REQUIRED + [other])
         assert verdict is None and check is None  # nothing published while the PR run is pending
 
@@ -652,7 +653,7 @@ def run_with_artifact(directory, runs=None):
 
 def test_pull_request_run_classifies_the_artifact_and_records_it(tmp_path):
     verdict, check = run_with_artifact(artifact(tmp_path))
-    assert verdict == "pass" and f"merge-steward-render sha={SHA} verdict=pass" in check["output"]["text"]
+    assert verdict == "pass" and f"merge-steward-render rules=2 sha={SHA} verdict=pass" in check["output"]["text"]
 
 
 def test_artifact_failures_are_needs_human(tmp_path):
