@@ -278,3 +278,24 @@ spec:
                   resources:
                     limits:
                       memory: 512Mi
+    # The router doesn't listen until the journal replay is done. That took 46
+    # seconds at 160,404 records, and the base's liveness probe kills it about
+    # 4 seconds later. This allows 5 minutes to start. Liveness and readiness
+    # checks begin once it passes.
+    - patch: |-
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: agent-router
+        spec:
+          template:
+            spec:
+              containers:
+                - name: agent-router
+                  startupProbe:
+                    httpGet:
+                      path: /health
+                      port: http
+                    periodSeconds: 5
+                    timeoutSeconds: 5
+                    failureThreshold: 60
