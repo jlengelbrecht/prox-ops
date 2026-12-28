@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign in on this workstation and stage the resulting LiteLLM credential."""
+"""Check or renew the shared LiteLLM subscription logins."""
 
 import argparse
 import base64
@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -22,23 +23,62 @@ TOKEN_ROOT = "/var/lib/litellm/chatgpt"
 TOKEN_DIRS = {"CHATGPT_TOKEN_DIR": TOKEN_ROOT + "/chatgpt-gen-20261110-01",
               "XAI_OAUTH_TOKEN_DIR": TOKEN_ROOT + "/xai"}
 HELPER = "/opt/subscription-auth/subscription_auth.py"
-LOGIN = """
+# An unapproved Warpgate session holds the first request until someone approves it.
+APPROVAL_TIMEOUT = 300
+SIGN_IN_TIMEOUT = 1000
+GROK_LOGIN = """
 import sys
 from litellm._logging import verbose_logger
 
 verbose_logger.disabled = True
 try:
-    if sys.argv[1] == 'codex':
-        from litellm.llms.chatgpt.authenticator import Authenticator
-        authenticator = Authenticator()
-        authenticator.get_access_token()
-        if not authenticator.get_account_id():
-            raise ValueError()
-    else:
-        from litellm.llms.xai.oauth import XAIOAuthAuthenticator
-        XAIOAuthAuthenticator().login(no_browser=True)
+    from litellm.llms.xai.oauth import XAIOAuthAuthenticator
+    XAIOAuthAuthenticator().login(no_browser=True)
 except Exception:
     sys.exit('Provider sign-in failed or timed out.')
+"""
+# Runs in the proxy container, which rereads auth.json on every request. The
+# tokens stay on its volume. Output is the device code and fixed messages.
+CODEX_LOGIN = """
+import json, os, sys, tempfile, time
+
+target, operation = sys.argv[1:]
+# Library errors can include the provider's response.
+os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
+step = 'start'
+try:
+    with tempfile.TemporaryDirectory(prefix='.reconnect-', dir=target) as work:
+        from litellm._logging import verbose_logger
+        verbose_logger.disabled = True
+        from litellm.llms.chatgpt.authenticator import Authenticator
+        step = 'sign-in'
+        login = Authenticator(auth_file=work + '/auth.json')
+        login.get_access_token()
+        login.get_account_id()
+        step = 'validation'
+        with open(work + '/auth.json') as stream:
+            record = json.load(stream)
+        fields = ('access_token', 'refresh_token', 'id_token', 'account_id')
+        clean = {field: record[field] for field in fields}
+        if not all(isinstance(value, str) and value for value in clean.values()):
+            raise ValueError()
+        clean['expires_at'] = record['expires_at']
+        if clean['expires_at'] <= time.time() + 120:
+            raise ValueError()
+        step = 'activation'
+        fresh = work + '/fresh.json'
+        with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
+            json.dump(clean, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(fresh, target + '/auth.json')
+        folder = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+        os.fsync(folder)
+        os.close(folder)
+    print('codex activated ' + operation, flush=True)
+except Exception:
+    print('Codex reconnect failed during ' + step + '.', flush=True)
+    sys.exit(1)
 """
 
 
@@ -63,8 +103,26 @@ class Kubectl:
             raise WorkflowError(f"Kubernetes {args[0]} failed. Check context, cluster access and RBAC.")
         return result.stdout
 
-    def resource(self, *args):
-        return json.loads(self.run("get", *args, "-o", "json"))
+    def resource(self, *args, timeout=20):
+        return json.loads(self.run("get", *args, "-o", "json", timeout=timeout))
+
+    def stream(self, *args, timeout):
+        """Relay output as it arrives, then return its lines."""
+        process = subprocess.Popen(self.base + list(args), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, text=True)
+        timer = threading.Timer(timeout, process.kill)
+        timer.start()
+        lines = []
+        try:
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                lines.append(line.rstrip("\r\n"))
+        finally:
+            timer.cancel()
+            process.kill()
+            process.stdout.close()
+            process.wait()
+        return lines
 
     def create(self, body):
         return json.loads(self.run("create", "-f", "-", "-o", "json", body=body))
@@ -86,8 +144,8 @@ class Kubectl:
         raise WorkflowError(f"Job {name} did not finish before the deadline.")
 
 
-def deployment_image(kube):
-    deployment = kube.resource("deployment", "litellm")
+def deployment_image(kube, timeout=20):
+    deployment = kube.resource("deployment", "litellm", timeout=timeout)
     spec = deployment["spec"]
     template = spec["template"]
     pod = template["spec"]
@@ -137,18 +195,18 @@ def status(kube, provider, image):
         kube.delete_job(name)
 
 
-def sign_in(provider, directory):
+def sign_in_grok(directory):
     try:
         version = importlib.metadata.version("litellm")
     except importlib.metadata.PackageNotFoundError:
         version = None
     if version != "1.111.1":
-        raise WorkflowError("Run reconnect with a workstation Python environment containing litellm==1.111.1.")
+        raise WorkflowError("Run the Grok reconnect with a workstation Python environment containing litellm==1.111.1.")
     env = {name: os.environ[name] for name in (
         "HOME", "PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR",
     ) if name in os.environ}
-    env.update(CHATGPT_TOKEN_DIR=str(directory), XAI_OAUTH_TOKEN_DIR=str(directory))
-    result = subprocess.run([sys.executable, "-c", LOGIN, provider], env=env, timeout=1000)
+    env.update(XAI_OAUTH_TOKEN_DIR=str(directory))
+    result = subprocess.run([sys.executable, "-c", GROK_LOGIN], env=env, timeout=SIGN_IN_TIMEOUT)
     if result.returncode:
         raise WorkflowError("Browser sign-in did not complete.")
     with (directory / "auth.json").open("rb") as stream:
@@ -199,10 +257,19 @@ def stage_job(kube, image, provider, operation, credential):
             print("Temporary Secret cleanup was not confirmed. The Job owns it.", file=sys.stderr)
 
 
-def reconnect(kube, provider, image):
+def reconnect_codex(kube, image):
     operation = uuid.uuid4().hex
+    lines = kube.stream("exec", "deployment/litellm", "-c", "litellm", "--", "python3", "-B", "-c",
+                        CODEX_LOGIN, TOKEN_DIRS["CHATGPT_TOKEN_DIR"], operation, timeout=SIGN_IN_TIMEOUT)
+    if f"codex activated {operation}" not in lines:
+        raise WorkflowError("The new Codex login was not confirmed. Check status before retrying.")
+    return status(kube, "codex", image)
+
+
+def reconnect_grok(kube, image):
+    provider, operation = "grok", uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix="litellm-subscription-") as directory:
-        credential = sign_in(provider, Path(directory))
+        credential = sign_in_grok(Path(directory))
     stage_job(kube, image, provider, operation, credential)
     del credential
     try:
@@ -229,11 +296,14 @@ def main():
     args = parser.parse_args()
     kube = Kubectl(args)
     try:
-        image = deployment_image(kube)
+        print("Contacting the cluster. If this goes through Warpgate, approve the session there.", flush=True)
+        image = deployment_image(kube, timeout=APPROVAL_TIMEOUT)
         if args.command == "status":
             return 0 if status(kube, args.provider, image) else 1
+        if args.provider == "codex":
+            return 0 if reconnect_codex(kube, image) else 1
         print("After browser sign-in LiteLLM will restart briefly.", flush=True)
-        return 0 if reconnect(kube, args.provider, image) else 1
+        return 0 if reconnect_grok(kube, image) else 1
     except WorkflowError as error:
         print(error, file=sys.stderr)
     except (OSError, KeyError, ValueError, StopIteration, subprocess.TimeoutExpired, KeyboardInterrupt):
