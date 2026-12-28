@@ -133,5 +133,5 @@ def test_no_manual_package_rule_shadows_a_release_exception():
 def test_regex_matchers_catch_every_image_name():
     rules = {r["reason"]: r for r in POLICY["manual_packages"]}
     for name in ("docker.io/nousresearch/hermes-agent", "hermes-agent", "ghcr.io/vectorize-io/hindsight-api",
-                 "hindsight", "ghcr.io/paperclipai/paperclip", "n8nio/n8n", "docker.io/n8nio/n8n"):
+                 "hindsight", "n8nio/n8n", "docker.io/n8nio/n8n"):
         assert any(any(name_match(p, name) for p in r["match"]) for r in rules.values()), name

@@ -257,7 +257,7 @@ def test_protected_path_and_job_manifest_are_needs_human():
 def test_manual_package_respects_update_types():
     assert stage(["| docker.io/mariadb | minor | `11.4.8` → `11.8.9` |"], labels=("update/minor",)).verdict == NEEDS
     assert stage(["| docker.io/mariadb | patch | `11.4.8` → `11.4.9` |"]).verdict == PASS
-    assert stage(["| ghcr.io/paperclipai/paperclip | patch | `1.0.0` → `1.0.1` |"]).verdict == NEEDS
+    assert stage(["| ghcr.io/vectorize-io/hindsight-api | patch | `1.0.0` → `1.0.1` |"]).verdict == NEEDS
 
 
 def test_zero_x_minor_and_breaking_markers():

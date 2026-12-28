@@ -208,16 +208,6 @@ spec:
         - dl.google.com
         # setup-node fallback when a version is missing from its manifest.
         - nodejs.org
-    - name: agent-flow-kit
-      repoUrl: https://github.com/jlengelbrecht/agent-flow-kit
-      # CI is fixture-based, with no live services or credentials. Resources
-      # stay at the template default until a measured run says otherwise.
-      minRunners: 0
-      maxRunners: 2
-      # Built by the private runner-images repository and pinned by digest:
-      # runner-base (gh, Node.js 24, ShellCheck, yq) plus python3, sqlite3,
-      # openssh-client, perl and column for the kit's test suite.
-      runnerImage: ghcr.io/jlengelbrecht/runner-afk@sha256:27b639562ff2ee3d669a366b283bd95a3913eaeac7ee63bb6e24bce04ae15297
     - name: prox-ops-steward
       repoUrl: https://github.com/jlengelbrecht/prox-ops
       # Review runners for the merge steward. One runner is the review queue:
@@ -270,7 +260,7 @@ spec:
   # The policy therefore sees the destination as the envoy-internal endpoint on
   # its pod port 10443, never as the VIP or the FQDN, so a toFQDNs rule never
   # matches. These names get a DNS allowance and one toEndpoints rule to the
-  # gateway pods instead (same lane as the Paperclip and Obsidian policies).
+  # gateway pods instead (same lane as the Obsidian policy).
   # The rule is L3/L4, so a runner with it can reach every envoy-internal
   # route; each route enforces its own authentication. envoy-external is
   # deliberately not admitted.
