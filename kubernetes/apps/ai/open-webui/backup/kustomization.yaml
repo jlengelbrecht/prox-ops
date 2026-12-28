@@ -15,3 +15,8 @@ patches:
       - op: replace
         path: /spec/restic/moverResources/limits/memory
         value: 2Gi
+      # Clears the lock a killed first backup left behind. It runs once per
+      # value and only removes locks older than 30 minutes.
+      - op: add
+        path: /spec/restic/unlock
+        value: first-backup-2026-12-28
