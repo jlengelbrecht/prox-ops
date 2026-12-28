@@ -15,7 +15,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 APP = ROOT / 'kubernetes/apps/ai/hermes-hindsight/app'
 OBS = ROOT / 'kubernetes/apps/observability/kube-prometheus-stack/app'
-CHART = pathlib.Path(os.environ.get('HINDSIGHT_CHART', '/home/devbox/.cache/helm/repository/hindsight-1.2.1.tgz'))
+CHART = pathlib.Path(os.environ.get('HINDSIGHT_CHART', '/home/devbox/.cache/helm/repository/hindsight-1.4.1.tgz'))
 HELM = os.environ.get('HINDSIGHT_HELM', 'helm')
 PROMETHEUS_CHART = os.environ.get('PROMETHEUS_CHART')  # the version the HelmRelease pins; see the workflow
 
@@ -103,10 +103,10 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('permissions:\n  contents: read', workflow)
         self.assertIn('hindsight-metrics-ci-assets.py', workflow)
         self.assertIn('"$work/bin/helm" pull "$CHART_REPO/hindsight" --version "$CHART_VERSION"', workflow)
-        self.assertIn('[[ "$CHART_VERSION" == "1.2.1" ]]', workflow)
+        self.assertIn('[[ "$CHART_VERSION" == "1.4.1" ]]', workflow)
         self.assertIn('[[ "$CHART_REPO" == "oci://ghcr.io/vectorize-io/charts" ]]', workflow)
         self.assertIn('"$work/bin/helm" show chart "$work/hindsight-$CHART_VERSION.tgz"', workflow)
-        self.assertIn('967438cfbc5e3737da176cb33d52840268add6c84c2039c12513f3597748ecca', workflow)
+        self.assertIn('3a4645463885652d3557e4b07d360ad3bcaf2661a2b5b954cf2bea48b3781938', workflow)
         self.assertIn('ea375e7372f9aa029129d4b2d16c66b7750b7f1213c4f66f910d981c895818d8', workflow)
         self.assertIn('sha256sum -c', workflow)
         self.assertIn('-p test_worker_topology.py', workflow)
