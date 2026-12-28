@@ -5,15 +5,22 @@ This is an internal sign-in deployment of [v0.2.0](https://github.com/homelab-0/
 ## Verify and enroll
 
 1. Check the Authentik worker and the `open-approval-infra` and `open-approval` Flux Kustomizations. The migration hook must succeed before the service becomes ready. Verify the HTTPRoute is accepted and resolves the inbox Service.
-2. Sign in at <https://approval.homelab0.org/> with the enrolled human Authentik administrator. Use a fresh sign-in to pick up the Authentik display name. Expect the homelab inbox with no requests. The first Person is a Tenant admin and belongs to the `reviewers` group. The Policy has no Integrations, Runtimes or allow rules. Group membership alone cannot authorize an action.
+2. Sign in at <https://approval.homelab0.org/> with the enrolled human Authentik administrator. Use a fresh sign-in to pick up the Authentik display name. Expect the homelab inbox with no requests. The enrolled operator should see both Admin and Reviewer and have access to the Policy page. The Policy has no Integrations, Runtimes or allow rules. Group membership alone cannot authorize an action.
 3. For additional people, verify the issuer and subject shown on the non-member page privately. Never post a subject, cookie or callback code. Edit the encrypted `homelab.yaml` entry in `infra/policy.sops.yaml` with SOPS, preserving existing bindings. Give each Person a permanent handle. Follow the [operator guide](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#enroll-people-and-register-runtimes) for membership and identity recovery. Verify each new membership with a fresh sign-in.
 4. Before enabling real approvals, establish tested off-cluster database backups, enroll each human separately, revise the Authentik access policy for the intended audience, and verify one credential per Runtime against independent inbox sessions. Register a new Integration and isolate its provider before routing any calls. Advance the Runtime revision when changing bindings. Never enable a fallback to an existing shared credential.
 
-## Delegate roles to Authentik
+## Manage roles in Authentik
 
-The encrypted Policy still supplies the initial roles during the upgrade. Add the enrolled human directly to `open-approval-admins` and `open-approval-reviewers` in Authentik before switching. The provider maps those memberships independently to `OpenApproval.Admin` and `OpenApproval.Reviewer`. Membership in `authentik Admins` permits sign-in but supplies neither application role.
+The Tenant uses `role_source: oidc`. In Authentik under **Directory → Groups**, add or remove the enrolled human directly in the appropriate groups.
 
-After confirming the assignments and v0.2.0 rollout, follow the [role migration](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#use-identity-provider-roles). Set `role_source: oidc` in the encrypted Tenant file and remove static admins and the reviewers group in the same edit. Preserve the enrolled issuer, subject and handle. Verify the Policy reload and confirm the account label, both roles and Policy access in a new session. The sign-in provider cannot enroll people or change action rules.
+| Group | ID token role | Access |
+| --- | --- | --- |
+| `open-approval-admins` | `OpenApproval.Admin` | Tenant oversight and the Policy page |
+| `open-approval-reviewers` | `OpenApproval.Reviewer` | Decisions allowed by the request's action rules |
+
+Assign both for an operator who needs both. Membership in `authentik Admins` allows sign-in but supplies neither application role. The issuer and subject determine which Person signs in. A display name change preserves the binding, audit trail and Runtime ownership.
+
+Use a fresh sign-in after changing group membership. Verify the expected roles and Policy access. Existing role sessions expire within 15 minutes of token issuance. For urgent removal, follow the [operator guide](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/runtime-registration.md#emergency-containment). If the mapping fails, restore the previous encrypted Policy from the upgrade revision through GitOps, check the reload, and sign in again. Preserve any later enrollments and rule changes when [switching role sources](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#use-identity-provider-roles).
 
 ## Operate
 
