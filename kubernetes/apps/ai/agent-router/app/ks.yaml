@@ -8,7 +8,7 @@
 # Kustomization it renders with a spec.patches list of its own, and kustomize
 # replaces a list that has no merge key instead of merging it, so a
 # spec.patches written on a direct child of cluster-apps is dropped before it
-# is applied. The seven patches below are the whole reason this object exists -
+# is applied. The patches below are the whole reason this object exists -
 # without them the release's placeholder hostname and Gateway would ship, so
 # would its portable NetworkPolicy, the pod would carry no credential for a
 # private image, it would carry no name for its own plane, every catalog
@@ -80,7 +80,7 @@ spec:
   wait: true
   retryInterval: 1m
   timeout: 5m
-  # All seven patches name their object outright instead of through a `target:`
+  # All patches name their object outright instead of through a `target:`
   # selector, on purpose: kustomize treats a selector that matches nothing as
   # nothing to do, and treats a named object that is not there as an error. A
   # release that renames or drops the HTTPRoute, the NetworkPolicy, the
@@ -261,3 +261,20 @@ spec:
                   env:
                     - name: HOOK_PLANE_URL
                       value: https://agent-router.homelab0.org
+    # The router replays its whole audit journal, which is never trimmed, on
+    # every start and builds its indexes in memory. At the base's 128Mi it was
+    # OOM killed seconds after starting, before it logged the replay. The
+    # request and the CPU values stay the base's.
+    - patch: |-
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: agent-router
+        spec:
+          template:
+            spec:
+              containers:
+                - name: agent-router
+                  resources:
+                    limits:
+                      memory: 512Mi
