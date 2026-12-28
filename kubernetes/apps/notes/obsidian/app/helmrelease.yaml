@@ -60,7 +60,7 @@ spec:
             image:
               repository: lscr.io/linuxserver/obsidian
               # renovate: datasource=docker depName=lscr.io/linuxserver/obsidian
-              tag: v1.15.1-ls153@sha256:de6f29048621ee475bf14a7554eabf4799d83b2181566a4fdc9f58c009d6a1dc
+              tag: v1.16.2-ls159@sha256:c920118d4c07f7b7e8448f476a0185ea69ce8bcb5197c55f4557fb98d9292508
             env:
               TZ: America/New_York
               PUID: "1000"
