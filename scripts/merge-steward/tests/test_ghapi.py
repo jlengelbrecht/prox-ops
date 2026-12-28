@@ -290,14 +290,13 @@ def test_reads_the_app_can_make_use_the_app_and_everything_else_the_workflow_tok
     gh.paginate("pulls?state=open")
     gh.paginate(f"commits/{SHA}/check-runs?filter=latest", key="check_runs")
     gh.paginate("issues/7/comments")
-    gh.paginate("issues/7/timeline")
     gh.paginate(f"commits/{SHA}/status", key="statuses")
     gh.get(f"commits/{SHA}")
     gh.get(f"commits/{SHA}/pulls")
     gh.get("contents/kubernetes/a.yaml?ref=" + SHA)
     gh.paginate("activity?ref=refs%2Fheads%2Fx")
     gh.get("collaborators/someone/permission")
-    assert [entry[0] for entry in log] == ["app"] * 6 + ["workflow"] * 6
+    assert [entry[0] for entry in log] == ["app"] * 5 + ["workflow"] * 6
 
 
 def test_every_write_stays_on_the_workflow_token():
@@ -370,3 +369,24 @@ def test_read_classes_do_not_match_lookalike_paths():
     for other in ("pullsx", "contents/pulls/x", "commits/abc/check-runs", f"commits/{SHA}/status", "issues/7/labels",
                   "issues/x/comments", "repos/o/r/pulls"):
         assert ghapi.read_class(other) is None
+
+
+def test_graphql_returns_the_data_and_treats_an_error_answer_as_a_failure(client):
+    gh, script, _ = client(Response({"data": {"x": 1}}),
+                           Response({"data": {"x": None}, "errors": [{"type": "NOT_FOUND"}]}),
+                           Response({"errors": [{"type": "RATE_LIMITED"}]}),
+                           Response({"data": None}))
+    assert gh.graphql("query", number=7) == {"x": 1}
+    sent = script.requests[0]
+    assert (sent.full_url, sent.get_method()) == ("https://api.github.com/graphql", "POST")
+    assert json.loads(sent.data) == {"query": "query", "variables": {"number": 7}}
+    for limited in (False, True, False):
+        with pytest.raises(GitHubError) as err:
+            gh.graphql("query")
+        assert err.value.rate_limited is limited
+
+
+def test_graphql_uses_the_workflow_token():
+    base = GitHub("workflow", "o/r")
+    base.graphql = lambda query, **variables: ("workflow", query, variables)
+    assert SplitGitHub(base, GitHub("app", "o/r")).graphql("q", number=7) == ("workflow", "q", {"number": 7})

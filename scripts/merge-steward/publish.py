@@ -26,10 +26,33 @@ def _when(stamp):
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
-def newest_label_event(timeline, label):
-    """The newest `labeled` event for the label in the PR timeline, or None."""
-    applied = [e for e in timeline if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == label]
-    return applied[-1] if applied else None
+# GitHub shows a workflow or app token only the oldest 310 events a history query matches, and
+# drops the newest without saying so (#1914). Asking for labels alone stays far below that.
+LABEL_EVENTS_READABLE = 300
+_LABEL_EVENTS = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    timelineItems(last: 100, itemTypes: [LABELED_EVENT]) {
+      filteredCount
+      nodes { ... on LabeledEvent { id createdAt label { name } actor { __typename login } } }
+    }
+  } }
+}"""
+
+
+def newest_label_event(gh, number, label):
+    """The newest time the label was applied to the PR as {id, created_at, login}, or None."""
+    owner, name = gh.repo.split("/")
+    found = gh.graphql(_LABEL_EVENTS, owner=owner, name=name, number=number)
+    items = found["repository"]["pullRequest"]["timelineItems"]
+    if items["filteredCount"] >= LABEL_EVENTS_READABLE:
+        raise GitHubError("too many label events", f"pulls/{number}")
+    applied = [n for n in items["nodes"] if (n.get("label") or {}).get("name") == label]
+    if not applied:
+        return None
+    newest, actor = applied[-1], applied[-1].get("actor") or {}
+    # GraphQL names an app without its [bot] suffix, which could equal a person's login.
+    login = actor.get("login") if actor.get("__typename") == "User" else f"{actor.get('login') or 'unknown'}[bot]"
+    return {"id": newest["id"], "created_at": newest["createdAt"], "login": login}
 
 
 def labeller_problem(gh, login):
@@ -51,23 +74,17 @@ def labeller_problem(gh, login):
     return f"{login} is not a repository admin"
 
 
-def label_postdates_head(timeline, event):
-    """True when the label event is newer than every commit and force push in the timeline.
+def label_postdates_head(pr, event, commits, pushes):
+    """True when the label is newer than every commit of the PR and every push to its branch.
 
-    Commit events carry git dates, force pushes a server time. A commit without a date
-    counts as newer, so the check fails closed.
+    Commits carry git dates, pushes a server time from the branch activity log. A missing date,
+    a commit list cut short, or a log that does not show the head yet all fail closed.
     """
-    labelled = _when(event["created_at"])
-    for item in timeline:
-        if item.get("event") == "committed":
-            stamp = (item.get("committer") or {}).get("date")
-        elif item.get("event") == "head_ref_force_pushed":
-            stamp = item.get("created_at")
-        else:
-            continue
-        if not stamp or _when(stamp) >= labelled:
-            return False
-    return True
+    if len(commits) != pr["commits"] or pr["head"]["sha"] not in [p.get("after") for p in pushes]:
+        return False
+    stamps = [((c.get("commit") or {}).get("committer") or {}).get("date") for c in commits]
+    stamps += [p.get("timestamp") for p in pushes]
+    return all(s and _when(s) < _when(event["created_at"]) for s in stamps)
 
 
 def remove_label(gh, number, label):

@@ -62,6 +62,11 @@ class FakeGitHub:
     def post(self, path, body):
         self.writes.append(("POST", path, body))
 
+    def graphql(self, query, **variables):
+        assert variables == {"owner": "o", "name": "r", "number": 7}
+        nodes = self.get("label events")
+        return {"repository": {"pullRequest": {"timelineItems": {"filteredCount": len(nodes), "nodes": nodes[-100:]}}}}
+
     def patch(self, path, body):
         self.writes.append(("PATCH", path, body))
 
@@ -97,11 +102,11 @@ OWN_PUSHES = [push(SHA)]
 PERSON_ON_TOP = [push(SHA, "owner", "push", "2026-11-04T11:30:00Z"), push(EARLIER)]
 
 
-def routes(pr, runs=None, statuses=None, timeline=None, permission="admin", content="kind: Deployment\n",
+def routes(pr, runs=None, statuses=None, labelled=None, permission="admin", content="kind: Deployment\n",
            files=None, comments=None, commits=None, activity=None, renovate_files=None, line_comments=None):
     return {
         "pulls/7": pr,
-        "pulls/7/commits": commits or [OWN_COMMIT],
+        "pulls/7/commits": commits or [dated(COMMITTED_AT)],
         f"commits/{SHA}": dict(OWN_COMMIT, files=renovate_files or files or FILES),
         f"commits/{EARLIER}": dict(RENOVATE_BELOW, files=renovate_files or FILES),
         "activity": OWN_PUSHES if activity is None else activity,
@@ -110,7 +115,7 @@ def routes(pr, runs=None, statuses=None, timeline=None, permission="admin", cont
         "contents/": {"encoding": "base64", "content": base64.b64encode(content.encode()).decode()},
         f"commits/{SHA}/check-runs": {"check_runs": runs if runs is not None else REQUIRED + [recorded()]},
         f"commits/{SHA}/status": {"statuses": statuses or []},
-        "issues/7/timeline": timeline if timeline is not None else [COMMIT_EVENT],
+        "label events": labelled or [],
         "collaborators/": permission if isinstance(permission, Exception) else {"permission": permission},
         "issues/7/comments": comments or [],
         "pulls/7/comments": line_comments or [],
@@ -381,34 +386,40 @@ def approved_pr():
     return renovate_pr("major", labels=["update/major", LABEL])
 
 
-COMMIT_EVENT = {"event": "committed", "sha": SHA, "committer": {"date": COMMITTED_AT}}
-LABEL_EVENT = {"event": "labeled", "id": 501, "created_at": LABELLED_AT, "label": {"name": LABEL},
-               "actor": {"login": "owner"}}
-EVENTS = [COMMIT_EVENT, LABEL_EVENT]
+OTHER_LABEL = {"id": "LE_500", "createdAt": COMMITTED_AT, "label": {"name": "renovate"},
+               "actor": {"__typename": "Bot", "login": "renovate"}}
+LABEL_EVENT = {"id": "LE_501", "createdAt": LABELLED_AT, "label": {"name": LABEL},
+               "actor": {"__typename": "User", "login": "owner"}}
+EVENTS = [OTHER_LABEL, LABEL_EVENT]
+
+
+def dated(when, sha=SHA):
+    commit = OWN_COMMIT["commit"]
+    return dict(OWN_COMMIT, sha=sha, commit=dict(commit, committer=dict(commit["committer"], date=when)))
 
 
 def test_admin_override_records_the_approved_diff_and_survives_a_clean_rerun():
-    verdict, check, gh = run(approved_pr(), labeled_sha=SHA, timeline=EVENTS)
+    verdict, check, gh = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)
     assert verdict == "pass" and check["output"]["title"] == "human-approved by owner"
     body = [w[2]["body"] for w in gh.writes if w[1] == "issues/7/comments"][0]
-    assert "merge-steward-approval login=owner event=501 fp=" in body
+    assert "merge-steward-approval login=owner event=LE_501 fp=" in body
     comment = dict(APP_COMMENT, body=body)
-    verdict, _, _ = run(approved_pr(), timeline=EVENTS, comments=[comment])
+    verdict, _, _ = run(approved_pr(), labelled=EVENTS, comments=[comment])
     assert verdict == "pass"
 
 
 def test_override_is_dropped_when_the_diff_changes():
-    _, _, gh = run(approved_pr(), labeled_sha=SHA, timeline=EVENTS)
+    _, _, gh = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)
     body = [w[2]["body"] for w in gh.writes if w[1] == "issues/7/comments"][0]
     comment = dict(APP_COMMENT, body=body)
     changed = [dict(FILES[0], patch="-tag: 2.4.0\n+tag: 9.9.9")]
-    verdict, check, gh = run(approved_pr(), timeline=EVENTS, comments=[comment], files=changed)
+    verdict, check, gh = run(approved_pr(), labelled=EVENTS, comments=[comment], files=changed)
     assert verdict == "needs-human" and ("DELETE", "issues/7/labels/steward%2Fhuman-approved", None) in gh.writes
 
 
 def test_override_needs_the_label_on_the_current_head_and_an_admin():
-    assert run(approved_pr(), labeled_sha="d" * 40, timeline=EVENTS)[0] == "needs-human"
-    verdict, _, gh = run(approved_pr(), labeled_sha=SHA, timeline=EVENTS, permission="write")
+    assert run(approved_pr(), labeled_sha="d" * 40, labelled=EVENTS)[0] == "needs-human"
+    verdict, _, gh = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS, permission="write")
     assert verdict == "needs-human" and ("DELETE", "issues/7/labels/steward%2Fhuman-approved", None) in gh.writes
 
 
@@ -460,33 +471,34 @@ def sticky(gh):
 
 
 def test_approval_survives_a_clean_rebase_but_binds_to_the_label_event():
-    _, _, gh = run(approved_pr(), labeled_sha=SHA, timeline=EVENTS)
-    rebased = EVENTS + [{"event": "head_ref_force_pushed", "created_at": "2026-11-04T13:00:00Z"}]
-    assert run(approved_pr(), timeline=rebased, comments=[sticky(gh)])[0] == "pass"
-    relabelled = rebased + [dict(LABEL_EVENT, id=502, created_at="2026-11-04T12:30:00Z")]
+    _, _, gh = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)
+    rebased = [push(SHA, when="2026-11-04T13:00:00Z")]
+    assert run(approved_pr(), labelled=EVENTS, activity=rebased, comments=[sticky(gh)])[0] == "pass"
+    relabelled = EVENTS + [dict(LABEL_EVENT, id="LE_502", createdAt="2026-11-04T12:30:00Z")]
     # A newer label event has no recorded fingerprint, and it predates the force push.
-    assert run(approved_pr(), timeline=relabelled, comments=[sticky(gh)])[0] == "needs-human"
+    assert run(approved_pr(), labelled=relabelled, activity=rebased, comments=[sticky(gh)])[0] == "needs-human"
+    assert run(approved_pr(), labeled_sha=SHA, labelled=relabelled, activity=rebased)[0] == "needs-human"
 
 
 def test_override_works_end_to_end_with_the_app_as_writer():
-    verdict, _, app = run(approved_pr(), labeled_sha=SHA, timeline=EVENTS)
+    verdict, _, app = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)
     assert verdict == "pass" and "issues/7/comments" in [w[1] for w in app.writes]
-    verdict, _, app = run(approved_pr(), timeline=EVENTS, comments=[sticky(app)])
+    verdict, _, app = run(approved_pr(), labelled=EVENTS, comments=[sticky(app)])
     assert verdict == "pass" and ("PATCH", "issues/comments/1") not in [w[:2] for w in app.writes]
 
 
 def test_approval_is_trusted_by_app_id_and_not_by_login():
-    _, _, clients = run(approved_pr(), labeled_sha=SHA, timeline=EVENTS)
+    _, _, clients = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)
     record = sticky(clients)
     for forged in (dict(record, user={"login": LEGACY_COMMENT_AUTHOR}, performed_via_github_app={"id": 15368}),
                    dict(record, user={"login": "someone"}, performed_via_github_app=None),
                    dict(record, performed_via_github_app={"id": 999}),  # the app's name, another app
                    {k: v for k, v in record.items() if k != "performed_via_github_app"}):
-        assert run(approved_pr(), timeline=EVENTS, comments=[forged])[0] == "needs-human"
+        assert run(approved_pr(), labelled=EVENTS, comments=[forged])[0] == "needs-human"
 
 
 def test_override_label_is_removed_with_the_workflow_token():
-    _, _, clients = run(approved_pr(), timeline=EVENTS)
+    _, _, clients = run(approved_pr(), labelled=EVENTS)
     assert ("DELETE", "issues/7/labels/steward%2Fhuman-approved", None) in clients.gh.writes
 
 
@@ -523,35 +535,64 @@ def test_a_refused_comment_delete_does_not_stop_the_run(capsys):
 
 
 def test_label_without_a_recorded_approval_is_not_approved_by_other_runs():
-    verdict, check, gh = run(approved_pr(), timeline=EVENTS)
+    verdict, check, gh = run(approved_pr(), labelled=EVENTS)
     assert verdict == "needs-human" and "no recorded approval yet" in check["output"]["summary"]
     assert ("DELETE", "issues/7/labels/steward%2Fhuman-approved", None) in gh.writes
-    verdict, _, gh = run(approved_pr(), labeled_sha=SHA, timeline=EVENTS)
-    assert verdict == "pass" and "event=501" in sticky(gh)["body"]
+    verdict, _, gh = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)
+    assert verdict == "pass" and "event=LE_501" in sticky(gh)["body"]
 
 
 def test_commit_after_the_label_without_a_recorded_approval_is_reported_truthfully():
-    later = EVENTS + [{"event": "committed", "sha": "d" * 40, "committer": {"date": "2026-11-04T12:05:00Z"}}]
-    verdict, check, _ = run(approved_pr(), labeled_sha=SHA, timeline=later)
+    for late in ("2026-11-04T12:05:00Z", None):
+        verdict, check, _ = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS, commits=[dated(late)])
+        assert verdict == "needs-human" and "changed after" in check["output"]["summary"]
+
+
+@pytest.mark.parametrize("activity", [
+    [push(SHA, when="2026-11-04T12:05:00Z")],
+    [push(EARLIER, when="2026-11-04T12:05:00Z"), push(SHA)],  # pushed away and back
+    [push(SHA, "owner", "push", "2026-11-04T12:05:00Z"), push(EARLIER)],
+    [push(EARLIER)],  # the log does not show this head yet
+])
+def test_a_push_after_the_label_is_not_approved(activity):
+    assert run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)[0] == "pass"
+    verdict, check, _ = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS, activity=activity)
     assert verdict == "needs-human" and "changed after" in check["output"]["summary"]
-    undated = EVENTS + [{"event": "committed", "sha": "d" * 40}]
-    assert run(approved_pr(), labeled_sha=SHA, timeline=undated)[0] == "needs-human"
 
 
-def test_label_without_a_timeline_event_is_reported():
-    verdict, check, _ = run(approved_pr(), timeline=[COMMIT_EVENT])
+def test_a_commit_list_cut_short_is_not_approved():
+    pr = dict(approved_pr(), commits=300)
+    assert run(pr, labeled_sha=SHA, labelled=EVENTS)[0] == "needs-human"
+
+
+def test_label_without_a_label_event_is_reported():
+    verdict, check, _ = run(approved_pr(), labelled=[OTHER_LABEL])
     assert verdict == "needs-human" and "no labelling event" in check["output"]["summary"]
 
 
+def test_a_label_history_near_the_limit_of_what_github_shows_fails_closed():
+    many = [OTHER_LABEL] * 299 + [LABEL_EVENT]
+    verdict, check, gh = run(approved_pr(), labeled_sha=SHA, labelled=many)
+    assert verdict == "needs-human" and "steward error" in check["output"]["title"]
+    assert not [w for w in gh.writes if w[0] == "DELETE"]
+    assert run(approved_pr(), labeled_sha=SHA, labelled=many[1:])[0] == "pass"
+
+
+def test_an_app_with_an_admins_name_is_not_the_admin():
+    app = [dict(LABEL_EVENT, actor={"__typename": "Bot", "login": "owner"})]
+    _, _, gh = run(approved_pr(), labeled_sha=SHA, labelled=app)
+    assert "collaborators/owner%5Bbot%5D/permission" in gh.gh.reads
+
+
 def test_app_labeller_404_counts_as_not_admin():
-    bot = [COMMIT_EVENT, dict(LABEL_EVENT, actor={"login": "renovate[bot]"})]
-    verdict, check, gh = run(approved_pr(), timeline=bot, permission=GitHubError(404, "collaborators"))
+    bot = [dict(LABEL_EVENT, actor={"__typename": "Bot", "login": "renovate"})]
+    verdict, check, gh = run(approved_pr(), labelled=bot, permission=GitHubError(404, "collaborators"))
     assert verdict == "needs-human" and "not a collaborator" in check["output"]["summary"]
     assert ("DELETE", "issues/7/labels/steward%2Fhuman-approved", None) in gh.writes
 
 
 def test_permission_lookup_403_fails_closed_and_keeps_the_label():
-    verdict, check, gh = run(approved_pr(), timeline=EVENTS, permission=GitHubError(403, "collaborators"))
+    verdict, check, gh = run(approved_pr(), labelled=EVENTS, permission=GitHubError(403, "collaborators"))
     assert verdict == "needs-human" and "steward error" in check["output"]["title"]
     assert not [w for w in gh.writes if w[0] == "DELETE"]
 

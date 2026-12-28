@@ -30,7 +30,7 @@ from ghapi import GitHub, GitHubError
 POLICY = Path(__file__).with_name("policy.yaml")
 # kind: Job, quoted or not, with or without a trailing comment, at any indent (a list item too).
 _JOB_KIND = re.compile(r"""^[ \t]*(?:-[ \t]+)?kind:[ \t]*(["']?)Job\1[ \t]*(?:#.*)?$""", re.MULTILINE)
-_APPROVAL = re.compile(r"^<!-- merge-steward-approval login=(?P<login>[A-Za-z0-9-]+) event=(?P<event>[0-9]+) "
+_APPROVAL = re.compile(r"^<!-- merge-steward-approval login=(?P<login>[A-Za-z0-9-]+) event=(?P<event>[0-9A-Za-z_=-]+) "
                        r"fp=(?P<fp>[0-9a-f]{64}) -->$", re.MULTILINE)
 # The render result, kept in the app-written check run so later events can reuse it.
 _RENDER = re.compile(r"^<!-- merge-steward-render sha=(?P<sha>[0-9a-f]{40}) verdict=(?P<verdict>pass|hold|needs-human) "
@@ -148,8 +148,7 @@ def reused_review(gh, pr, files, policy):
     if not fp:
         return None
     try:
-        ref = quote(f"refs/heads/{pr['head']['ref']}", safe="")
-        pushes = [a for a in gh.paginate(f"activity?ref={ref}") if a.get("activity_type") in PUSH_TYPES]
+        pushes = branch_pushes(gh, pr)
         heads = dict.fromkeys(a.get("after") for a in sorted(pushes, key=lambda a: a.get("timestamp") or "", reverse=True))
         for head in [h for h in heads if h and h != sha][:review.REUSE_LOOKBACK]:
             for run in steward_runs(gh, head, policy):
@@ -208,6 +207,12 @@ def post_advisory(gh, app_gh, pr, review_dir, policy, dry_run):
         print(f"PR #{number}: advisory comment failed: {type(err).__name__}", file=sys.stderr)
 
 
+def branch_pushes(gh, pr):
+    """Every push to the PR's branch, from the activity log GitHub writes, newest first."""
+    ref = quote(f"refs/heads/{pr['head']['ref']}", safe="")
+    return [a for a in gh.paginate(f"activity?ref={ref}") if a.get("activity_type") in PUSH_TYPES]
+
+
 def commit_stage(gh, pr, files, policy, age_minutes):
     """The branch must carry exactly what Renovate last pushed.
 
@@ -218,8 +223,7 @@ def commit_stage(gh, pr, files, policy, age_minutes):
     must match too. A base-branch change to a file Renovate touched also trips this, which
     is safe: a Renovate rebase clears it.
     """
-    ref = quote(f"refs/heads/{pr['head']['ref']}", safe="")
-    pushes = [a for a in gh.paginate(f"activity?ref={ref}") if a.get("activity_type") in PUSH_TYPES]
+    pushes = branch_pushes(gh, pr)
     head = next((a for a in pushes if a.get("after") == pr["head"]["sha"]), None)
     if head is None:
         if age_minutes > policy["required_checks_deadline_minutes"]:
@@ -302,26 +306,25 @@ def head_age_minutes(commits, pr, now=None):
 def check_override(gh, pr, files, comment, policy, labeled_sha, dry_run):
     """Return (admin_login or None, approval marker or None, Stage or None).
 
-    The PR timeline anchors the approval: the newest application of the label must come
-    from an admin and post-date every commit and force push. The run for that labeled
+    The label event anchors the approval: the newest application of the label must come
+    from an admin and post-date every commit and push. The run for that labeled
     event (its head unchanged) records a fingerprint of the diff in the steward's comment,
     bound to that label event.
     Later runs need the same fingerprint, so a clean rebase keeps the approval and any
     change to the diff drops it, whatever dates the commits carry.
     """
     number, label = pr["number"], policy["override_label"]
-    timeline = gh.paginate(f"issues/{number}/timeline")
-    event = publish.newest_label_event(timeline, label)
+    event = publish.newest_label_event(gh, number, label)
     problem = None
     if event is None:
-        problem = f"{label} has no labelling event in the PR timeline"
+        problem = f"{label} has no labelling event on the PR"
     else:
-        login = (event.get("actor") or {}).get("login")
+        login = event["login"]
         why = publish.labeller_problem(gh, login)
         if why:
             problem = f"{label} ignored: {why}"
         else:
-            fp, event_id = fingerprint(files), str(event["id"])
+            fp, event_id = fingerprint(files), event["id"]
             recorded = _APPROVAL.search(comment["body"]) if comment else None
             marker = f"<!-- merge-steward-approval login={login} event={event_id} fp={fp} -->"
             if recorded and recorded.group("event") == event_id:
@@ -331,7 +334,8 @@ def check_override(gh, pr, files, comment, policy, labeled_sha, dry_run):
                 # Only the run for the labeled event records an approval; commit dates are
                 # set by the pusher, so other runs re-verify an existing record only.
                 problem = f"no recorded approval yet for {label}; re-apply it to approve this version"
-            elif labeled_sha == pr["head"]["sha"] and publish.label_postdates_head(timeline, event):
+            elif labeled_sha == pr["head"]["sha"] and publish.label_postdates_head(
+                    pr, event, gh.paginate(f"pulls/{number}/commits"), branch_pushes(gh, pr)):
                 return login, marker, None
             problem = problem or f"the PR changed after {label} was applied; re-apply it to approve this version"
     if not dry_run:
