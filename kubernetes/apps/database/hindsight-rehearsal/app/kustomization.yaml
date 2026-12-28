@@ -1,0 +1,17 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - job.yaml
+configMapGenerator:
+  - name: hindsight-rehearsal
+    files:
+      - extract.sh
+      - restore.sh
+      - rehearse.py
+      - runnable-backlog.sql
+generatorOptions:
+  # A Job's pod cannot change, so a name with a hash would fail the next apply.
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
