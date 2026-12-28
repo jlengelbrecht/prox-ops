@@ -1,0 +1,75 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authentik-open-approval
+  namespace: security
+data:
+  open-approval.yaml: |
+    version: 1
+    metadata:
+      name: Open Approval
+    entries:
+      - model: authentik_blueprints.metaapplyblueprint
+        attrs:
+          identifiers:
+            name: Applications
+          required: true
+      - model: authentik_providers_oauth2.oauth2provider
+        id: provider-open-approval
+        identifiers:
+          name: Open Approval
+        attrs:
+          name: Open Approval
+          client_id: open-approval
+          client_secret: !Env AUTHENTIK_OPEN_APPROVAL_CLIENT_SECRET
+          client_type: confidential
+          grant_types: [authorization_code]
+          authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+          invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+          signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+          property_mappings:
+            - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+          redirect_uris:
+            - matching_mode: strict
+              url: https://approval.homelab0.org/auth/callback
+          access_code_validity: minutes=1
+          access_token_validity: hours=1
+          include_claims_in_id_token: true
+          sub_mode: hashed_user_id
+          issuer_mode: per_provider
+      - model: authentik_core.application
+        id: app-open-approval
+        identifiers:
+          slug: open-approval
+        attrs:
+          name: Open Approval
+          slug: open-approval
+          group: Tools
+          policy_engine_mode: all
+          meta_launch_url: https://approval.homelab0.org
+          provider: !KeyOf provider-open-approval
+      # Limit initial sign-in to human operators. The inbox independently
+      # requires a verified issuer/subject in Policy for any Tenant access.
+      - model: authentik_policies_expression.expressionpolicy
+        id: policy-open-approval
+        identifiers:
+          name: open-approval-bootstrap
+        attrs:
+          expression: |
+            user = request.user
+            if not user.is_authenticated or not user.is_active:
+                return False
+            if user.path.startswith("agents/") or "prox-ops/agent-harness" in user.attributes:
+                return False
+            if user.type != "internal" or user.username == "ai-browser-test":
+                return False
+            return ak_is_group_member(user, name="authentik Admins")
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf app-open-approval
+          order: 10
+          policy: !KeyOf policy-open-approval
+        attrs:
+          enabled: true
+          failure_result: false

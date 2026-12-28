@@ -1,0 +1,14 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: open-approval
+spec:
+  interval: 30m
+  url: oci://ghcr.io/homelab-0/charts/open-approval
+  ref:
+    tag: 0.1.0
+    digest: sha256:ae97202fb13412e6d12fac87a2edba3d5f785e5ea7eb3a1d65271b94d20e97be
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy

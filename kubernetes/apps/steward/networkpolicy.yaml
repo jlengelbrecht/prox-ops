@@ -1,6 +1,7 @@
 ---
 # Default-deny for the namespace in both directions. The worker's own policy
-# opens only what it needs, and it takes no ingress at all.
+# (merge-evidence/app) opens only what it needs: the steward runner may ask it
+# questions, and it reaches OpenBao and the Kubernetes API.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

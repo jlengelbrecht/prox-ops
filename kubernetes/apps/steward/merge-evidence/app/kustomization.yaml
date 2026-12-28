@@ -1,0 +1,17 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./serviceaccount.yaml
+  - ./openbao-ca.yaml
+  - ./deployment.yaml
+  - ./service.yaml
+  - ./networkpolicy.yaml
+
+# The source is the artifact, as in flagger-system/recovery-receiver: standard
+# library Python mounted into a stock image. The name suffix makes a code
+# change roll the pod.
+configMapGenerator:
+  - name: merge-evidence-code
+    files:
+      - ../../../../../services/merge-evidence/evidence.py
