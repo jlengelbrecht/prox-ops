@@ -18,7 +18,6 @@ resources:
   - externalsecret-hindsight.yaml
   - externalsecret-hindsight-backlog-metrics.yaml
   - database-paperclip.yaml
-  - externalsecret-paperclip.yaml
   - database-groschen.yaml
   - externalsecret-groschen.yaml
   - database-nyctr.yaml
