@@ -1,0 +1,13 @@
+---
+# One-time crash-consistent recovery point before session migration 16.
+# The primary stores PostgreSQL data and WAL on the same volume.
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: approval-db-pre-oidc-roles
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  volumeSnapshotClassName: ceph-block-snapshot-retain
+  source:
+    persistentVolumeClaimName: approval-db-1

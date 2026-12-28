@@ -8,3 +8,4 @@ resources:
   - policy.sops.yaml
   - networkpolicy.yaml
   - cluster.yaml
+  - pre-oidc-snapshot.yaml
