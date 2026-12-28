@@ -15,6 +15,27 @@ data:
           identifiers:
             name: Applications
           required: true
+      # Membership lives in Authentik. Reapplying this blueprint must not reset it.
+      - model: authentik_core.group
+        identifiers: {name: open-approval-admins}
+        attrs: {name: open-approval-admins, is_superuser: false}
+      - model: authentik_core.group
+        identifiers: {name: open-approval-reviewers}
+        attrs: {name: open-approval-reviewers, is_superuser: false}
+      - model: authentik_providers_oauth2.scopemapping
+        id: open-approval-profile
+        identifiers: {name: Open Approval Profile}
+        attrs:
+          name: Open Approval Profile
+          scope_name: profile
+          description: "Display name and Open Approval application roles"
+          expression: |
+            roles = []
+            if user.groups.filter(name="open-approval-admins").exists():
+                roles.append("OpenApproval.Admin")
+            if user.groups.filter(name="open-approval-reviewers").exists():
+                roles.append("OpenApproval.Reviewer")
+            return {"name": user.name, "preferred_username": user.username, "roles": roles}
       - model: authentik_providers_oauth2.oauth2provider
         id: provider-open-approval
         identifiers:
@@ -30,6 +51,7 @@ data:
           signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
           property_mappings:
             - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+            - !KeyOf open-approval-profile
           redirect_uris:
             - matching_mode: strict
               url: https://approval.homelab0.org/auth/callback
@@ -49,8 +71,8 @@ data:
           policy_engine_mode: all
           meta_launch_url: https://approval.homelab0.org
           provider: !KeyOf provider-open-approval
-      # Limit initial sign-in to human operators. The inbox independently
-      # requires a verified issuer/subject in Policy for any Tenant access.
+      # Keep existing human operator sign-in during migration. It grants no
+      # application role. Only direct group membership supplies roles.
       - model: authentik_policies_expression.expressionpolicy
         id: policy-open-approval
         identifiers:
@@ -64,7 +86,10 @@ data:
                 return False
             if user.type != "internal" or user.username == "ai-browser-test":
                 return False
-            return ak_is_group_member(user, name="authentik Admins")
+            return (
+                ak_is_group_member(user, name="authentik Admins")
+                or user.groups.filter(name__in=["open-approval-admins", "open-approval-reviewers"]).exists()
+            )
       - model: authentik_policies.policybinding
         identifiers:
           target: !KeyOf app-open-approval
