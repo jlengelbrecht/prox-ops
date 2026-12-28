@@ -24,7 +24,7 @@ spec:
       type: RuntimeDefault
   containers:
     - name: seed
-      image: docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+      image: docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
       command: ["/bin/sh", "-c", "date -u > /data/marker.txt && sha256sum /data/marker.txt && cat /data/marker.txt"]
       securityContext:
         allowPrivilegeEscalation: false
@@ -56,7 +56,7 @@ spec:
       type: RuntimeDefault
   containers:
     - name: verify
-      image: docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+      image: docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
       command: ["/bin/sh", "-c", "sha256sum /data/marker.txt && cat /data/marker.txt"]
       securityContext:
         allowPrivilegeEscalation: false
