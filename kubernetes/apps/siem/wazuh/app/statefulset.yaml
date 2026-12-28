@@ -237,7 +237,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 6
         - name: audit-receiver
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           command: [python, -IB, /app/audit.py, receive]
           securityContext:
             runAsUser: 1000
@@ -256,7 +256,7 @@ spec:
             - {name: audit-code, mountPath: /app, readOnly: true}
             - {name: audit-server, mountPath: /tls, readOnly: true}
         - name: krt-receiver
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           command: [python, -IB, /app/krt.py, receive]
           securityContext:
             <<: *nonroot
@@ -270,7 +270,7 @@ spec:
             - {name: krt-code, mountPath: /app, readOnly: true}
             - {name: krt-server, mountPath: /tls, readOnly: true}
         - name: identity-receiver
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           command: [python, -IB, /app/identity.py, receive]
           securityContext:
             <<: *nonroot
@@ -284,7 +284,7 @@ spec:
             - {name: identity-code, mountPath: /app, readOnly: true}
             - {name: identity-server, mountPath: /tls, readOnly: true}
         - name: audit-counts
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           command: [python, -IB, /app/counts.py]
           securityContext:
             runAsUser: 1000
@@ -302,7 +302,7 @@ spec:
             - {name: counts, mountPath: /run/counts, readOnly: true}
             - {name: counts-tls, mountPath: /tls, readOnly: true}
         - name: unifi-repeat
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           command: [python, -IB, /app/correlation.py]
           securityContext:
             runAsUser: 1000
@@ -320,7 +320,7 @@ spec:
             - {name: ca, mountPath: /tls, readOnly: true}
             - {name: repeat-signals, mountPath: /repeat}
         - name: daily-summary
-          image: python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           command: [python, -IB, /app/daily.py]
           securityContext:
             runAsUser: 1000
