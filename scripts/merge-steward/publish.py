@@ -47,6 +47,8 @@ def newest_label_event(gh, number, label):
     if items["filteredCount"] >= LABEL_EVENTS_READABLE:
         raise GitHubError("too many label events", f"pulls/{number}")
     applied = [n for n in items["nodes"] if (n.get("label") or {}).get("name") == label]
+    if not applied and items["filteredCount"] > len(items["nodes"]):
+        raise GitHubError("no such label among the newest events", f"pulls/{number}")  # not proof of absence
     if not applied:
         return None
     newest, actor = applied[-1], applied[-1].get("actor") or {}

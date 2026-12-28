@@ -578,6 +578,12 @@ def test_a_label_history_near_the_limit_of_what_github_shows_fails_closed():
     assert run(approved_pr(), labeled_sha=SHA, labelled=many[1:])[0] == "pass"
 
 
+def test_an_approval_older_than_the_events_read_keeps_its_label():
+    verdict, check, gh = run(approved_pr(), labelled=[LABEL_EVENT] + [OTHER_LABEL] * 100)
+    assert verdict == "needs-human" and "steward error" in check["output"]["title"]
+    assert not [w for w in gh.writes if w[0] == "DELETE"]
+
+
 def test_an_app_with_an_admins_name_is_not_the_admin():
     app = [dict(LABEL_EVENT, actor={"__typename": "Bot", "login": "owner"})]
     _, _, gh = run(approved_pr(), labeled_sha=SHA, labelled=app)
