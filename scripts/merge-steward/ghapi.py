@@ -138,6 +138,15 @@ class GitHub:
     def post(self, path, body):
         return self.request("POST", path, body)[0]
 
+    def graphql(self, query, **variables):
+        """The data of a GraphQL read. GitHub reports errors in a 200 answer, so look for them."""
+        answer = self.request("POST", f"{self.api}/graphql", {"query": query, "variables": variables})[0] or {}
+        errors = answer.get("errors")
+        if errors or not answer.get("data"):
+            limited = any(e.get("type") == "RATE_LIMITED" for e in errors or [])
+            raise GitHubError("a GraphQL error", "graphql", rate_limited=limited)
+        return answer["data"]
+
     def patch(self, path, body):
         return self.request("PATCH", path, body)[0]
 
@@ -152,7 +161,7 @@ class GitHub:
 _APP_READS = (
     ("pulls", re.compile(r"^pulls(?:[/?]|$)")),
     ("check-runs", re.compile(r"^commits/[0-9a-f]{40}/check-runs(?:[/?]|$)")),
-    ("issue-comments", re.compile(r"^issues/[0-9]+/(?:comments|timeline)(?:[/?]|$)")),
+    ("issue-comments", re.compile(r"^issues/[0-9]+/comments(?:[/?]|$)")),
 )
 
 
@@ -197,6 +206,9 @@ class SplitGitHub:
 
     def request(self, method, path, body=None):
         return self.base.request(method, path, body)
+
+    def graphql(self, query, **variables):
+        return self.base.graphql(query, **variables)
 
     def post(self, path, body):
         return self.base.post(path, body)

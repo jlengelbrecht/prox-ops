@@ -571,7 +571,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read        # read changed manifests and the branch activity log
-      pull-requests: write  # steward/* labels; read the PR, comments and timeline
+      pull-requests: write  # steward/* labels; read the PR, comments and label history
       issues: write         # create the steward/* labels
       checks: read          # read check runs on the head commit
       statuses: read        # read renovate/stability-days and other commit statuses
