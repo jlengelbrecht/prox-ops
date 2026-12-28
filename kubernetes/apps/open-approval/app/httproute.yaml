@@ -10,6 +10,11 @@ spec:
     - {name: envoy-internal, namespace: network, sectionName: https}
   hostnames: [approval.homelab0.org]
   rules:
+    # Only this exact MCP endpoint reaches the bearer-authenticated Gate.
+    - matches:
+        - path: {type: Exact, value: /proxmox/mcp}
+      backendRefs:
+        - {name: oa-approval-gate, port: 8443}
     - backendRefs:
         - {name: oa-approval-inbox, port: 8080}
       filters:
@@ -20,3 +25,15 @@ spec:
               - {name: X-Content-Type-Options, value: nosniff}
               - {name: X-Frame-Options, value: DENY}
               - {name: Referrer-Policy, value: no-referrer}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: oa-approval-gate
+spec:
+  targetRefs:
+    - {group: "", kind: Service, name: oa-approval-gate}
+  validation:
+    hostname: oa-approval-gate.open-approval.svc.cluster.local
+    caCertificateRefs:
+      - {group: "", kind: Secret, name: oa-approval-gate-tls}

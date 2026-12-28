@@ -1,13 +1,25 @@
 # Open Approval inbox
 
-This is an internal sign-in deployment of [v0.2.0](https://github.com/homelab-0/open-approval/releases/tag/v0.2.0). Existing Open Connector and Open Flow approvals continue to handle their own traffic. The Gate is off and Cilium admits only internal Envoy to the inbox. The Integration API has no ingress permission.
+[Open Approval v0.2.0](https://github.com/homelab-0/open-approval/releases/tag/v0.2.0) serves the internal inbox and a single read-only Proxmox pilot. Production clients still use their existing Open Connector and Discord approval paths.
+
+## Proxmox status pilot
+
+An isolated Open Connector client uses its own Runtime credential to reach `https://approval.homelab0.org/proxmox/mcp` through internal Envoy. Only the Gate can reach the pilot MCP listener, and only the Gate can reach the Integration API. The pilot listener uses the existing Proxmox backend account, its own transport secret and a one-tool allowlist. The ordinary relay cannot select it.
+
+Envoy verifies the Gate with a BackendTLSPolicy. The Gate verifies the API and MCP DNS names over HTTPS. Each Service targets a TLS proxy on 8443 that forwards to loopback. cert-manager renews the leaf certificates. Check reloader rollouts after renewals. Rotate the dedicated MCP signing root before December 2028 by staging the new public CA alongside the old one in the Gate trust mount, rotating the SOPS-encrypted issuer key pair and reissuing the leaf. Confirm discovery before removing old trust. Never copy the signing key to the Gate.
+
+The encrypted homelab Policy registers `proxmox-pilot` under `mcp-gate` at Runtime revision 2. Only the represented operator with a current Reviewer role can decide `proxmox.get_cluster_status`. Each approval covers one exact read. Requests expire after one hour. A grant lasts at most 15 minutes. There is no Discord vote, reusable access or write rule for the pilot.
+
+1. Check Flux readiness for `proxmox-mcp`, `open-approval-infra` and `open-approval`. Confirm the new Policy was accepted. Missing bearer authentication on the pilot path should return 401.
+2. Use the dedicated client's restricted connection to call `get_cluster_status` with empty arguments. Expect a pending request. Inspect the Runtime, represented person, action and scope in the inbox. After an approval, retry the identical call once and verify a live status response and a consumed grant. Stop on refusal or ambiguous errors. Keep tokens and raw infrastructure output private.
+3. To retire the pilot, stop the client, [disable its Runtime](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/runtime-registration.md#emergency-containment) and remove the rule and registration at a higher Runtime revision. Remove the pilot HTTP route, Gate, dedicated listener, credentials and their network permissions through GitOps. Preserve the existing relay and database.
 
 ## Verify and enroll
 
 1. Check the Authentik worker and the `open-approval-infra` and `open-approval` Flux Kustomizations. The migration hook must succeed before the service becomes ready. Verify the HTTPRoute is accepted and resolves the inbox Service.
-2. Sign in at <https://approval.homelab0.org/> with the enrolled human Authentik administrator. Use a fresh sign-in to pick up the Authentik display name. Expect the homelab inbox with no requests. The enrolled operator should see both Admin and Reviewer and have access to the Policy page. The Policy has no Integrations, Runtimes or allow rules. Group membership alone cannot authorize an action.
+2. Sign in at <https://approval.homelab0.org/> with the enrolled human Authentik administrator. Use a fresh sign-in to pick up the Authentik display name. Expect the homelab inbox. The enrolled operator should see both Admin and Reviewer and have access to the Policy page. Group membership alone cannot authorize an action.
 3. For additional people, verify the issuer and subject shown on the non-member page privately. Never post a subject, cookie or callback code. Edit the encrypted `homelab.yaml` entry in `infra/policy.sops.yaml` with SOPS, preserving existing bindings. Give each Person a permanent handle. Follow the [operator guide](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#enroll-people-and-register-runtimes) for membership and identity recovery. Verify each new membership with a fresh sign-in.
-4. Before enabling real approvals, establish tested off-cluster database backups, enroll each human separately, revise the Authentik access policy for the intended audience, and verify one credential per Runtime against independent inbox sessions. Register a new Integration and isolate its provider before routing any calls. Advance the Runtime revision when changing bindings. Never enable a fallback to an existing shared credential.
+4. Before moving production approval traffic, establish tested off-cluster database backups, enroll each human separately, revise the Authentik access policy for the intended audience, and verify one credential per Runtime against independent inbox sessions. Register a new Integration and isolate its provider before routing any calls. Advance the Runtime revision when changing bindings. Never enable a fallback to an existing shared credential.
 
 ## Manage roles in Authentik
 
@@ -25,18 +37,12 @@ Use a fresh sign-in after changing group membership. Verify the expected roles a
 ### Urgent removal of a person's access
 
 1. Remove the relevant Authentik memberships. If you cannot wait for session expiry, restrict inbox access while the change propagates. Keep operator access to GitOps and verify a second enrolled administrator if continued inbox administration is needed.
-2. For an urgent removal without a sign-in replacement, suspend access by temporarily removing the Person from the encrypted Tenant Policy. Remove references to the handle and [update any affected Runtime registrations](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/runtime-registration.md#change-a-registration) together. There are currently no Runtimes. Check that Open Approval accepted the edit. [Membership removal](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/identity-recovery.md) ends the Person's sessions and unlinks their channel accounts. Confirm the old session fails. To restore access after the group change propagates, re-enroll only the same Person under the original handle and binding. Verify a fresh login and relink accounts as needed.
+2. For an urgent removal without a sign-in replacement, suspend access by temporarily removing the Person from the encrypted Tenant Policy. Remove references to the handle and [update any affected Runtime registrations](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/runtime-registration.md#change-a-registration) together. Check that Open Approval accepted the edit. [Membership removal](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/identity-recovery.md) ends the Person's sessions and unlinks their channel accounts. Confirm the old session fails. To restore access after the group change propagates, re-enroll only the same Person under the original handle and binding. Verify a fresh login and relink accounts as needed.
 3. If the sign-in itself requires replacement, follow [Replace a sign-in](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/identity-recovery.md#replace-a-sign-in) instead of removing membership. The operator's `identity suspend` step blocks the Person's current sessions and channel decisions across replicas immediately on commit. Completing the recovery deletes the sessions. Suspension requires a verified replacement and a recovery operation. A Policy revert cannot lift it.
 
 ### Role mapping failure
 
-Prefer repairing the Authentik mapping. The following fallback is limited to the current sign-in-only deployment with no Integrations, Runtimes, approval rules or outstanding work.
-
-Before considering any switch to Policy roles, review every allow rule and referenced group. In Policy mode, a handle, named group or `represented_user` can independently allow a decision without the OIDC Reviewer role. Stop if any eligible Person would gain unintended permissions. If any rules or workloads exist, keep OIDC roles enabled and plan a separately reviewed migration.
-
-For the empty workload configuration, edit the current encrypted Policy with SOPS. [Switch the role source](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#use-identity-provider-roles) to `policy` and set only `admins` and `groups.reviewers` to currently enrolled, authorized people. Preserve every other field including `runtimes` and `runtime_revision`. Deploy through GitOps, check the reload and verify access with a fresh sign-in.
-
-While `role_source: policy` is active, Authentik group edits have no effect on Open Approval roles. Remove Admin and Reviewer assignments from `admins` and `groups.reviewers` in the encrypted Policy and verify the reload. To return to OIDC, confirm the intended group memberships first, remove both static lists in the same edit that restores `role_source: oidc`, and verify with a fresh sign-in.
+Repair the Authentik mapping with OIDC roles enabled. The previous sign-in-only Policy predates the pilot and cannot restore access. Reverting it would also roll back the Runtime revision. Any role-source migration needs a separate review of every action rule, including explicit self-review.
 
 ## Operate
 
