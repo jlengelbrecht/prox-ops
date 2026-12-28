@@ -23,6 +23,8 @@ owner:
     from: digest
   - reason: the steward itself
     paths: ["scripts/merge-steward/**", "services/merge-evidence/**", "kubernetes/apps/steward/**",
+            # The runner that carries the AI's answer.
+            "kubernetes/apps/github-actions/repo-runner-sets/**",
             ".github/workflows/merge-steward*.yaml", ".github/actions/merge-steward-*/**",
             ".github/renovate*", ".github/renovate/**", ".github/CODEOWNERS", ".gitleaks.toml"]
     from: digest

@@ -224,12 +224,12 @@ def test_a_dump_covers_the_server_and_not_the_app_that_uses_it():
 def test_a_render_that_failed_without_saying_where_is_refused(tmp_path):
     log = tmp_path / "x.log"
     log.write_text("warning\nexit 0\n")
-    assert replay.read_log(log) == (set(), set())
+    assert facts.read_render_log(log.read_text()) == (set(), set())
     log.write_text("  ✗ HelmRelease media/app failed\nexit 1\n")
-    assert replay.read_log(log) == ({"media/app"}, set())
+    assert facts.read_render_log(log.read_text()) == ({"media/app"}, set())
     log.write_text("panic\nexit 2\n")
     with pytest.raises(ValueError):
-        replay.read_log(log)
+        facts.read_render_log(log.read_text())
 
 
 def test_a_render_that_takes_too_long_is_left_out(tmp_path, monkeypatch):
@@ -246,7 +246,7 @@ def test_a_render_that_takes_too_long_is_left_out(tmp_path, monkeypatch):
     replay.render("HEAD", tmp_path, "sha256:0")
     assert calls == ["run", "kill"] and not list(tmp_path.glob("*.gz"))
     with pytest.raises(ValueError):
-        replay.read_log(tmp_path / "HEAD.log")
+        facts.read_render_log((tmp_path / "HEAD.log").read_text())
 
 
 def test_data_and_its_backups():

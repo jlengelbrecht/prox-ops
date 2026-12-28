@@ -4,6 +4,7 @@ import copy
 import html
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ import yaml
 
 import fold
 import publish
+import queue_record
 import review
 import review_job
 import steward
@@ -33,6 +35,44 @@ def evaluate(pr, tmp=None, ai=True, labeled_sha=None, **kw):
     verdict = steward.evaluate(gh, app, pr, POLICY, 0, False, labeled_sha, None, ai, tmp)
     check = next((w[2] for w in app.writes if w[1] == "check-runs"), None)
     return verdict, check, gh, app
+
+
+def queue_verdict(tmp_path, comments=(), runs=(), queue_on=True, **extra):
+    pr = {**renovate_pr(), "auto_merge": {"merge_method": "squash"}, **extra}
+    data = routes(pr, runs=REQUIRED + [recorded()] + list(runs))
+    data["issues/7/comments"] = list(comments)
+    gh, app = FakeGitHub(data), FakeGitHub({})
+    verdict = steward.evaluate(gh, app, pr, POLICY, 0, False, None, None, True, artifact(tmp_path), queue_on)
+    return verdict, [w[2]["output"]["title"] for w in app.writes if w[1] == "check-runs"]
+
+
+def test_with_the_queue_on_nothing_lands_outside_its_turn(tmp_path):
+    assert queue_verdict(tmp_path, queue_on=False)[0] == PASS
+    verdict, titles = queue_verdict(tmp_path)
+    assert verdict == HOLD and "waiting for its turn" in titles[0]
+    assert queue_verdict(tmp_path, auto_merge=None)[0] == PASS, "the queue never takes this one"
+
+
+@pytest.mark.parametrize("outcome, verdict", [("unsafe", NEEDS), ("question", NEEDS), ("owner", NEEDS), ("retry", HOLD)])
+def test_what_the_queue_refused_stays_refused(tmp_path, outcome, verdict):
+    note = dict(APP_COMMENT, id=9, body=f"{queue_record.MARKER} head={SHA} fp=- at=2026-12-28T00:00:00Z outcome={outcome} -->")
+    assert queue_verdict(tmp_path, comments=[note])[0] == verdict
+    assert queue_verdict(tmp_path, comments=[dict(note, performed_via_github_app={"id": 1})])[0] == HOLD
+
+
+def test_the_check_the_queue_just_released_is_left_alone(tmp_path):
+    green = {"id": 99, "name": "merge-steward", "app": {"id": 5615799}, "status": "completed", "conclusion": "success",
+             "output": {"title": queue_record.RELEASED}}
+    assert queue_verdict(tmp_path, runs=[green]) == (None, [])
+
+
+@pytest.mark.parametrize("text, left", [("a<!-- x -->b", "ab"), ("<b>a</b>", "a"), ("a <!-- open", "a <!-- open"), ("1 < 2", "1 < 2")])
+def test_html_goes_and_hostile_text_takes_no_time(text, left):
+    assert review.strip_html(text) == left
+    started = time.monotonic()
+    for hostile in ("<" * 200_000, "<!--" * 50_000):
+        review.strip_html(hostile)
+    assert time.monotonic() - started < 2
 
 
 def fork(pr):

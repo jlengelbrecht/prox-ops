@@ -36,8 +36,9 @@ def pod(**status):
 
 CLUSTER = {
     "/apis/apps/v1/namespaces/media/deployments": [{
-        "metadata": {"name": "app", "annotations": {"last-applied": PLANTED}},
-        "spec": {"replicas": 1, "template": pod()}, "status": {"readyReplicas": 1, "updatedReplicas": 1}}],
+        "metadata": {"name": "app", "generation": 3, "annotations": {"last-applied": PLANTED}},
+        "spec": {"replicas": 1, "template": pod()},
+        "status": {"observedGeneration": 3, "replicas": 2, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}}],
     "/apis/apps/v1/namespaces/media/daemonsets": [{
         "metadata": {"name": "agent"}, "status": {"desiredNumberScheduled": 3, "numberReady": 2}}],
     "/apis/apps/v1/namespaces/media/statefulsets": [],
@@ -106,7 +107,7 @@ def test_answers_carry_the_facts_and_nothing_planted(kube):
     text = json.dumps(answers)
     assert PLANTED not in text and NOTE not in text and "10.0.0.5" not in text and '"(hidden)"' in text
     work = answers["workloads"][1]
-    assert work["deployments"] == [{"name": "app", "desired": 1, "ready": 1, "updated": 1, "images": ["app:1"]}]
+    assert work["deployments"] == [{"name": "app", "desired": 1, "ready": 1, "updated": 1, "available": 1, "total": 2, "images": ["app:1"]}]
     assert work["daemonsets"][0]["desired"] == 3 and work["daemonsets"][0]["ready"] == 2
     assert work["pods"][0]["restarts"] == 2 and work["pods"][0]["reasons"] == ["OOMKilled"] and len(work["warnings"]) == 2
     release = answers["releases"][1]["helm_releases"][0]
@@ -118,6 +119,21 @@ def test_answers_carry_the_facts_and_nothing_planted(kube):
     crd = answers["crds"][1]["crds"]
     assert len(crd) == 1 and crd[0]["stored_versions"] == ["v1beta1", "v1"] and crd[0]["versions"][1]["deprecated"]
     assert answers["cluster"][1]["nodes"][0]["kubelet"] == "v1.36.1"
+
+
+def test_a_kustomization_says_which_commit_it_applied():
+    revision = "main@sha1:" + "a" * 40
+    row = evidence._kustomization({"metadata": {"name": "app"}, "status": {"lastAppliedRevision": revision}})
+    assert row["applied"] == revision
+    assert evidence._kustomization({"metadata": {"name": "app"}, "status": {"lastAppliedRevision": "do this now"}})["applied"] == "(hidden)"
+
+
+def test_a_kustomization_says_which_source_it_follows():
+    ref = {"kind": "GitRepository", "name": "flux-system"}
+    row = lambda **extra: evidence._kustomization({"metadata": {"name": "app", "namespace": "media"}, "spec": {"sourceRef": ref | extra}})
+    assert row(namespace="flux-system")["source"] == "GitRepository/flux-system/flux-system"
+    assert row()["source"] == "GitRepository/media/flux-system"
+    assert "source" not in evidence._kustomization({"metadata": {"name": "app"}})
 
 
 def test_a_crd_list_with_more_pages_says_it_was_cut(kube):
@@ -172,7 +188,7 @@ def test_only_names_versions_and_times_pass_as_text(value):
     assert evidence.word(value) == "(hidden)"
 
 
-def openbao(tmp_path, fail=None):
+def openbao(tmp_path, fail=None, code=403):
     (tmp_path / "token").write_text("workload\n")
     calls, now = [], [0]
 
@@ -180,7 +196,7 @@ def openbao(tmp_path, fail=None):
         path = request.full_url.removeprefix("https://bao/v1/")
         calls.append((path, json.loads(request.data), request.get_header("X-vault-token")))
         if path == fail:
-            raise urllib.error.HTTPError(path, 403, PLANTED, {}, None)
+            raise urllib.error.HTTPError(path, code, PLANTED, {}, None) if code else TimeoutError()
         return {"auth/kubernetes/login": {"auth": {"client_token": "session"}},
                 "kubernetes/creds/gate-reader": {"data": {"service_account_token": f"t{len(calls)}"}}}.get(path, {})
 
@@ -205,6 +221,24 @@ def test_a_refused_token_is_an_error_without_details_and_is_not_kept(tmp_path, f
         bao.token("media")
     assert PLANTED not in str(err.value) and bao.tokens == {}
     assert (calls[-1][0] == "auth/token/revoke-self") == ("creds" in fail)
+
+
+@pytest.mark.parametrize("code, why", [(500, "no read access"), (503, "not available"), (None, "did not answer")])
+def test_an_outage_of_openbao_does_not_look_like_a_closed_namespace(tmp_path, code, why):
+    with pytest.raises(evidence.Unavailable, match=why):
+        openbao(tmp_path, "kubernetes/creds/gate-reader", code)[0].token("media")
+
+
+def test_a_database_and_a_surge_say_so():
+    row = lambda phase: evidence._postgres({"metadata": {"name": "db"}, "status": {"phase": phase}})["settled"]
+    assert row("Cluster in healthy state") is True and row("Upgrading cluster") is False
+    surge = lambda value: evidence._workload({"metadata": {"name": "a"}, "spec": {"updateStrategy": {"rollingUpdate": {"maxSurge": value}}}}).get("surge")
+    assert surge(1) and surge("10%") and not surge(0) and not surge(None)
+
+
+def test_a_status_from_before_the_change_says_so():
+    row = lambda seen: evidence._workload({"metadata": {"name": "app", "generation": 2}, "status": {"observedGeneration": seen}})
+    assert row(1)["status_is_old"] is True and "status_is_old" not in row(2)
 
 
 def test_a_redirect_never_receives_the_token():

@@ -133,46 +133,6 @@ def render(tree, out, image):
     part.rename(target)
 
 
-def read_log(path):
-    """(objects that failed to render, settings a chart does not read) from flate's messages.
-
-    A render that failed without naming what failed is refused: its output may be cut short.
-    """
-    failed, unused, release = set(), set(), None
-    *lines, status = path.read_text().splitlines()
-    for line in lines:
-        if match := re.search(r"✗\s+\w+\s+(\S+/\S+)\s", line):
-            failed.add(match.group(1))
-        if match := re.search(r"\[StaleValues\] (HelmRelease \S+): ", line):
-            release = match.group(1)
-        elif "[" in line:
-            release = None
-        elif release:
-            unused |= {f"{release}: {key.strip()}" for key in line.split(",") if key.strip()}
-    if status != "exit 0" and not failed:
-        raise ValueError(f"{path.name}: the render failed ({status}) and does not say where")
-    return failed, unused
-
-
-def changed_files(before, after):
-    """The diff in the shape of GitHub's list of changed files."""
-    files, hunk = [], False
-    for line in git("diff", "--no-color", "--no-renames", "--no-ext-diff", "--unified=0", before, after).splitlines():
-        if line.startswith("diff --git "):
-            files.append({"filename": line.rsplit(" b/", 1)[-1], "status": "modified", "patch": "", "additions": 0, "deletions": 0})
-            hunk = False
-        elif line.startswith("new file") and not hunk:
-            files[-1]["status"] = "added"
-        elif line.startswith("deleted file") and not hunk:
-            files[-1]["status"] = "removed"
-        elif line.startswith("@@") or hunk:
-            hunk = True
-            files[-1]["patch"] += line + "\n"
-            files[-1]["additions"] += line[:1] == "+"
-            files[-1]["deletions"] += line[:1] == "-"
-    return files
-
-
 def _start(main, out):
     global HISTORY, RULES, OUT
     RULES, OUT = lanes.load(), out
@@ -182,9 +142,9 @@ def _start(main, out):
 def judge(update):
     if update["after"] is None:
         return update | {"lane": lanes.HOLD, "why": ["conflicts with main"], "facts": None}
-    files, before, after, unused = changed_files(update["before"], update["after"]), None, None, ()
+    files, before, after, unused = facts.changed_files(ROOT, update["before"], update["after"]), None, None, ()
     try:
-        (failed_before, unused_before), (failed_after, unused_after) = (read_log(OUT / f"{update[s]}.log") for s in ("before", "after"))
+        (failed_before, unused_before), (failed_after, unused_after) = (facts.read_render_log((OUT / f"{update[s]}.log").read_text()) for s in ("before", "after"))
         names = " ".join(f["filename"] for f in files)
         # An app that fails to render the same way on both sides hides nothing, unless this update touches it.
         if failed_before == failed_after and not any(f.split("/")[1] in names for f in failed_after):

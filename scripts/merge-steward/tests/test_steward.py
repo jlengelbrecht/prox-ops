@@ -3,6 +3,7 @@
 import base64
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -540,6 +541,13 @@ def test_label_without_a_recorded_approval_is_not_approved_by_other_runs():
     assert ("DELETE", "issues/7/labels/steward%2Fhuman-approved", None) in gh.writes
     verdict, _, gh = run(approved_pr(), labeled_sha=SHA, labelled=EVENTS)
     assert verdict == "pass" and "event=LE_501" in sticky(gh)["body"]
+
+
+def test_a_fresh_label_is_left_for_the_run_that_records_it():
+    just_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    verdict, check, gh = run(approved_pr(), labelled=[OTHER_LABEL, {**LABEL_EVENT, "createdAt": just_now}])
+    assert verdict != "pass" and "waiting for the run that records the approval" in check["output"]["summary"]
+    assert not [w for w in gh.writes if w[0] == "DELETE" and "human-approved" in w[1]]
 
 
 def test_commit_after_the_label_without_a_recorded_approval_is_reported_truthfully():

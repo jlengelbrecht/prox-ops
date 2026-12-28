@@ -134,8 +134,11 @@ class OpenBao:
             try:
                 token = self._post("kubernetes/creds/gate-reader", {"kubernetes_namespace": namespace},
                                    login)["data"]["service_account_token"]
+            except urllib.error.HTTPError as err:
+                raise Unavailable("OpenBao is not available" if err.code in (429, 502, 503, 504)
+                                  else "there is no read access to this namespace") from None
             except (OSError, ValueError, KeyError, TypeError):
-                raise Unavailable("there is no read access to this namespace") from None
+                raise Unavailable("OpenBao did not answer") from None
             finally:
                 try:
                     self._post("auth/token/revoke-self", {}, login)
@@ -181,6 +184,12 @@ def _workload(obj):
         "desired": number(status.get("desiredNumberScheduled") if daemon else at(obj, "spec", "replicas")),
         "ready": number(status.get("numberReady") if daemon else status.get("readyReplicas")) or 0,
         "updated": number(status.get("updatedNumberScheduled") if daemon else status.get("updatedReplicas")),
+        # Pods of the old version count as ready too, so a rollout is only over when total is updated.
+        "available": number(status.get("numberAvailable") if daemon else status.get("availableReplicas")) or 0,
+        "total": None if daemon else number(status.get("replicas")),
+        # With a surge, old pods keep every node available and the status does not tell them apart.
+        "surge": at(obj, "spec", "updateStrategy", "rollingUpdate", "maxSurge") not in (None, 0, "0", "0%") or None,
+        "status_is_old": (number(status.get("observedGeneration")) or 0) < (number(at(obj, "metadata", "generation")) or 0) or None,
         "images": _images(at(obj, "spec", "template", "spec"))})
 
 
@@ -219,7 +228,11 @@ def _release(obj):
 
 
 def _kustomization(obj):
+    source = [at(obj, "spec", "sourceRef", "kind"), at(obj, "spec", "sourceRef", "namespace") or at(obj, "metadata", "namespace"),
+              at(obj, "spec", "sourceRef", "name")]
     return compact({"name": word(at(obj, "metadata", "name")), "ready": condition(obj),
+                    "source": word("/".join(source)) if all(isinstance(part, str) for part in source) else None,
+                    "applied": word(at(obj, "status", "lastAppliedRevision")),
                     "suspended": at(obj, "spec", "suspend") is True or None, "depends_on": _depends(obj)})
 
 
@@ -246,6 +259,7 @@ def _postgres(obj):
         "name": word(at(obj, "metadata", "name")), "image": word(at(obj, "status", "image")),
         "major_version": number(at(obj, "status", "pgDataImageInfo", "majorVersion")),
         "instances": number(at(obj, "status", "instances")), "ready_instances": number(at(obj, "status", "readyInstances")),
+        "settled": at(obj, "status", "phase") == "Cluster in healthy state",  # not while instances are replaced
         "ready": condition(obj), "last_backup": word(at(obj, "status", "lastSuccessfulBackup"))})
 
 

@@ -78,7 +78,7 @@ def test_a_steward_runner_job_cannot_write_or_touch_pr_code(name):
 def test_the_key_is_referenced_once_per_review_job_and_used_in_one_step():
     named = re.compile(r"""secrets\s*(?:\.|\[\s*['"])\s*merge_steward_llm_key""", re.IGNORECASE)
     counts = {p.name: len(named.findall(p.read_text())) for p in WORKFLOWS}
-    assert {k: v for k, v in counts.items() if v} == {"merge-steward.yaml": 2, "merge-steward-ask.yaml": 1, "merge-steward-agent.yaml": 1}
+    assert {k: v for k, v in counts.items() if v} == {"merge-steward.yaml": 2, "merge-steward-ask.yaml": 1, "merge-steward-agent.yaml": 1, "merge-steward-queue.yaml": 1}
     for name, job in JOBS.items():
         assert not re.search(r"toJSON\(\s*secrets|secrets:\s*inherit", yaml.safe_dump(job), re.IGNORECASE), name
     assert "secrets.MERGE_STEWARD_LLM_KEY" not in ACTION_FILE.read_text()
@@ -89,7 +89,9 @@ def test_the_key_is_referenced_once_per_review_job_and_used_in_one_step():
 
 def test_the_review_environment_is_not_the_one_with_the_app_key():
     for name, job in JOBS.items():
-        assert job.get("environment") == "merge-steward-review", name
+        # The queue's watch job runs there to reach the cluster questions. It gets no secret at all.
+        want = None if name == "merge-steward-queue.yaml:watch" else "merge-steward-review"
+        assert job.get("environment") == want and (want or "secrets." not in yaml.safe_dump(job)), name
     assert STEWARD["evaluate"]["environment"] == "merge-steward"
 
 

@@ -20,10 +20,10 @@
     'configErrorIssue',
   ],
   configWarningReuseIssue: false,
-  // Strict branch protection makes 'auto' refresh the entire manual backlog on
-  // every merge. Keep automerge branches current. On a manual PR, request a
-  // fresh run with Renovate's rebase checkbox or the 'rebase' label before merging.
-  rebaseWhen: 'automerging',
+  // A rebase only resolves a conflict. Rebasing every open update after every merge ran all their
+  // checks again and took the merge queue's answers away. The queue renders each update against
+  // main as it is when its turn comes, and main does not require branches to be up to date.
+  rebaseWhen: 'conflicted',
   // Continuous (rate-limited) instead of weekend-only: throttling is handled by
   // prConcurrentLimit/prHourlyLimit + per-package minimumReleaseAge soaks, so PRs
   // flow as updates release rather than batching weekly (keeps the cluster current).

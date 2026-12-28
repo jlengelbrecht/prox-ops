@@ -41,10 +41,12 @@ _COUNTER = re.compile(r"\bg?(?=[0-9a-f]*\d)[0-9a-f]{7,}\b|\d+")
 
 _FIX = re.compile(r"^(?:fix|revert|hotfix)\b", re.IGNORECASE)
 _PODS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "CronJob", "Job", "Pod"}
+_LASTING = {"Deployment", "StatefulSet", "DaemonSet", "Cluster"}
 _VERSION_LABELS = {"app.kubernetes.io/version", "app.kubernetes.io/managed-by", "helm.sh/chart", "chart"}
 # Hashes a chart derives from objects that are in the render themselves, so a change shows there.
 _DERIVED = re.compile(r"^(?:checksum/(?!.*secret)|actions\.github\.com/values-hash$)", re.IGNORECASE)
 _CNPG = "postgresql.cnpg.io/"
+_FLUX = "kustomize.toolkit.fluxcd.io/"
 _FORCE = "kustomize.toolkit.fluxcd.io/force"
 
 
@@ -110,6 +112,27 @@ def line_pairs(files):
             return None
         pairs += [(file["filename"], a, b) for a, b in zip(old, new)]
     return pairs
+
+
+def changed_files(root, before, after):
+    """The diff in the shape of GitHub's list of changed files."""
+    files, hunk = [], False
+    diff = subprocess.run(["git", "-C", str(root), "diff", "--no-color", "--no-renames", "--no-ext-diff", "--unified=0", before, after],
+                          capture_output=True, text=True, errors="replace", check=True).stdout
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            files.append({"filename": line.rsplit(" b/", 1)[-1], "status": "modified", "patch": "", "additions": 0, "deletions": 0})
+            hunk = False
+        elif line.startswith("new file") and not hunk:
+            files[-1]["status"] = "added"
+        elif line.startswith("deleted file") and not hunk:
+            files[-1]["status"] = "removed"
+        elif line.startswith("@@") or hunk:
+            hunk = True
+            files[-1]["patch"] += line + "\n"
+            files[-1]["additions"] += line[:1] == "+"
+            files[-1]["deletions"] += line[:1] == "-"
+    return files
 
 
 # The git log
@@ -317,6 +340,34 @@ class Cluster:
         return any(selector and selector.items() <= labels.items()
                    for selector in (((s or {}).get("spec") or {}).get("selector") for s in services))
 
+    def expected(self, workloads):
+        """{"Kind/namespace/name": images} of the workloads that keep running, as they should look after the update."""
+        found = {}
+        for workload in workloads:
+            if workload in self.by and workload[0] in _LASTING:
+                doc = self.by[workload]
+                pod = _pod_spec(doc)
+                images = {c.get("image") for c in (pod.get("initContainers") or []) + (pod.get("containers") or [])}
+                if workload[0] == "Cluster":
+                    images = {doc["spec"].get("imageName")}
+                found["/".join(filter(None, workload))] = sorted(filter(None, images))
+        return found
+
+    def owners(self, files):
+        """["namespace/name"] of the Flux Kustomizations that apply these files: the one with the deepest path."""
+        paths = {f"{_meta(d, 'namespace') or 'flux-system'}/{_meta(d, 'name')}": str((d.get("spec") or {}).get("path") or "").strip("./") + "/"
+                 for d in self.docs if d["kind"] == "Kustomization" and d["apiVersion"].startswith(_FLUX)}
+        found = set()
+        for file in files:
+            fits = {name: len(path) for name, path in paths.items() if len(path) > 1 and file.startswith(path)}
+            found |= {name for name, length in fits.items() if length == max(fits.values())}
+        return sorted(found)
+
+    def on_delete(self, workloads):
+        """The ones Kubernetes leaves running until somebody deletes their pods."""
+        return ["/".join(filter(None, w)) for w in workloads
+                if w in self.by and ((self.by[w].get("spec") or {}).get("updateStrategy") or {}).get("type") == "OnDelete"]
+
     def _claims(self, workload):
         """[(claim name, claim object or None)] of the volumes a workload keeps."""
         kind, namespace, name = workload
@@ -383,6 +434,28 @@ class Cluster:
         return found
 
 
+def read_render_log(text):
+    """(objects that failed to render, settings a chart does not read) from flate's messages.
+
+    The last line of text is "exit <status>".
+    A render that failed without naming what failed is refused: its output may be cut short.
+    """
+    failed, unused, release = set(), set(), None
+    *lines, status = text.splitlines()
+    for line in lines:
+        if match := re.search(r"✗\s+\w+\s+(\S+/\S+)\s", line):
+            failed.add(match.group(1))
+        if match := re.search(r"\[StaleValues\] (HelmRelease \S+): ", line):
+            release = match.group(1)
+        elif "[" in line:
+            release = None
+        elif release:
+            unused |= {f"{release}: {key.strip()}" for key in line.split(",") if key.strip()}
+    if status != "exit 0" and not failed:
+        raise ValueError(f"the render failed ({status}) and does not say where")
+    return failed, unused
+
+
 def gather(files, history, now, before=None, after=None, unused=()):
     """Every fact about one update, ready for JSON.
 
@@ -407,5 +480,10 @@ def gather(files, history, now, before=None, after=None, unused=()):
         cluster = Cluster(after)
         facts |= {"reaches_cluster": bool(changed["changes"]), "blocked": found["blocked"], "config": found["config"], "unused_settings": sorted(unused),
                   "restarts": ["/".join(filter(None, w)) for w in found["restarts"]],
+                  "namespaces": sorted({c["namespace"] for c in changed["changes"] if c["namespace"]}),
+                  "kinds": {n: sorted({c["kind"] for c in changed["changes"] if c["namespace"] == n})
+                            for n in {c["namespace"] for c in changed["changes"] if c["namespace"]}},
+                  "kustomizations": cluster.owners(facts["files"]) if changed["changes"] else [],
+                  "expected": cluster.expected(found["restarts"]), "on_delete": cluster.on_delete(found["restarts"]),
                   "data": cluster.data(found["restarts"]), "stuck_rollouts": cluster.stuck_rollouts(found["restarts"])}
     return facts

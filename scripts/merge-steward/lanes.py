@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from classify import glob_match, name_match
+import facts as fact_module
 from facts import STEPS
 
 RULES = Path(__file__).with_name("lanes.yaml")
@@ -43,15 +44,30 @@ def _larger(facts, packages):
     return max((s if s in STEPS else "major" for s in steps), key=STEPS.index)
 
 
-def choose(facts, packages, failing, rules):
-    """(lane, reasons). packages: classify.parse_packages; failing: names of failed checks."""
+def diff_facts(files):
+    """What GitHub's list of changed files alone says, with both names of a renamed file."""
+    names = [f["filename"] for f in files] + [f["previous_filename"] for f in files if f.get("previous_filename")]
+    return fact_module.gather(files, fact_module.History([], ()), 0) | {"files": names}
+
+
+def owner_reason(facts, packages, rules):
+    """Why the owner merges this update, or None. Needs only the diff's facts: files and step."""
     size = _larger(facts, packages)
     for rule in rules["owner"]:
         if STEPS.index(size) < STEPS.index(rule["from"]):
             continue
         if any(glob_match(g, f) for g in rule.get("paths", ()) for f in facts["files"]) \
                 or any(name_match(m, p["name"]) for m in rule.get("packages", ()) for p in packages):
-            return OWNER, [rule["reason"]]
+            return rule["reason"]
+    return None
+
+
+def choose(facts, packages, failing, rules):
+    """(lane, reasons). packages: classify.parse_packages; failing: names of failed checks."""
+    size = _larger(facts, packages)
+    owner = owner_reason(facts, packages, rules)
+    if owner:
+        return OWNER, [owner]
     stop = [f"failing check: {name}" for name in failing] + facts.get("blocked", [])
     if stop:
         return HOLD, stop
