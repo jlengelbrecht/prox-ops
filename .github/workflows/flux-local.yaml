@@ -155,6 +155,7 @@ jobs:
         with:
           files: |
             kubernetes/apps/siem/**
+            kubernetes/apps/openbao/gate-reader/**
             tests/copilot/test_inventory.py
             tests/wazuh/**
             .github/renovate.json5

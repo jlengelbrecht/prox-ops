@@ -54,9 +54,11 @@ PAIR_WINDOW = 120 * SECOND
 CONTEXT = {"dryRun", "targetClass"}
 TARGETS = {"none", "gate_binding", "gate_role", "flux_role", "backup", "upgrade",
            "cluster_watch", "controller_token", "helm_storage", "newsletter_exec"}
+# The same list as spec.inputs in kubernetes/apps/openbao/gate-reader/app/resourceset.yaml.
 GATE_NAMESPACES = frozenset("""
-ai cache crossplane-system database default downloads flagger-pilot flagger-system flux-system
-groschen health iot mcp media notes observability system-upgrade tools volsync-system
+ai cache cert-manager crossplane-system database default downloads external-secrets
+flagger-pilot flagger-system flux-system groschen health iot kube-system mcp media network notes
+observability security siem steward system-upgrade tools volsync-system
 """.split())
 
 # Match only the documented principals against the existing Alloy actor projection.
