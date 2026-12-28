@@ -17,6 +17,7 @@ APP = ROOT / 'kubernetes/apps/ai/hermes-hindsight/app'
 OBS = ROOT / 'kubernetes/apps/observability/kube-prometheus-stack/app'
 CHART = pathlib.Path(os.environ.get('HINDSIGHT_CHART', '/home/devbox/.cache/helm/repository/hindsight-1.2.1.tgz'))
 HELM = os.environ.get('HINDSIGHT_HELM', 'helm')
+PROMETHEUS_CHART = os.environ.get('PROMETHEUS_CHART')  # the version the HelmRelease pins; see the workflow
 
 
 def docs(path):
@@ -28,8 +29,9 @@ def monitor_discovered(spec, monitor):
         return (isinstance(selector, dict) and set(selector) <= {'matchLabels'}
                 and all(labels.get(k) == v for k, v in selector.get('matchLabels', {}).items()))
 
-    return (matches(spec.get('serviceMonitorSelector', {}), monitor['metadata']['labels'])
-            and matches(spec.get('serviceMonitorNamespaceSelector', {}),
+    # An absent selector selects nothing; an empty one selects everything.
+    return (matches(spec.get('serviceMonitorSelector'), monitor['metadata']['labels'])
+            and matches(spec.get('serviceMonitorNamespaceSelector'),
                         {'kubernetes.io/metadata.name': monitor['metadata']['namespace']}))
 
 
@@ -133,15 +135,29 @@ class ManifestTests(unittest.TestCase):
 
     def test_prometheus_discovers_hindsight_monitor(self):
         release = docs(OBS / 'helmrelease.yaml')[0]
-        self.assertEqual(release['spec']['chart']['spec']['version'], '80.4.2')
-        spec = release['spec']['values']['prometheus']['prometheusSpec']
-        # Pinned chart 80.4.2 renders these absent selectors as {}; the flag
-        # prevents a release-label selector from replacing the empty monitor selector.
-        self.assertIs(spec['serviceMonitorSelectorNilUsesHelmValues'], False)
+        chart, values = release['spec']['chart']['spec'], release['spec']['values']
+        self.assertTrue(PROMETHEUS_CHART, 'set PROMETHEUS_CHART to the pinned kube-prometheus-stack archive')
+        pinned = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', PROMETHEUS_CHART]))
+        self.assertEqual((pinned['name'], pinned['version']), (chart['chart'], chart['version']))
+
+        def selectors(values):
+            [prometheus] = [x for x in yaml.safe_load_all(subprocess.check_output(
+                [HELM, 'template', 'kube-prometheus-stack', PROMETHEUS_CHART, '--namespace', 'observability',
+                 '--show-only', 'templates/prometheus/prometheus.yaml', '--values', '-'],
+                input=yaml.safe_dump(values).encode())) if x]
+            return prometheus['spec']
+
+        # What this chart version really renders. Without the flag it selects only its own release's monitors.
+        spec = selectors(values)
+        flag = 'serviceMonitorSelectorNilUsesHelmValues'
+        prometheus_spec = values['prometheus']['prometheusSpec']
+        self.assertIs(prometheus_spec[flag], False)
+        own = dict(values, prometheus=dict(values['prometheus'], prometheusSpec=dict(prometheus_spec, **{flag: True})))
         monitor = docs(APP / 'servicemonitor.yaml')[0]
         self.assertEqual((monitor['metadata']['namespace'], monitor['metadata']['name']),
                          ('ai', 'hindsight-api'))
         self.assertTrue(monitor_discovered(spec, monitor))
+        self.assertFalse(monitor_discovered(selectors(own), monitor))
         self.assertFalse(monitor_discovered(dict(spec, serviceMonitorSelector={
             'matchLabels': {'prometheus': 'other'}}), monitor))
         self.assertFalse(monitor_discovered(dict(spec, serviceMonitorNamespaceSelector={

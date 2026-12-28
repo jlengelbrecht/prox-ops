@@ -18,6 +18,7 @@ on:
       - kubernetes/apps/ai/hermes-hindsight/app/**
       - kubernetes/apps/observability/kube-prometheus-stack/app/alerts/kustomization.yaml
       - kubernetes/apps/observability/kube-prometheus-stack/app/helmrelease.yaml
+      - kubernetes/apps/observability/kube-prometheus-stack/app/helmrepository.yaml
       - kubernetes/apps/observability/kube-prometheus-stack/app/dashboards/kustomization.yaml
       - kubernetes/apps/observability/kube-prometheus-stack/app/alerts/hindsight-alerts.yaml
       - kubernetes/apps/observability/kube-prometheus-stack/app/dashboards/hindsight-dashboard.yaml
@@ -59,6 +60,11 @@ jobs:
           "$work/bin/helm" pull "$CHART_REPO/hindsight" --version "$CHART_VERSION" --destination "$work"
           echo "967438cfbc5e3737da176cb33d52840268add6c84c2039c12513f3597748ecca  $work/hindsight-$CHART_VERSION.tgz" | sha256sum -c
           "$work/bin/helm" show chart "$work/hindsight-$CHART_VERSION.tgz" | python -c 'import sys, yaml; chart=yaml.safe_load(sys.stdin); assert (chart["name"], chart["version"]) == ("hindsight", sys.argv[1])' "$CHART_VERSION"
+          # Only rendered, never installed, so the version the HelmRelease pins is enough and any bump is tested as itself.
+          read -r KPS_CHART KPS_VERSION KPS_REPO < <(python -c 'import pathlib, yaml; app=pathlib.Path("kubernetes/apps/observability/kube-prometheus-stack/app"); spec=yaml.safe_load((app/"helmrelease.yaml").read_text())["spec"]["chart"]["spec"]; repo=yaml.safe_load((app/"helmrepository.yaml").read_text()); assert repo["metadata"]["name"]==spec["sourceRef"]["name"]; print(spec["chart"], spec["version"], repo["spec"]["url"])')
+          [[ "$KPS_REPO" == "https://prometheus-community.github.io/helm-charts" ]]
+          "$work/bin/helm" pull "$KPS_CHART" --repo "$KPS_REPO" --version "$KPS_VERSION" --destination "$work"
+          echo "PROMETHEUS_CHART=$work/$KPS_CHART-$KPS_VERSION.tgz" >> "$GITHUB_ENV"
           echo "$work/bin" >> "$GITHUB_PATH"
           echo "HINDSIGHT_HELM=$work/bin/helm" >> "$GITHUB_ENV"
           echo "HINDSIGHT_CHART=$work/hindsight-$CHART_VERSION.tgz" >> "$GITHUB_ENV"

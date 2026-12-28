@@ -2,8 +2,10 @@
 # The unchanged runtime.py as its own entry point: one replica polling every
 # 60 s and serving pre-rendered bytes on 9810, so a scrape never reaches the
 # database. Recreate keeps an old and a new pod from polling at once against
-# the reader's two-connection limit. Image, identity and mounts match the
-# qualification Job that must complete first.
+# the reader's two-connection limit. Identity and mounts match the qualification
+# Job that must complete first. That Job's image is frozen; this one moves with
+# Renovate, and CI runs the collector's tests in whatever is pinned here. The tag
+# keeps psql on the server's major version: without one, Renovate follows latest.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -36,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: collector
-          image: ghcr.io/cloudnative-pg/postgresql@sha256:368c1a13935ff8850d76cfb427d5c29877a74de0531e198a7a683d4cfb97260b
+          image: ghcr.io/cloudnative-pg/postgresql:16@sha256:368c1a13935ff8850d76cfb427d5c29877a74de0531e198a7a683d4cfb97260b
           command: [python3, -I, -S, /code/runtime.py]
           ports:
             - name: metrics

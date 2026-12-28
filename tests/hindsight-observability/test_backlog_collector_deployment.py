@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -22,8 +23,10 @@ QUALIFICATION, DAEMON = BACKLOG / 'collector-qualification', BACKLOG / 'collecto
 CORE, RUNTIME = BACKLOG / 'collector/collector.py', BACKLOG / 'collector/runtime.py'
 WORKFLOW = ROOT / '.github/workflows/hindsight-baseline.yaml'
 KUSTOMIZE = os.environ.get('HINDSIGHT_KUSTOMIZE') or shutil.which('kustomize') or 'kustomize'
-IMAGE = ('ghcr.io/cloudnative-pg/postgresql@sha256:'
-         '368c1a13935ff8850d76cfb427d5c29877a74de0531e198a7a683d4cfb97260b')
+# The completed Job keeps its image. The daemon's moves with Renovate; the workflow tests the collector in it.
+JOB_IMAGE = re.compile(re.escape('ghcr.io/cloudnative-pg/postgresql@sha256:'
+                                 '368c1a13935ff8850d76cfb427d5c29877a74de0531e198a7a683d4cfb97260b'))
+DAEMON_IMAGE = re.compile(r'ghcr\.io/cloudnative-pg/postgresql:\d+(\.\d+)*(-[a-z0-9.-]+)?@sha256:[0-9a-f]{64}')
 DIGEST = hashlib.sha256(CORE.read_bytes() + b'\0' + RUNTIME.read_bytes()).hexdigest()[:12]
 CODE = 'hindsight-backlog-collector-code-' + DIGEST
 APP, QUAL = 'hindsight-backlog-collector', 'hindsight-backlog-collector-qualification'
@@ -164,12 +167,13 @@ class PodTests(unittest.TestCase):
     def setUpClass(cls):
         cls.qualification, cls.daemon = render(QUALIFICATION), render(DAEMON)
 
-    def check_pod(self, pod, **extra):
+    def check_pod(self, pod, image, **extra):
         self.assertEqual({key: pod[key] for key in pod if key not in ('containers', 'volumes')}, {**POD, **extra})
         self.assertEqual(pod['volumes'], VOLUMES)
         [container] = pod['containers']
-        self.assertEqual((container['image'], container['securityContext'], container['volumeMounts'],
-                          container['resources']), (IMAGE, CONTAINER_SECURITY, MOUNTS, RESOURCES))
+        self.assertRegex(container['image'], re.compile(rf'\A(?:{image.pattern})\Z'))
+        self.assertEqual((container['securityContext'], container['volumeMounts'], container['resources']),
+                         (CONTAINER_SECURITY, MOUNTS, RESOURCES))
         return container
 
     def test_qualification_is_one_unretried_bounded_job_per_code_digest(self):
@@ -180,7 +184,7 @@ class PodTests(unittest.TestCase):
         self.assertEqual({key: value for key, value in job['spec'].items() if key != 'template'},
                          {'backoffLimit': 0, 'activeDeadlineSeconds': 90, 'parallelism': 1, 'completions': 1})
         self.assertEqual(job['spec']['template']['metadata'], {'labels': {'app.kubernetes.io/name': QUAL}})
-        container = self.check_pod(job['spec']['template']['spec'], restartPolicy='Never')
+        container = self.check_pod(job['spec']['template']['spec'], JOB_IMAGE, restartPolicy='Never')
         self.assertEqual(sorted(container), ['command', 'image', 'name', 'resources', 'securityContext',
                                              'volumeMounts'])
         self.assertEqual(container['command'][:4], ['python3', '-I', '-S', '-c'])
@@ -216,7 +220,7 @@ class PodTests(unittest.TestCase):
                          {'replicas': 1, 'revisionHistoryLimit': 2, 'strategy': {'type': 'Recreate'},
                           'selector': {'matchLabels': labels}})
         self.assertEqual(deployment['spec']['template']['metadata'], {'labels': labels})
-        container = self.check_pod(deployment['spec']['template']['spec'])
+        container = self.check_pod(deployment['spec']['template']['spec'], DAEMON_IMAGE)
         self.assertEqual(container['command'], ['python3', '-I', '-S', '/code/runtime.py'])
         self.assertEqual(container['ports'], [{'name': 'metrics', 'containerPort': R.PORT, 'protocol': 'TCP'}])
         budget = {}
@@ -276,12 +280,17 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(self.text.count(
                 f'      - run: python -m unittest discover -s tests/hindsight-observability -p {suite} -v\n'), 1)
         [step] = [step for step in self.workflow['jobs']['baseline']['steps']
-                  if step.get('name') == 'Native Python 3.9 collector tests']
-        self.assertEqual((step['env']['IMAGE'], step['timeout-minutes']), (IMAGE, 6))
+                  if step.get('name') == 'Native collector tests']
+        self.assertEqual((sorted(step['env']), step['timeout-minutes']), (['NAME'], 6))
         run = step['run']
+        # The image under test is the one the Deployment pins, never a copy of it that a bump would leave behind.
+        self.assertIn(f'pathlib.Path("{(DAEMON / "deployment.yaml").relative_to(ROOT).as_posix()}")', run)
+        self.assertEqual(run.count('IMAGE='), 1)
+        self.assertNotIn('sha256:', run)
         for flag in ('trap ', 'timeout 120 docker run --rm --name "$NAME" --network none --user 26:26 --read-only',
                      '--tmpfs /tmp:rw,size=16m', '-I -S -m unittest discover', "grep -Eq '^Ran [1-9][0-9]* tests? in '",
-                     "if grep -q 'skipped=' \"$log\"; then exit 1; fi"):
+                     "if grep -q 'skipped=' \"$log\"; then exit 1; fi",
+                     '--entrypoint psql "$IMAGE" --version'):
             self.assertIn(flag, run)
         mounts = [line.strip() for line in run.splitlines() if line.strip().startswith('-v ')]
         self.assertEqual(len(mounts), 4)

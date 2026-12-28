@@ -95,17 +95,19 @@ jobs:
       - run: python -m unittest discover -s tests/hindsight-observability -p test_backlog_collector.py -v
       - run: python -m unittest discover -s tests/hindsight-observability -p test_backlog_collector_runtime.py -v
       - run: python -m unittest discover -s tests/hindsight-observability -p test_backlog_collector_deployment.py -v
-      # The collector's own interpreter: Python 3.9 in the pinned CloudNativePG image, offline, read-only and as
-      # UID 26, with only the two sources and their two test files mounted. Zero tests or any skip fails the step.
-      - name: Native Python 3.9 collector tests
+      # The collector's own interpreter, in the image its Deployment pins, offline, read-only and as UID 26, with
+      # only the two sources and their two test files mounted. An image bump is tested in the new image. A missing
+      # psql, zero tests or any skip fails the step.
+      - name: Native collector tests
         if: matrix.python-version == '3.12'
         timeout-minutes: 6
         env:
-          IMAGE: ghcr.io/cloudnative-pg/postgresql@sha256:368c1a13935ff8850d76cfb427d5c29877a74de0531e198a7a683d4cfb97260b
           NAME: hindsight-collector-native-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -f "$RUNNER_TEMP/collector-native.log"' EXIT
+          IMAGE=$(python -c 'import pathlib, yaml; [container] = yaml.safe_load(pathlib.Path("kubernetes/apps/database/hindsight-backlog/collector-runtime/deployment.yaml").read_text())["spec"]["template"]["spec"]["containers"]; print(container["image"])')
           docker pull -q "$IMAGE" >/dev/null
+          docker run --rm --network none --user 26:26 --read-only --entrypoint psql "$IMAGE" --version
           src=kubernetes/apps/database/hindsight-backlog/collector
           tests=tests/hindsight-observability
           log="$RUNNER_TEMP/collector-native.log"
