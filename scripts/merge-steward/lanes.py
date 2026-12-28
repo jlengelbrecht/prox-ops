@@ -15,15 +15,23 @@ RULES = Path(__file__).with_name("lanes.yaml")
 OWNER, HOLD, AGENT, FAST = "owner", "hold", "agent", "fast"
 
 
+def _names(value):
+    return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v for v in value)
+
+
 def load(path=RULES):
     rules = yaml.safe_load(Path(path).read_text())
     if not isinstance(rules, dict) or set(rules) != {"version", "bots", "owner", "shared", "fast"} or rules["version"] != 1:
         raise ValueError("unsupported lanes file")
+    # A bare string would be matched letter by letter, and so match nothing.
+    if not all(_names(rules[key]) for key in ("bots", "shared")) or not isinstance(rules["owner"], list) \
+            or not all(isinstance(rule, dict) and _names(rule.get("paths", ["-"])) and _names(rule.get("packages", ["-"])) for rule in rules["owner"]):
+        raise ValueError("bots, shared, paths and packages need lists of names")
     for rule in rules["owner"]:
         if not set(rule) <= {"reason", "paths", "packages", "from"} or not rule.get("reason") or rule.get("from") not in STEPS \
                 or not (rule.get("paths") or rule.get("packages")):
             raise ValueError("an owner rule needs a reason, a from step, and paths or packages")
-    if set(rules["fast"]) != {"clean_minors", "trouble_days"} or not all(type(v) is int and v > 0 for v in rules["fast"].values()):
+    if not isinstance(rules["fast"], dict) or set(rules["fast"]) != {"clean_minors", "trouble_days"} or not all(type(v) is int and v > 0 for v in rules["fast"].values()):
         raise ValueError("fast needs clean_minors and trouble_days")
     return rules
 

@@ -32,7 +32,7 @@ D1, D2 = "sha256:" + "a" * 64, "sha256:" + "b" * 64
     ("uses: a/b@" + "1" * 40 + " # v4.1.0", "uses: a/b@" + "2" * 40 + " # v4.1.1", "patch"),
     ('"aqua:cli/cli" = "2.82.0"', '"aqua:cli/cli" = "2.94.0"', "minor"),
     ("tag: 1.4.0", "tag: 1.3.9", "down"),
-    ("tag: 1.2.3-rc1", "tag: 1.2.3", "down"),  # not understood, so never fast
+    ("tag: 2026.12.1-3f9c2d1", "tag: 2026.12.2-a81b77e", "patch"),
     ("tag: 5.1.4-r1-ls431", "tag: 5.1.4-r1-ls432", "patch"),
     (f"FROM x/y:v1.11.0@{D1} AS run", f"FROM x/y:v1.13.0@{D2} AS run", "minor"),
 ])
@@ -47,6 +47,9 @@ def test_a_version_line_and_how_far_it_moves(old, new, moved):
     ("image: x/y:1.2.3", "image: x/z:1.2.4"),
     (f"image: x/y:1.2.3@{D1}", "image: x/y:1.2.4"),  # the pin is gone
     ("max_version: 1.2.3", "max_version: 1.9.0"),
+    ("image: python:3.12-slim", "image: python:3.12-alpine"),
+    ("image: python:3.12-slim", "image: python:3.13"),
+    ("tag: 1.2.3-rc1", "tag: 1.2.3"),
 ])
 def test_other_changes_are_not_versions(old, new):
     assert not same_but_version(old, new)
@@ -71,7 +74,7 @@ def commit(day, old, new, author=BOT, title="fix(container): update app", path=P
     return {"time": day * DAY, "author": author, "title": title, "files": {path: ([old], [new])}}
 
 
-def record(commits, size="minor", line="tag: 1.9.0", now=NOW):
+def record(commits, size="minor", line="tag: 1.3.0", now=NOW):
     return History(commits, RULES["bots"]).of(PATH, line, size, now)
 
 
@@ -82,7 +85,16 @@ def test_only_settled_updates_of_the_same_line_and_size_count():
                commit(940, "tag: 1.2.0", "tag: 1.2.0", author="person")]
     assert record(history) == {"clean": 2, "trouble": []}
     assert record(history, "patch")["clean"] == 3
-    assert record(history, now=915 * DAY)["clean"] == 1  # a replay sees only what had happened by then
+    assert record(history, line="tag: 1.1.1", now=915 * DAY)["clean"] == 1  # a replay sees only what had happened by then
+
+
+def test_two_images_with_the_same_version_do_not_share_a_record():
+    both = commit(900, "", "") | {"files": {PATH: (["tag: 1.0.0", "tag: 1.0.0"], ["tag: 1.1.0", "tag: 1.1.0"])}}
+    assert record([both], line="tag: 1.1.0")["clean"] == 1
+    other = [commit(910, "tag: 4.0.0", "tag: 4.1.0"), commit(920, "tag: 4.1.0", "tag: 4.2.0")]
+    assert record([both, *other], line="tag: 1.1.0")["clean"] == 1
+    merged = commit(930, "", "") | {"files": {PATH: (["tag: 1.1.0", "tag: 4.2.0"], ["tag: 5.0.0", "tag: 5.0.0"])}}
+    assert record([both, *other, merged], line="tag: 5.0.0")["clean"] == 0
 
 
 def test_a_rollback_and_a_quick_fix_are_trouble():
@@ -93,6 +105,13 @@ def test_a_rollback_and_a_quick_fix_are_trouble():
     assert "followed by: fix(app): new port" in record([first, fix])["trouble"][0]["what"]
     assert record([first, commit(902, "a: 1", "a: 2", "person", "feat(app): port")])["trouble"] == []
     assert record([first, commit(910, "a: 1", "a: 2", "person", "fix(app): port")])["trouble"] == []
+
+
+def test_trouble_is_remembered_across_a_new_tag_format():
+    past = [commit(900, "tag: 4.0.1", "tag: 4.0.2"), commit(901, "a: 1", "a: 2", "person", "fix(app): tag"),
+            commit(920, "tag: 4.0.2", "tag: 4.0.3-ls1"), commit(930, "tag: 4.0.3-ls1", "tag: 4.0.4-ls2")]
+    found = record(past, "patch", "tag: 4.0.4-ls2")
+    assert found["clean"] == 1 and len(found["trouble"]) == 1
 
 
 def test_the_log_is_read_with_lines_that_look_like_headers(tmp_path):
@@ -204,6 +223,23 @@ def test_a_render_that_failed_without_saying_where_is_refused(tmp_path):
         replay.read_log(log)
 
 
+def test_a_render_that_takes_too_long_is_left_out(tmp_path, monkeypatch):
+    real, calls = replay.subprocess.run, []
+
+    def run(command, **kw):
+        if command[0] != "docker":
+            return real(command, **kw)
+        calls.append(command[1])
+        if command[1] == "run":
+            raise replay.subprocess.TimeoutExpired(command, 600)
+        return real(["true"], **kw)
+    monkeypatch.setattr(replay.subprocess, "run", run)
+    replay.render("HEAD", tmp_path, "sha256:0")
+    assert calls == ["run", "kill"] and not list(tmp_path.glob("*.gz"))
+    with pytest.raises(ValueError):
+        replay.read_log(tmp_path / "HEAD.log")
+
+
 def test_data_and_its_backups():
     workload = [("Deployment", "media", "app")]
     database = obj("Cluster", "main", {}, "database", "postgresql.cnpg.io/v1")
@@ -235,7 +271,7 @@ MINOR = [dict(PACKAGES[0], update="minor")]
 def test_a_plain_patch_is_fast_and_a_minor_needs_history():
     assert judged()[0] == "fast"
     assert judged(new="tag: 1.1.0", packages=MINOR) == ("agent", ["no clean earlier minors of this"])
-    past = [commit(900, "tag: 1.0.0", "tag: 1.1.0"), commit(910, "tag: 1.1.0", "tag: 1.2.0")]
+    past = [commit(900, "tag: 0.8.0", "tag: 0.9.0"), commit(910, "tag: 0.9.0", "tag: 1.0.0")]
     assert judged(new="tag: 1.1.0", packages=MINOR, commits=past)[0] == "fast"
     # Nothing in the cluster changes, so there is nothing to break there.
     assert judged(new="tag: 1.1.0", packages=MINOR, before=[deployment()], after=[deployment()])[0] == "fast"
@@ -265,10 +301,15 @@ def test_what_keeps_an_update_off_the_fast_lane(change, reason):
 
 
 def test_a_minor_of_an_app_without_a_backup_is_not_fast():
-    past = [commit(900, "tag: 1.0.0", "tag: 1.1.0"), commit(910, "tag: 1.1.0", "tag: 1.2.0")]
+    past = [commit(900, "tag: 0.8.0", "tag: 0.9.0"), commit(910, "tag: 0.9.0", "tag: 1.0.0")]
     docs = [[deployment(tag, claim="data", strategy="Recreate"), claim()] for tag in ("1.0.0", "1.1.0")]
     lane, why = judged(new="tag: 1.1.0", packages=MINOR, commits=past, before=docs[0], after=docs[1])
     assert lane == "agent" and why == ["no backup of volume media/data"]
+
+
+def test_an_update_that_is_already_on_main_is_not_fast():
+    found = gather([], History([], RULES["bots"]), NOW, [deployment()], [deployment()])
+    assert lanes.choose(found, PACKAGES, [], RULES)[0] == "agent"
 
 
 def test_an_update_without_a_render_is_never_fast():
@@ -299,6 +340,8 @@ def test_the_owners_list(path, name, update, lane):
 @pytest.mark.parametrize("break_it", [
     lambda r: r.pop("shared"), lambda r: r["fast"].update(clean_minors=0), lambda r: r["owner"][0].pop("from"),
     lambda r: r["owner"][0].update({"path": ["x"]}), lambda r: r.update(version=2),
+    lambda r: r["owner"][0].update(paths="kubernetes/apps/rook-ceph/**"), lambda r: r.update(shared="terraform/**"),
+    lambda r: r.update(bots=[]), lambda r: r.update(owner={"x": 1}), lambda r: r["owner"].append("x"), lambda r: r.update(fast=3),
 ])
 def test_a_damaged_rules_file_stops_everything(tmp_path, break_it):
     rules = copy.deepcopy(yaml.safe_load(lanes.RULES.read_text()))

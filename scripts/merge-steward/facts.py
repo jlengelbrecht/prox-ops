@@ -36,6 +36,8 @@ _VERSION_FIELD = re.compile(r"""^[^#]*?(?<![\w.-])(?!(?:min|max)[_-])(?:[\w.]+[_
                             r"""["']?(?:\s*[:=]|\s)\s*|^\s*(?:FROM\s|(?:-\s+)?artifact:\s|"(?:aqua|pipx|npm|github):[^"]+"\s*=\s*|[\w.\[\]-]+==)""", re.IGNORECASE)
 _TAGGED = re.compile(r"(?:[:\s\"'=-]|^)v?\d[\w.-]*[\"']?\s*(?:@sha256:|$)")
 _NUMBERS = re.compile(r"\d+")
+# What follows the numbers of a version: build counters and commit hashes move, words such as -slim must not.
+_COUNTER = re.compile(r"\bg?(?=[0-9a-f]*\d)[0-9a-f]{7,}\b|\d+")
 
 _FIX = re.compile(r"^(?:fix|revert|hotfix)\b", re.IGNORECASE)
 _PODS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "CronJob", "Job", "Pod"}
@@ -48,17 +50,29 @@ _FORCE = "kustomize.toolkit.fluxcd.io/force"
 
 # The diff
 
+def _masked_version(match):
+    return "<version>" + _COUNTER.sub("#", re.sub(r"^v?\d+(?:\.\d+)+", "", match.group()))
+
+
 def masked(line):
-    """The line with its versions, digests and commit SHAs replaced by placeholders."""
+    """The line with its versions, digests and commit SHAs replaced by placeholders.
+
+    1.2.3-slim and 1.2.3-alpine stay different: that is another image, not another version.
+    """
     for pattern, mark in ((_IMAGE_DIGEST, ""), (_BARE_DIGEST, "<digest>"), (_COMMIT_SHA, "<sha>")):
         line = pattern.sub(mark, line)
     field = _VERSION_FIELD.match(line)
-    return field.group() + _DOTTED.sub("<version>", line[field.end():]) if field else line
+    return field.group() + _DOTTED.sub(_masked_version, line[field.end():]) if field else line
 
 
 def same_but_version(old, new):
     """True when the lines differ only in a version, digest or SHA, and no digest pin is dropped."""
     return old != new and masked(old) == masked(new) and bool(_IMAGE_DIGEST.search(new) or not _IMAGE_DIGEST.search(old))
+
+
+def _shape(line):
+    """masked, without what follows the numbers of a version."""
+    return re.sub(r"<version>[-+][\w.+#-]*", "<version>", masked(line))
 
 
 def step(old, new):
@@ -139,37 +153,50 @@ class History:
             for path, (old, new) in commit["files"].items():
                 self.touched[path].append(commit)
                 if commit["author"] in self.bots and len(old) == len(new):
+                    moves = defaultdict(set)
                     for a, b in zip(old, new):
-                        if same_but_version(a, b):
-                            self.updates[path, masked(b)].append((commit, a, b))
+                        if a != b and _shape(a) == _shape(b):
+                            moves[_shape(b)].add((a, b))
+                    for key, lines in moves.items():
+                        self.updates[path, key].append((commit, lines))
 
-    def _trouble(self, path, update, now):
-        commit, old, new = update
+    def _trouble(self, path, commit, lines, now):
         for later in self.touched[path]:
             age = later["time"] - commit["time"]
             if later is commit or age < 0 or later["time"] >= now:
                 continue
             removed, added = later["files"][path]
-            if age <= self.ROLLBACK * DAY and new in removed and old in added:
+            if age <= self.ROLLBACK * DAY and any(new in removed and old in added for old, new in lines):
                 return f"rolled back by: {later['title']}"
             if age <= self.SETTLE * DAY and later["author"] not in self.bots and _FIX.match(later["title"]):
                 return f"followed by: {later['title']}"
         return None
 
     def of(self, path, line, size, now):
-        """{clean, trouble} for updates of this line before now that moved at least as far as size."""
-        clean, trouble = 0, []
-        for update in self.updates[path, masked(line)]:
-            when = update[0]["time"]
+        """{clean, trouble} for the updates before now that led to this line.
+
+        line: the line as it is before the new update. Clean updates are followed back from it, so
+        two images in one file that both say "tag: 1.0.0" do not share a record, and only those
+        that moved at least as far as size count. Trouble counts for every line of the same shape,
+        whatever follows its version numbers.
+        """
+        clean, trouble, current = 0, [], line
+        for commit, lines in reversed(self.updates[path, _shape(line)]):
+            when = commit["time"]
             if when >= now or now - when > self.MEMORY * DAY:
                 continue
-            problem = self._trouble(path, update, now)
+            problem = self._trouble(path, commit, lines, now)
             if problem:
-                trouble.append({"update": update[0]["title"], "what": problem, "days_ago": (now - when) // DAY})
-            elif now - when >= self.SETTLE * DAY and (moved := step(update[1], update[2])) in STEPS \
-                    and STEPS.index(moved) >= STEPS.index(size):
-                clean += 1
-        return {"clean": clean, "trouble": trouble}
+                trouble.append({"update": commit["title"], "what": problem, "days_ago": (now - when) // DAY})
+            earlier = {old for old, new in lines if new == current}
+            if len(earlier) > 1:  # two lines became the same one, so what came before is unclear
+                current = None
+            elif earlier:
+                was = earlier.pop()
+                plain, moved, current = same_but_version(was, current), step(was, current), was
+                if not problem and plain and now - when >= self.SETTLE * DAY and moved in STEPS and STEPS.index(moved) >= STEPS.index(size):
+                    clean += 1
+        return {"clean": clean, "trouble": trouble[::-1]}
 
 
 # The render
@@ -355,13 +382,13 @@ def gather(files, history, now, before=None, after=None, unused=()):
     unused: settings the new chart version no longer reads.
     """
     pairs = line_pairs(files)
-    only = pairs is not None and all(same_but_version(a, b) for _, a, b in pairs)
+    only = bool(pairs) and all(same_but_version(a, b) for _, a, b in pairs)
     size, record = None, {"clean": 0, "trouble": []}
     if only:
         steps = [step(a, b) for _, a, b in pairs]
         size = "down" if "down" in steps else max(steps, key=STEPS.index)
         if size in STEPS:
-            each = [history.of(path, new, step(old, new), now) for path, old, new in pairs]
+            each = [history.of(path, old, step(old, new), now) for path, old, new in pairs]
             trouble = {json.dumps(t, sort_keys=True): t for r in each for t in r["trouble"]}
             record = {"clean": min(r["clean"] for r in each), "trouble": list(trouble.values())}
     facts = {"files": [f["filename"] for f in files], "version_only": only, "step": size, "record": record,

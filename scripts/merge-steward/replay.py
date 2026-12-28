@@ -71,6 +71,8 @@ def pull_requests(numbers):
 
 def plan(main, bots, only):
     """[{pr, kind, before, after, time, title}]; after is None for a PR that conflicts with main."""
+    if git("rev-parse", "--is-shallow-repository").strip() != "false":
+        sys.exit("this clone is shallow, so earlier updates are missing: run git fetch --unshallow")
     updates = []
     for line in git("log", main, "--first-parent", "--format=%H%x02%P%x02%ct%x02%an%x02%s").splitlines():
         sha, parents, when, author, title = line.split("\x02")
@@ -86,7 +88,8 @@ def plan(main, bots, only):
         git("fetch", "-q", "origin", f"refs/pull/{pr['number']}/head")
         merged = subprocess.run(["git", "-C", str(ROOT), "merge-tree", "--write-tree", base, pr["headRefOid"]], capture_output=True, text=True)
         after = merged.stdout.split()[0] if merged.returncode == 0 else None  # a tree is all a render needs
-        updates.append({"pr": pr["number"], "kind": "open", "before": base, "after": after, "time": int(time.time()), "title": pr["title"]})
+        updates.append({"pr": pr["number"], "kind": "open", "before": base, "after": after, "time": int(time.time()), "title": pr["title"],
+                        "head": pr["headRefOid"]})
     return [u for u in updates if not only or u["pr"] in only]
 
 
@@ -103,13 +106,19 @@ def render(tree, out, image):
         subprocess.run(["tar", "-x", "-C", source], stdin=archive.stdout, check=True)
         archive.wait()
         run("git", "-C", source, "init", "-q")
-        done = subprocess.run(
-            ["docker", "run", "--rm", "-u", f"{Path(source).stat().st_uid}:{Path(source).stat().st_gid}", "-e", "HOME=/tmp",
-             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "6g",
-             "--tmpfs", "/tmp:exec,mode=1777", "-v", f"{source}:/w:ro", "-v", f"{ROOT}/tests/flate/supply.yaml:/supply.yaml:ro", "-w", "/w",
-             f"ghcr.io/home-operations/flate@{image}", "build", "all", "-o", "json", "--path", "kubernetes/flux/cluster", "--no-progress",
-             "--supply", "/supply.yaml", "--allow-missing-kinds", "Secret,CustomResourceDefinition", "--skip-kinds", "Secret"],
-            capture_output=True, text=True, timeout=600)
+        name = f"replay-{tree[:12]}"
+        command = [
+            "docker", "run", "--rm", "--name", name, "-u", f"{Path(source).stat().st_uid}:{Path(source).stat().st_gid}", "-e", "HOME=/tmp",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "6g",
+            "--tmpfs", "/tmp:exec,mode=1777", "-v", f"{source}:/w:ro", "-v", f"{ROOT}/tests/flate/supply.yaml:/supply.yaml:ro", "-w", "/w",
+            f"ghcr.io/home-operations/flate@{image}", "build", "all", "-o", "json", "--path", "kubernetes/flux/cluster", "--no-progress",
+            "--supply", "/supply.yaml", "--allow-missing-kinds", "Secret,CustomResourceDefinition", "--skip-kinds", "Secret"]
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        except subprocess.TimeoutExpired:  # judge treats the tree as one that does not render
+            run("docker", "kill", name, check=False)
+            log.write_text("exit timeout\n")
+            return
     log.write_text(f"{done.stderr}\nexit {done.returncode}\n")
     try:
         docs = json.loads(done.stdout)
@@ -218,6 +227,10 @@ def main(argv=None):
     renders.mkdir(exist_ok=True)
     updates = plan(args.main, lanes.load()["bots"], set(args.pr))
     prs = pull_requests([u["pr"] for u in updates])
+    moved = {u["pr"] for u in updates if u["kind"] == "open" and u["head"] != prs[u["pr"]]["headRefOid"]}
+    if moved:
+        print(f"left out, pushed to just now: {sorted(moved)}", file=sys.stderr)
+        updates = [u for u in updates if u["pr"] not in moved]
     for update in updates:
         pr = prs[update["pr"]]
         # A merged PR passed its required checks, so only an open one can be held back by them.
