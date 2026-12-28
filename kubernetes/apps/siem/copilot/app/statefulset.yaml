@@ -30,7 +30,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
       - name: mysql
-        image: docker.io/library/mysql:8.4.13@sha256:539c92df902f18a8128404ed8f13ed30a5fb12ae6b0849187aafaa0e278cf7c0
+        image: docker.io/library/mysql:8.4.13@sha256:5f6879400661ce93f2d9080c9855cb8b3e2a65b1a509986abb21e78f44268b00
         args:
           - --bind-address=127.0.0.1
           - --mysqlx=0
