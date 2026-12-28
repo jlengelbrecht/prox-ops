@@ -957,7 +957,6 @@
       matchFileNames: [
         'kubernetes/apps/ai/model-cache/app/*-job.yaml',
         'kubernetes/apps/database/hindsight-backlog/**/job.yaml',
-        'kubernetes/apps/ai/hermes-hindsight/auth-placement/job.yaml',
         'kubernetes/apps/groschen/transfer/copy-job.yaml',
         'kubernetes/apps/groschen-test/groschen/admin/job.yaml',
         'kubernetes/apps/observability/grafana-upgrade-rehearsal/app/job.yaml',
