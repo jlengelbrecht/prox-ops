@@ -21,13 +21,13 @@ TARGET = ROOT / 'kubernetes/apps/database/hindsight-backlog/app/runnable-backlog
 # head. An equal Alembic revision alone does not prove the claim code is
 # unchanged, so an image bump must fail --check until the predicate is
 # requalified and both values are updated together.
-SUPPORTED_API_IMAGE = ('ghcr.io/vectorize-io/hindsight-api:1.2.1'
-                       '@sha256:662109ece429871a81e036427fb93fbb09ba9dc4b01d320d356f114c0e1aedd8')
-# v1.2.1 tag 0eb02d8c418eac6b489bc63883c993b2257dfac4 migration leaf:
-# hindsight_api/alembic/versions/05867433a58c_add_banks_with_attachments_in_window_routine.py
+SUPPORTED_API_IMAGE = ('ghcr.io/vectorize-io/hindsight-api:1.4.1'
+                       '@sha256:1725126377c91ae634eb2cdac6056f9344402780e89bbbc1b05b9df11b2b70fc')
+# v1.4.1 tag 7dcd90ed76fe565b22fbc47a520b71963196f09f migration leaf:
+# hindsight_api/alembic/versions/987888d4c7fa_add_view_of_to_kb_passages.py
 # The tag source qualifies the predicate; the pinned image and restored database
 # still require independent runtime verification before activation.
-SUPPORTED_SCHEMA_HEAD = '05867433a58c'
+SUPPORTED_SCHEMA_HEAD = '987888d4c7fa'
 MAX_GROUPS = 256
 UNKNOWN_SQLSTATE = 'HSB01'
 REQUIRED_COLUMNS = ('operation_id', 'bank_id', 'operation_type', 'status', 'task_payload',

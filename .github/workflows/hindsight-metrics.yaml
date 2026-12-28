@@ -54,11 +54,11 @@ jobs:
           python scripts/hindsight-metrics-ci-assets.py "$work/helm.tar.gz" "$work/prometheus.tar.gz" "$work/bin" \
             "$PROMETHEUS_VERSION" "$PROMETHEUS_ARCHIVE_SHA256"
           CHART_VERSION=$(python -c 'import pathlib, yaml; release=next(yaml.safe_load_all(pathlib.Path("kubernetes/apps/ai/hermes-hindsight/app/hindsight.yaml").read_text())); print(release["spec"]["chart"]["spec"]["version"])')
-          [[ "$CHART_VERSION" == "1.2.1" ]] # A version bump needs a reviewed archive checksum and render qualification.
+          [[ "$CHART_VERSION" == "1.4.1" ]] # A version bump needs a reviewed archive checksum and render qualification.
           CHART_REPO=$(python -c 'import pathlib, yaml; app=pathlib.Path("kubernetes/apps/ai/hermes-hindsight/app"); release=next(yaml.safe_load_all((app/"hindsight.yaml").read_text())); ref=release["spec"]["chart"]["spec"]["sourceRef"]; matches=[s for s in yaml.safe_load_all((app/"sources.yaml").read_text()) if s and s.get("kind")==ref["kind"] and s["metadata"]["name"]==ref["name"] and s["metadata"]["namespace"]==ref["namespace"]]; assert len(matches)==1 and matches[0]["spec"]["type"]=="oci"; print(matches[0]["spec"]["url"])')
           [[ "$CHART_REPO" == "oci://ghcr.io/vectorize-io/charts" ]]
           "$work/bin/helm" pull "$CHART_REPO/hindsight" --version "$CHART_VERSION" --destination "$work"
-          echo "967438cfbc5e3737da176cb33d52840268add6c84c2039c12513f3597748ecca  $work/hindsight-$CHART_VERSION.tgz" | sha256sum -c
+          echo "3a4645463885652d3557e4b07d360ad3bcaf2661a2b5b954cf2bea48b3781938  $work/hindsight-$CHART_VERSION.tgz" | sha256sum -c
           "$work/bin/helm" show chart "$work/hindsight-$CHART_VERSION.tgz" | python -c 'import sys, yaml; chart=yaml.safe_load(sys.stdin); assert (chart["name"], chart["version"]) == ("hindsight", sys.argv[1])' "$CHART_VERSION"
           # Only rendered, never installed, so the version the HelmRelease pins is enough and any bump is tested as itself.
           read -r KPS_CHART KPS_VERSION KPS_REPO < <(python -c 'import pathlib, yaml; app=pathlib.Path("kubernetes/apps/observability/kube-prometheus-stack/app"); spec=yaml.safe_load((app/"helmrelease.yaml").read_text())["spec"]["chart"]["spec"]; repo=yaml.safe_load((app/"helmrepository.yaml").read_text()); assert repo["metadata"]["name"]==spec["sourceRef"]["name"]; print(spec["chart"], spec["version"], repo["spec"]["url"])')

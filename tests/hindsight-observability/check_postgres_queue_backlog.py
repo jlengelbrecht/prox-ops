@@ -25,7 +25,7 @@ ROWS = [
     (8, 'alpha', 'retain', 'processing', True, 'doc-b', 70, None, 'w1'),
     (9, 'alpha', 'retain', 'pending', True, 'doc-c', 30, -7, None),          # independent document
     (10, 'alpha', 'retain', 'pending', True, 'doc-d', 55, 10, None),         # deferred older peer
-    (11, 'alpha', 'retain', 'pending', True, 'doc-d', 20, None, None),       # not blocked by it
+    (11, 'alpha', 'retain', 'pending', True, 'doc-d', 20, None, None),       # waits for it since 1.4
     (12, 'alpha', 'graph_maintenance', 'processing', True, None, 90, None, 'w1'),
     (13, 'alpha', 'graph_maintenance', 'pending', True, None, 65, None, None),  # busy bank
     (14, 'alpha', 'consolidation', 'pending', True, 'doc-e', 35, None, None),  # oldest consolidation, keyed
@@ -80,8 +80,8 @@ EXPECTED = {
     'alpha': {
         'consolidation': group(2, due=2, runnable=1, serialization_blocked=1, age=2100.0),
         'graph_maintenance': group(1, due=1, serialization_blocked=1, processing=1),
-        'retain': group(10, payload_null_pending=1, deferred=2, due=7, runnable=4,
-                        serialization_blocked=3, processing=1, age=3000.0, lateness=420.0),
+        'retain': group(10, payload_null_pending=1, deferred=2, due=7, runnable=3,
+                        serialization_blocked=4, processing=1, age=3000.0, lateness=420.0),
         'refresh_mental_model': group(1, due=1, runnable=1, processing=1, age=1080.0),
     },
     'beta': {
@@ -125,7 +125,7 @@ for bank, types in EXPECTED.items():
     assert actual == types, f'{bank} per-type counts mismatch'
     assert banks[bank]['totals'] == BACKLOG._rollup(list(types.values())), f'{bank} totals mismatch'
 totals = tuple(result['totals'][k] for k in ('runnable', 'payload_null_pending', 'future_created_runnable'))
-assert totals == (14, 2, 1), 'overall totals mismatch'
+assert totals == (13, 2, 1), 'overall totals mismatch'
 assert 'doc-' not in str(result) and 'w-stale' not in str(result) and 'synthetic' not in str(result), 'row content leaked'
 
 HOSTILE = '-c default_transaction_read_only=off -c statement_timeout=0 -c lock_timeout=0 -c search_path=public'

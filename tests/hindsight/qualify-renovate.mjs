@@ -29,7 +29,7 @@ const packages = [
 const hindsight = deps.filter((dep) => packages.includes(dep.packageName));
 assert.deepEqual(hindsight.map((dep) => dep.packageName),
   [packages[0], packages[1], packages[1], packages[2]]);
-assert.ok(hindsight.every((dep) => dep.datasource === 'docker' && dep.currentValue === '1.2.1'));
+assert.ok(hindsight.every((dep) => dep.datasource === 'docker' && dep.currentValue === '1.4.1'));
 assert.equal(hindsight[0].currentDigest, undefined, 'the chart is version-tracked, without a digest pin');
 assert.match(hindsight[1].currentDigest, /^sha256:[a-f0-9]{64}$/);
 assert.equal(hindsight[1].currentDigest, hindsight[2].currentDigest);
