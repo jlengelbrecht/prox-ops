@@ -583,6 +583,8 @@ def test_unavailable_reviews_are_retried_in_turn(capsys):
                                 {"ref": "main", "inputs": {"pr": str(turn[0]), "dry_run": "false"}})
         seen += turn
     assert set(seen) == set(range(1, 8))  # every one gets a turn, and nothing else is started
+    gh = FakeGitHub({"pulls": prs})
+    assert steward.retry_reviews(gh, POLICY, now=0, dry_run=True) and gh.writes == []
     gh = FakeGitHub({"pulls": prs[7:]})
     assert steward.retry_reviews(gh, POLICY, now=0) == [] and gh.writes == []
 

@@ -434,7 +434,7 @@ def sweep_candidates(gh, policy, missing_only):
     return found
 
 
-def retry_reviews(gh, policy, now=None):
+def retry_reviews(gh, policy, now=None, dry_run=False):
     """Start a new evaluation for open Renovate PRs whose AI review was unavailable.
 
     A failed review otherwise stays the answer for its commit, so one model outage would leave
@@ -448,10 +448,10 @@ def retry_reviews(gh, policy, now=None):
         return []
     start = int((time.time() if now is None else now) // 3600) * RETRIES_PER_SWEEP % len(waiting)
     turn = (waiting[start:] + waiting[:start])[:RETRIES_PER_SWEEP]
-    for number in turn:
+    for number in () if dry_run else turn:
         gh.post("actions/workflows/merge-steward.yaml/dispatches",
                 {"ref": policy["base_branch"], "inputs": {"pr": str(number), "dry_run": "false"}})
-    print(json.dumps({"review_unavailable": len(waiting), "retried": turn}))
+    print(json.dumps({"review_unavailable": len(waiting), "would_retry" if dry_run else "retried": turn}))
     return turn
 
 
@@ -477,7 +477,7 @@ def main(argv=None):
     policy = classify.load_policy(POLICY)
     repo = os.environ["GITHUB_REPOSITORY"]
     if args.retry_reviews:  # workflow token only: it starts runs and writes nothing to a PR
-        retry_reviews(GitHub(os.environ["GITHUB_TOKEN"], repo), policy)
+        retry_reviews(GitHub(os.environ["GITHUB_TOKEN"], repo), policy, dry_run=args.dry_run)
         return 0
     budget = ADVISORY_RETRY_BUDGET if args.advisory_only else ghapi.DEFAULT_BUDGET
     workflow_gh = GitHub(os.environ["GITHUB_TOKEN"], repo, retry_budget=budget)
