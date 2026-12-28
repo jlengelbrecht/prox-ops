@@ -1,0 +1,22 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: approval
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: approval.homelab0.org
+spec:
+  parentRefs:
+    - {name: envoy-internal, namespace: network, sectionName: https}
+  hostnames: [approval.homelab0.org]
+  rules:
+    - backendRefs:
+        - {name: oa-approval-inbox, port: 8080}
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - {name: Strict-Transport-Security, value: "max-age=31536000"}
+              - {name: X-Content-Type-Options, value: nosniff}
+              - {name: X-Frame-Options, value: DENY}
+              - {name: Referrer-Policy, value: no-referrer}

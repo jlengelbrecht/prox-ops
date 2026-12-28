@@ -1,0 +1,60 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: open-approval
+spec:
+  interval: 30m
+  releaseName: approval
+  chartRef:
+    kind: OCIRepository
+    name: open-approval
+  values:
+    image:
+      digest: sha256:c34b76c3b1d82d5ca0cab05699711c23a9f98b909d34408a64a88b9f14d740c0
+    publicUrl: https://approval.homelab0.org
+    oidc:
+      issuer: https://authentik.homelab0.org/application/o/open-approval/
+      clientId: open-approval
+    existingSecret: open-approval-service
+    migration:
+      existingSecret: open-approval-owner
+    policy:
+      existingSecret: open-approval-policy
+    gate:
+      enabled: false
+  # The pre-install/upgrade hook and service both verify the CNPG server.
+  # Project only ca.crt from the CA Secret, never its signing key.
+  postRenderStrategy: combined
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Job
+              name: oa-approval-db
+            patch: |
+              - op: add
+                path: /spec/template/metadata
+                value:
+                  labels:
+                    app.kubernetes.io/name: open-approval
+                    app.kubernetes.io/component: migration
+          - target:
+              kind: Deployment|Job
+              name: oa-approval(-db)?
+            patch: |
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value:
+                  name: database-ca
+                  secret:
+                    secretName: approval-db-ca
+                    items: [{key: ca.crt, path: ca.crt}]
+              - op: add
+                path: /spec/template/spec/containers/0/volumeMounts/-
+                value: {name: database-ca, mountPath: /database-ca, readOnly: true}
+              - op: add
+                path: /spec/template/spec/containers/0/resources
+                value:
+                  requests: {cpu: 25m, memory: 64Mi}
+                  limits: {memory: 256Mi}
