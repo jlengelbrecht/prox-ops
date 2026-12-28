@@ -242,6 +242,25 @@ def test_the_model_client_sends_the_key_only_as_a_header_and_hides_error_text():
     assert str(err.value) == "model answered 401"
 
 
+def test_a_rate_limit_is_waited_out_within_the_call_timeout():
+    now, limited = [0], [3]
+
+    def busy(request, timeout):
+        if limited[0]:
+            limited[0] -= 1
+            raise urllib.error.HTTPError(request.full_url, 429, "", {}, None)
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": "hi"}}]}).encode())
+
+    def model():
+        return agent.Model("http://m/v1", "k", "alias", busy, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+
+    assert model()([], [], "auto", 300) == {"content": "hi"} and now[0] == 3 * agent.RATE_WAIT
+    now[0], limited[0] = 0, 1000
+    with pytest.raises(RuntimeError, match="model answered 429"):
+        model()([], [], "auto", 300)
+    assert 200 < now[0] < 300
+
+
 def test_the_trial_cannot_write_anything():
     assert WORKFLOW[True].keys() == {"workflow_dispatch"} and WORKFLOW["permissions"] == {}
     for name, job in WORKFLOW["jobs"].items():

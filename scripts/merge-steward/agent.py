@@ -39,6 +39,7 @@ PAGE = 14_000                # characters one lookup returns
 TOTAL = 320_000              # characters all lookups may return
 MAX_TURNS, MAX_REJECTED = 40, 4
 DEADLINE, CALL_TIMEOUT = 900, 300  # seconds: the whole investigation, one model call
+RATE_WAIT = 15  # seconds between tries while the key is over its tokens-per-minute limit
 MAX_POINTS, MAX_FILE = 25, 2_000_000
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 _REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+/-]{0,150}")
@@ -476,26 +477,34 @@ def published(answer, ledger, points):
 class Model:
     """Chat completions with tools, standard library only. Errors carry no response text."""
 
-    def __init__(self, url, key, name, open_url=urllib.request.urlopen):
+    def __init__(self, url, key, name, open_url=urllib.request.urlopen,
+                 clock=time.monotonic, sleep=time.sleep):
         self.url, self.key, self.name, self.open = url.rstrip("/") + "/chat/completions", key, name, open_url
+        self.clock, self.sleep = clock, sleep
         self.tokens = {"prompt_tokens": 0, "completion_tokens": 0}
 
     def __call__(self, messages, tools, choice, timeout):
-        deadline = time.monotonic() + timeout  # for both attempts together
+        deadline = self.clock() + timeout  # for all attempts together
         body = json.dumps({"model": self.name, "messages": messages, "tools": tools, "tool_choice": choice}).encode()
-        for attempt in (1, 2):
+        failed = False  # one other failure is retried; a rate limit is waited out, as it resets every minute
+        while True:
             request = urllib.request.Request(self.url, data=body, method="POST", headers={
                 "Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
             try:
-                with self.open(request, timeout=max(deadline - time.monotonic(), 1)) as response:
+                with self.open(request, timeout=max(deadline - self.clock(), 1)) as response:
                     data = json.loads(response.read())
                 break
             except urllib.error.HTTPError as err:
-                if err.code < 500 or attempt == 2:
+                if err.code == 429 and self.clock() + RATE_WAIT < deadline:
+                    self.sleep(RATE_WAIT)
+                    continue
+                if err.code < 500 or failed:
                     raise RuntimeError(f"model answered {err.code}") from None
+                failed = True
             except (OSError, ValueError) as err:
-                if attempt == 2:
+                if failed:
                     raise RuntimeError(f"model call failed ({type(err).__name__})") from None
+                failed = True
         for key in self.tokens:
             count = (data.get("usage") or {}).get(key)
             self.tokens[key] += count if type(count) is int else 0
