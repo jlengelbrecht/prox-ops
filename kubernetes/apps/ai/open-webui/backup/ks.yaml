@@ -1,0 +1,42 @@
+---
+# The chat database, uploads and vector store, to the NAS once a day. The app does
+# not depend on this, so a failing backup never blocks it. The source is a
+# snapshot of the running volume.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-webui-backup
+  namespace: flux-system
+spec:
+  targetNamespace: ai
+  dependsOn:
+    - name: open-webui-storage
+    - name: volsync
+      namespace: volsync-system
+    - name: cluster-secret-store
+      namespace: flux-system
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./kubernetes/apps/ai/open-webui/backup
+  postBuild:
+    # Inputs of kubernetes/components/volsync. APP must equal the PVC name.
+    # The schedule is also in volsync-alerts.yaml (observability).
+    substitute:
+      APP: open-webui-data
+      APP_NS: ai
+      # The app runs as 1000:1000 and owns its files.
+      VOLSYNC_UID: "1000"
+      VOLSYNC_GID: "1000"
+      VOLSYNC_SCHEDULE: "0 3 * * *"
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: open-webui-data-volsync
+      namespace: ai
