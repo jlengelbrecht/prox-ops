@@ -1,0 +1,56 @@
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: approval-db
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-202611030838-standard-trixie@sha256:5bf4a23aa13fb560903fba932676773ba4ba2729c162e587b09bf539a2e3df56
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+  bootstrap:
+    initdb:
+      database: open_approval
+      owner: oa_owner
+      secret:
+        name: open-approval-owner
+      # Establish CONNECT before the operator enables login and sets the password.
+      postInitApplicationSQL:
+        - CREATE ROLE oa_service NOLOGIN
+        - REVOKE CONNECT ON DATABASE open_approval FROM PUBLIC
+        - GRANT CONNECT ON DATABASE open_approval TO oa_service
+  managed:
+    roles:
+      - name: oa_owner
+        ensure: present
+        login: true
+        passwordSecret:
+          name: open-approval-owner
+      - name: oa_service
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        passwordSecret:
+          name: open-approval-login
+  postgresql:
+    pg_hba:
+      - hostssl open_approval oa_owner,oa_service all scram-sha-256
+      - host all oa_owner,oa_service all reject
+  storage:
+    size: 5Gi
+    storageClass: ceph-block-retain
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi

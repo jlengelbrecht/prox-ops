@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: open-approval-login
+  labels:
+    cnpg.io/reload: "true"
+type: kubernetes.io/basic-auth
+data:
+  username: ENC[AES256_GCM,data:Kmv20CGXofC7GxUgcSAuww==,iv:8J4x5xkddgBIyOA7JP2gxIBWpXg7qH4Wtyf3yLRAxYs=,tag:rUvJelOh+QpxjVuVvOn8Sg==,type:str]
+  password: ENC[AES256_GCM,data:QIIRDeIr0FNvNU8/fK9Pi3gey+vPSPD9gz0cBneN753/FLEdKkP6IIlgpNQQnTsek4CZDUitWpWb1LozDYCesR6JqIG7GBnZ0nswyPnxDmy4Td/gZjhJwg==,iv:UfAGLENO5TgO0IY70gAuE/BjyQZgIX41Pk2AfKeeuC8=,tag:23KNLUuFBn5llLV7C2WAqw==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBsY290UndyMElEUFVrRmpX
+        TXVibU5mbnRNZ2dCYkhTUm84MHJBemdpSHk0CkRLazJtallHOEtyU2hyZG1JTkZm
+        WHRENm9ndmVaRFpBRXloM0hQTjdxelUKLS0tIDg3czVpeWplb2loVEJJSXlhMHRS
+        ZkI5T3pvZldtYmNXZXpvNUgxMGJ1S0kKDgtxRealL7z8+b5eYvefhVzhJ6lcMvZL
+        24xb3GpCWn0/72lm1NNIxFPekNA56Vd+Nt6iOTvuyLlKTWyD0ngCrw==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age1metxlry78wefrmm5ny2zjavtucsmdvw2r3ctexu6h05ak4x2vc7qa02drd
+  encrypted_regex: ^(data|stringData)$
+  lastmodified: "2026-12-28T03:05:47Z"
+  mac: ENC[AES256_GCM,data:BXK7ZWqA9r90w/mlUT8rYhRuSmhtaSKGNHUQF5wDh0bZMfkHg3Yn9WQ7Ce9Yq6s5z8tGcPE5sY3qaOnp5nmsM8MrZ0NLNxwNrnOI1kJz8iTYR8NeKyHB0/h3IEOaBEcjqr3OjFc20ltLObsECibWubs3akxzNXq5F7kKFppuZEM=,iv:+7hGi7q1ooOVO1lT2f8KQ/8XbEKx5RgjXoxDH948wZk=,tag:CepNNguUZSuyEhJ3pxVk5Q==,type:str]
+  mac_only_encrypted: true
+  version: 3.13.3

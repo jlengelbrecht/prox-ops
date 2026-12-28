@@ -1,0 +1,10 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - owner.sops.yaml
+  - login.sops.yaml
+  - service.sops.yaml
+  - policy.sops.yaml
+  - networkpolicy.yaml
+  - cluster.yaml
