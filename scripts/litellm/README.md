@@ -10,8 +10,13 @@ revoke a session before that time.
 Deploy the LiteLLM and Prometheus manifests through Flux. The workstation
 commands use the selected kubectl context in namespace `ai`. The operator
 needs to read the Deployment and CronJobs, create and delete Jobs, and read
-Pod logs. Reconnect also needs to create and delete a temporary Secret,
+Pod logs. The Codex reconnect also needs to run a command in the LiteLLM pod.
+The Grok reconnect instead needs to create and delete a temporary Secret,
 patch the LiteLLM Deployment, and watch its rollout.
+
+Warpgate's `k8s-admin` target covers status and the Codex reconnect. Approve
+the session in Warpgate when the command starts. That target can't create
+Secrets, so the Grok reconnect needs other admin access.
 
 External Secrets Operator syncs the following 1Password Automation items
 into Secrets of the same names in `ai`. Each probe uses a dedicated scoped
@@ -44,21 +49,39 @@ come from a temporary provider or network failure. The Grok callback returns
 a generic rejection, so an HTTP 401 can also indicate a probe-key or
 identity-check problem.
 
-For reconnect, use a local Python 3.10–3.15 environment with the same LiteLLM
+Run one reconnect at a time and use the account intended for the shared
+route.
+
+### Codex
+
+```sh
+python3 scripts/litellm/subscription_auth.py --context NAME reconnect codex
+```
+
+The sign-in runs inside the LiteLLM pod. Enter the displayed device code on
+the ChatGPT sign-in page within 15 minutes. The new login replaces
+`auth.json` only once it is complete, and the tokens never leave the volume.
+The proxy rereads the file on each request, so it doesn't restart. A refresh
+of the old login could still be running, so the command waits 35 seconds and
+puts the new login back if it was overwritten. It then reruns the model probe.
+
+If interrupted, check status first. A sign-in already waiting in the pod can
+still finish until its code expires.
+
+### Grok
+
+The Grok sign-in returns to a loopback address, so it runs on the
+workstation. Use a local Python 3.10–3.15 environment with the same LiteLLM
 version as the proxy base.
 
 ```sh
 python3 -m venv "$HOME/.local/share/litellm-subscriptions"
 "$HOME/.local/share/litellm-subscriptions/bin/python" -m pip install 'litellm==1.111.1'
-"$HOME/.local/share/litellm-subscriptions/bin/python" scripts/litellm/subscription_auth.py reconnect codex
 "$HOME/.local/share/litellm-subscriptions/bin/python" scripts/litellm/subscription_auth.py reconnect grok
 ```
 
-Run one reconnect at a time. For Codex, enter the displayed device code on
-the ChatGPT sign-in page. For Grok, open the printed xAI URL in a browser on
-the workstation running the command. The browser returns to a temporary
-loopback callback on that workstation. Use the account intended for the
-shared route.
+Open the printed xAI URL in a browser on the workstation running the command.
+The browser returns to a temporary loopback callback on that workstation.
 
 The command creates a short-lived, network-isolated Job and transfers the
 fresh credential through a temporary Kubernetes Secret. The Job stages it
@@ -66,7 +89,7 @@ on the PVC. A Deployment annotation selects that renewal for activation by
 the init container on the next proxy start. Expect a brief outage during
 that restart. The init container replaces the active file atomically before
 the proxy begins making requests. The command confirms activation and
-reruns the model probe. No pod shell is needed.
+reruns the model probe.
 
 If interrupted after staging, check status first. A fresh reconnect can
 supersede a staged credential. Staging older than one hour is rejected at
