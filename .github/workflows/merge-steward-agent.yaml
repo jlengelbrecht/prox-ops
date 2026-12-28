@@ -164,6 +164,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           AGENT_KEY: ${{ secrets.MERGE_STEWARD_LLM_KEY }}
           AGENT_URL: http://litellm.ai.svc.cluster.local:4000/v1
+          EVIDENCE_URL: http://merge-evidence.steward.svc.cluster.local:8080
           PR_NUMBER: ${{ matrix.pr }}
         run: |
           set -euo pipefail

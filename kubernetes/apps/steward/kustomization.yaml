@@ -6,3 +6,4 @@ namespace: steward
 resources:
   - ./namespace.yaml
   - ./networkpolicy.yaml
+  - ./merge-evidence/ks.yaml
