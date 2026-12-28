@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -145,6 +146,9 @@ class CodexReconnectTest(unittest.TestCase):
         root = Path(tmp.name)
         package = root / "lib/litellm/llms/chatgpt"
         package.mkdir(parents=True)
+        # Regular packages, so an installed LiteLLM can't take precedence.
+        for folder in (package, *package.parents[:2]):
+            (folder / "__init__.py").touch()
         (root / "lib/litellm/_logging.py").write_text("import logging\nverbose_logger = logging.getLogger()\n")
         (package / "authenticator.py").write_text(FAKE_AUTHENTICATOR)
         self.library = root / "lib"
@@ -153,9 +157,9 @@ class CodexReconnectTest(unittest.TestCase):
         self.active = self.target / "auth.json"
         self.active.write_text('{"access_token":"previous"}')
 
-    def login(self, mode):
+    def login(self, mode, settle=0):
         return subprocess.run(
-            [sys.executable, "-B", "-c", cli.CODEX_LOGIN, str(self.target), "operation"],
+            [sys.executable, "-B", "-c", cli.CODEX_LOGIN, str(self.target), "operation", str(settle)],
             env={"PYTHONPATH": str(self.library), "FAKE_LOGIN": mode},
             capture_output=True, text=True, timeout=30,
         )
@@ -163,12 +167,33 @@ class CodexReconnectTest(unittest.TestCase):
     def test_login_replaces_the_active_file(self):
         result = self.login("ok")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.splitlines(), ["Enter code: SAMPLE-CODE", "codex activated operation"])
+        lines = result.stdout.splitlines()
+        self.assertEqual((lines[0], lines[-1]), ("Enter code: SAMPLE-CODE", "codex activated operation"))
         record = json.loads(self.active.read_text())
         self.assertEqual(set(record), {"access_token", "refresh_token", "id_token", "account_id", "expires_at"})
         self.assertEqual(worker.fresh_record("codex", record)["access_token"], "sample-access")
         self.assertEqual(self.active.stat().st_mode & 0o777, 0o600)
         self.assertEqual([path.name for path in self.target.iterdir()], ["auth.json"])
+
+    def test_login_survives_a_refresh_of_the_old_login(self):
+        overwritten = threading.Event()
+
+        def late_refresh():
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if "sample-access" in self.active.read_text():
+                    self.active.write_text('{"access_token":"refreshed-old"}')
+                    overwritten.set()
+                    return
+                time.sleep(0.01)
+
+        refresh = threading.Thread(target=late_refresh)
+        refresh.start()
+        result = self.login("ok", settle=2)
+        refresh.join()
+        self.assertTrue(overwritten.is_set())
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(self.active.read_text())["access_token"], "sample-access")
 
     def test_failed_login_keeps_the_active_file_and_prints_no_token(self):
         for mode, step in (("error", "sign-in"), ("incomplete", "validation")):
@@ -183,7 +208,7 @@ class CodexReconnectTest(unittest.TestCase):
     def test_reconnect_needs_this_login_confirmed(self):
         kube = cli.Kubectl(cli.argparse.Namespace(kubeconfig=None, context="sample"))
         with patch.object(cli, "status", return_value=True) as status:
-            with patch.object(kube, "stream", side_effect=lambda *args, timeout: [f"codex activated {args[-1]}"]) as stream:
+            with patch.object(kube, "stream", side_effect=lambda *args, timeout: [f"codex activated {args[-2]}"]) as stream:
                 self.assertTrue(cli.reconnect_codex(kube, "image"))
             self.assertEqual(stream.call_args.args[:2], ("exec", "deployment/litellm"))
             status.reset_mock()

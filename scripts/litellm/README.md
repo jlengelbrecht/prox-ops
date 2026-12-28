@@ -61,8 +61,9 @@ python3 scripts/litellm/subscription_auth.py --context NAME reconnect codex
 The sign-in runs inside the LiteLLM pod. Enter the displayed device code on
 the ChatGPT sign-in page within 15 minutes. The new login replaces
 `auth.json` only once it is complete, and the tokens never leave the volume.
-The proxy rereads the file on each request, so it doesn't restart. The
-command then reruns the model probe.
+The proxy rereads the file on each request, so it doesn't restart. A refresh
+of the old login could still be running, so the command waits 35 seconds and
+puts the new login back if it was overwritten. It then reruns the model probe.
 
 If interrupted, check status first. A sign-in already waiting in the pod can
 still finish until its code expires.

@@ -26,6 +26,8 @@ HELPER = "/opt/subscription-auth/subscription_auth.py"
 # An unapproved Warpgate session holds the first request until someone approves it.
 APPROVAL_TIMEOUT = 300
 SIGN_IN_TIMEOUT = 1000
+# Outlasts a token refresh, which LiteLLM limits to 30 seconds.
+REFRESH_SETTLE = 35
 GROK_LOGIN = """
 import sys
 from litellm._logging import verbose_logger
@@ -42,7 +44,7 @@ except Exception:
 CODEX_LOGIN = """
 import json, os, sys, tempfile, time
 
-target, operation = sys.argv[1:]
+target, operation, settle = sys.argv[1:]
 # Library errors can include the provider's response.
 os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
 step = 'start'
@@ -66,15 +68,28 @@ try:
         if clean['expires_at'] <= time.time() + 120:
             raise ValueError()
         step = 'activation'
-        fresh = work + '/fresh.json'
-        with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
-            json.dump(clean, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(fresh, target + '/auth.json')
-        folder = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
-        os.fsync(folder)
-        os.close(folder)
+        active = target + '/auth.json'
+
+        def activate():
+            fresh = work + '/fresh.json'
+            with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
+                json.dump(clean, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(fresh, active)
+            folder = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+            os.fsync(folder)
+            os.close(folder)
+
+        activate()
+        print('Signed in. Checking that the new login stays in place.', flush=True)
+        # A refresh of the old login that was already running can overwrite the
+        # new one. Later refreshes start from the new login.
+        time.sleep(float(settle))
+        with open(active) as stream:
+            kept = stream.read() == json.dumps(clean)
+        if not kept:
+            activate()
     print('codex activated ' + operation, flush=True)
 except Exception:
     print('Codex reconnect failed during ' + step + '.', flush=True)
@@ -260,7 +275,8 @@ def stage_job(kube, image, provider, operation, credential):
 def reconnect_codex(kube, image):
     operation = uuid.uuid4().hex
     lines = kube.stream("exec", "deployment/litellm", "-c", "litellm", "--", "python3", "-B", "-c",
-                        CODEX_LOGIN, TOKEN_DIRS["CHATGPT_TOKEN_DIR"], operation, timeout=SIGN_IN_TIMEOUT)
+                        CODEX_LOGIN, TOKEN_DIRS["CHATGPT_TOKEN_DIR"], operation, str(REFRESH_SETTLE),
+                        timeout=SIGN_IN_TIMEOUT)
     if f"codex activated {operation}" not in lines:
         raise WorkflowError("The new Codex login was not confirmed. Check status before retrying.")
     return status(kube, "codex", image)
