@@ -20,7 +20,15 @@ The Tenant uses `role_source: oidc`. In Authentik under **Directory → Groups**
 
 Assign both for an operator who needs both. Membership in `authentik Admins` allows sign-in but supplies neither application role. The issuer and subject determine which Person signs in. A display name change preserves the binding, audit trail and Runtime ownership.
 
-Use a fresh sign-in after changing group membership. Verify the expected roles and Policy access. Existing role sessions expire within 15 minutes of token issuance. For urgent removal, follow the [operator guide](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/runtime-registration.md#emergency-containment). If the mapping fails, restore the previous encrypted Policy from the upgrade revision through GitOps, check the reload, and sign in again. Preserve any later enrollments and rule changes when [switching role sources](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#use-identity-provider-roles).
+Use a fresh sign-in after changing group membership. Verify the expected roles and Policy access. Removing a group alone leaves existing role sessions active for up to 15 minutes after token issuance.
+
+### Urgent removal of a person's access
+
+1. Remove the relevant Authentik memberships. If you cannot wait for session expiry, restrict inbox access while the change propagates. Keep operator access to GitOps and verify a second enrolled administrator if continued inbox administration is needed.
+2. For an urgent removal without a sign-in replacement, suspend access by temporarily removing the Person from the encrypted Tenant Policy. Remove references to the handle and [update any affected Runtime registrations](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/runtime-registration.md#change-a-registration) together. There are currently no Runtimes. Check that Open Approval accepted the edit. [Membership removal](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/identity-recovery.md) ends the Person's sessions and unlinks their channel accounts. Confirm the old session fails. To restore access after the group change propagates, re-enroll only the same Person under the original handle and binding. Verify a fresh login and relink accounts as needed.
+3. If the sign-in itself requires replacement, follow [Replace a sign-in](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/identity-recovery.md#replace-a-sign-in) instead of removing membership. The operator's `identity suspend` step blocks the Person's current sessions and channel decisions across replicas immediately on commit. Completing the recovery deletes the sessions. Suspension requires a verified replacement and a recovery operation. A Policy revert cannot lift it.
+
+If the role mapping fails, restore the previous encrypted Policy from the upgrade revision through GitOps, check the reload, and sign in again. Preserve any later enrollments and rule changes when [switching role sources](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#use-identity-provider-roles).
 
 ## Operate
 
