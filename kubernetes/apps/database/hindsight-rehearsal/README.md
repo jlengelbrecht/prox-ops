@@ -28,5 +28,5 @@ It does not test the real model, sign-in, or the control plane.
 
 ## Afterwards
 
-Remove this directory and its entry in `../kustomization.yaml` in a pull request, also after a
-failure. The Job has no TTL because Flux would create it again.
+Remove this directory, its entry in `../kustomization.yaml` and `REHEARSAL_REFERENCES` in
+`tests/hindsight-observability/test_backlog_function.py` in a pull request, also after a failure. The Job has no TTL because Flux would create it again.

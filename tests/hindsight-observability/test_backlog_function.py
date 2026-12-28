@@ -210,6 +210,9 @@ ACTIVATION_REFERENCES = {
 # pins each exactly and holds the backlog root to the code ConfigMap alone, so none reaches app/ or its SQL.
 COLLECTOR_REFERENCES = {'kubernetes/apps/database/kustomization.yaml': ['hindsight-backlog'],
                         'kubernetes/apps/database/hindsight-backlog/collector.ks.yaml': ['hindsight-backlog'] * 3}
+# The one-time upgrade rehearsal applies its own copy of the SQL to a restored database inside its pod, which has
+# no network. Remove this together with kubernetes/apps/database/hindsight-rehearsal.
+REHEARSAL_REFERENCES = {'kubernetes/apps/database/hindsight-rehearsal/app/kustomization.yaml': ['runnable-backlog']}
 
 
 def sql_references(text):
@@ -231,7 +234,7 @@ class DeploymentTests(unittest.TestCase):
             references = sql_references(path.read_text(errors='replace'))
             if references:
                 found[path.relative_to(ROOT).as_posix()] = references
-        self.assertEqual(found, {**ACTIVATION_REFERENCES, **COLLECTOR_REFERENCES})
+        self.assertEqual(found, {**ACTIVATION_REFERENCES, **COLLECTOR_REFERENCES, **REHEARSAL_REFERENCES})
         # The ACL tree, its SQL included, never names the function or its schema.
         for path in ACL_TREE.iterdir():
             self.assertEqual(sql_references(path.read_text()), [], path)
