@@ -127,6 +127,14 @@ def test_a_kustomization_says_which_commit_it_applied():
     assert evidence._kustomization({"metadata": {"name": "app"}, "status": {"lastAppliedRevision": "do this now"}})["applied"] == "(hidden)"
 
 
+def test_a_kustomization_says_which_source_it_follows():
+    ref = {"kind": "GitRepository", "name": "flux-system"}
+    row = lambda **extra: evidence._kustomization({"metadata": {"name": "app", "namespace": "media"}, "spec": {"sourceRef": ref | extra}})
+    assert row(namespace="flux-system")["source"] == "GitRepository/flux-system/flux-system"
+    assert row()["source"] == "GitRepository/media/flux-system"
+    assert "source" not in evidence._kustomization({"metadata": {"name": "app"}})
+
+
 def test_a_crd_list_with_more_pages_says_it_was_cut(kube):
     inner = kube.fetch
     kube.fetch = lambda request, context, limit: {**inner(request, context, limit), "metadata": {"continue": "x", "name": "a.example.io"}}

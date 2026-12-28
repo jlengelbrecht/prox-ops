@@ -219,7 +219,10 @@ def _release(obj):
 
 
 def _kustomization(obj):
+    source = [at(obj, "spec", "sourceRef", "kind"), at(obj, "spec", "sourceRef", "namespace") or at(obj, "metadata", "namespace"),
+              at(obj, "spec", "sourceRef", "name")]
     return compact({"name": word(at(obj, "metadata", "name")), "ready": condition(obj),
+                    "source": word("/".join(source)) if all(isinstance(part, str) for part in source) else None,
                     "applied": word(at(obj, "status", "lastAppliedRevision")),
                     "suspended": at(obj, "spec", "suspend") is True or None, "depends_on": _depends(obj)})
 

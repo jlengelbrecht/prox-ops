@@ -47,6 +47,8 @@ RETRY_HOURS = 6
 MERGE_WAIT = 300               # seconds GitHub may take to merge once the check is green
 WATCH, SETTLE, POLL = 1500, 180, 30  # seconds: all of the watch, how long health must last, between looks
 MAX_NAMESPACES = 12
+# The Flux source that follows main of this repository. Other sources never apply a merge made here.
+SOURCE = "GitRepository/flux-system/flux-system"
 _APPLIED = re.compile(r"@sha1:([0-9a-f]{40})$")
 KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets", "DaemonSet": "daemonsets"}
 
@@ -215,7 +217,7 @@ def problems(found, before, now, contains):
                 applied = _APPLIED.search(row.get("applied") or "")
                 if not _is_ready(row):
                     wrong.append(f"{title} {namespace}/{name} is not ready")
-                elif applied and not contains(applied.group(1)):
+                elif old.get("source") == SOURCE and not (applied and contains(applied.group(1))):
                     wrong.append(f"{title} {namespace}/{name} has not applied the merge")
         for kind, section in KINDS.items():
             if was.get(section) and sections.get(section) is None:
@@ -254,6 +256,27 @@ def unhealthy_before(found, seen):
     return down
 
 
+def unseen(found, seen):
+    """The namespaces where this update changes something and nothing at all can be read."""
+    return [n for n in found.get("namespaces") or [] if not any(rows is not None for rows in (seen.get(n) or {}).values())]
+
+
+def _area(path):
+    """What a change can reach: one app's directory, or everything."""
+    parts = path.split("/")
+    return "/".join(parts[:4]) if parts[:2] == ["kubernetes", "apps"] and len(parts) > 4 else "kubernetes" if parts[0] == "kubernetes" else path
+
+
+def drifted(gh, base, branch, files):
+    """True when main changed since the render in a way that could change what this update does."""
+    moved = gh.get(f"compare/{base}...{branch}")
+    if moved.get("status") == "identical":
+        return False
+    changed = moved.get("files") or []
+    areas, mine = {_area(f["filename"]) for f in changed}, {_area(path) for path in steward_paths(files)}
+    return moved.get("status") != "ahead" or len(changed) >= 300 or "kubernetes" in areas or bool(areas & mine)
+
+
 def includes(gh, merge):
     """contains() for problems: does a commit Flux applied include this merge?"""
     known = {merge: True}
@@ -289,12 +312,15 @@ def watch(ask, found, before, contains, clock=time.monotonic, sleep=time.sleep):
 # release
 
 def judge(gh, pr, files, policy, rules, found, decision, seen):
-    """(outcome, reason): merge, owner, unsafe, question or retry. Every rule is read again here."""
+    """(outcome, reason): merge, owner, unsafe, question, retry (later) or again (at once, without a note).
+
+    Every rule is read again here, from the PR as it is now.
+    """
     sha, packages = pr["head"]["sha"], classify.parse_packages(pr.get("body"))
     if pr["state"] != "open" or not pr.get("auto_merge") or review.mode(pr, policy) != review.VERDICT:
         return "retry", "it is not an open Renovate update with auto-merge any more"
     if found.get("head_sha") != sha or decision.get("head_sha") != sha:
-        return "retry", "the pull request changed during its turn"
+        return "again", "the pull request changed during its turn"
     owner = lanes.owner_reason(_diff_facts(pr, files), packages, rules)
     lane, why = (lanes.OWNER, [owner]) if owner else lanes.choose(found, packages, [], rules)
     if lane == lanes.OWNER:
@@ -316,6 +342,9 @@ def judge(gh, pr, files, policy, rules, found, decision, seen):
     hidden = unwatchable(found, seen)
     if hidden:
         return "question", f"The AI found it safe, but this app cannot be watched after the merge: {', '.join(hidden[:3])}. Merge it?"
+    blind = unseen(found, seen)
+    if blind and found["config"]:
+        return "question", f"The AI found it safe, but it changes settings in {', '.join(blind[:3])}, where the queue cannot look. Merge it?"
     down = unhealthy_before(found, seen)
     if down:
         return "retry", f"not healthy before the update: {', '.join(down[:3])}"
@@ -324,6 +353,8 @@ def judge(gh, pr, files, policy, rules, found, decision, seen):
                   steward.commit_stage(gh, pr, files, policy, steward.head_age_minutes(commits, pr)), ready_checks(gh, pr, policy)):
         if stage.verdict != PASS:
             return "retry", f"{stage.name}: {stage.reason}"
+    if drifted(gh, found.get("base_sha"), pr["base"]["ref"], files):
+        return "again", "main changed near this update after it was rendered"
     return "merge", decision["summary"]
 
 
@@ -386,9 +417,9 @@ def release(gh, app_gh, number, policy, rules, found, decision, seen, dry_run, n
         if pr.get("merged"):
             outcome, merge = "merged", pr["merge_commit_sha"]
         else:
-            outcome, reason = "retry", late
-    if outcome == "retry" and pr["head"]["sha"] != found.get("head_sha"):
-        return outcome, None  # a new commit gets its own turn, without a wait
+            outcome, reason = "retry" if pr["head"]["sha"] == sha else "again", late
+    if outcome == "again":
+        return outcome, None
     try:
         existing, _ = remembered(gh, number, policy)
         publish.upsert_comment(app_gh, number, existing, comment(pr, files, outcome, reason, decision, now(), policy["override_label"]))
@@ -425,6 +456,7 @@ def main(argv=None):
     parser.add_argument("step", choices=("pick", "facts", "baseline", "release", "watch", "report"))
     parser.add_argument("--pr", type=int)
     parser.add_argument("--head", default="")
+    parser.add_argument("--base-sha", default="")
     parser.add_argument("--merge", default="")
     parser.add_argument("--dir", type=Path, default=Path("."), help="where the steps of a turn keep their files")
     parser.add_argument("--base", type=Path)
@@ -435,7 +467,7 @@ def main(argv=None):
     policy, rules = classify.load_policy(HERE / "policy.yaml"), lanes.load()
     found = _read(args.dir / "facts.json", {})
     if args.step == "facts":
-        found = gather(args.base, args.pull, args.renders, int(time.time())) | {"head_sha": args.head}
+        found = gather(args.base, args.pull, args.renders, int(time.time())) | {"head_sha": args.head, "base_sha": args.base_sha}
         (args.dir / "facts.json").write_text(json.dumps(found))
         lane, why = lanes.choose(found, [], [], rules)
         print(json.dumps({"lane": lane, "why": why[:5], "restarts": found.get("restarts")}))

@@ -124,6 +124,7 @@ jobs:
       - name: Render both sides with flate and gather the facts
         env:
           HEAD_SHA: ${{ needs.pick.outputs.head }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
           set -u
           out="$RUNNER_TEMP/turn"
@@ -154,7 +155,7 @@ jobs:
           printf '{"failed": %d, "head_sha": "%s"}\n' "$rc" "$HEAD_SHA" > "$out/meta.json"
           echo "render: exit $rc"
           python base/scripts/merge-steward/turn.py facts --base base --pull pull \
-            --renders "$RUNNER_TEMP" --head "$HEAD_SHA" --dir "$out"
+            --renders "$RUNNER_TEMP" --head "$HEAD_SHA" --base-sha "$BASE_SHA" --dir "$out"
       - name: Upload the render and the facts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

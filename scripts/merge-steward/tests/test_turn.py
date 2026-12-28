@@ -48,9 +48,10 @@ class GH:
     """GitHub in memory. after_green runs once the check turned green."""
     repo, api = "o/r", "https://api.github.com"
 
-    def __init__(self, *prs, files=None, runs=None, comments=(), issues=(), after_green=None):
+    def __init__(self, *prs, files=None, runs=None, comments=(), issues=(), after_green=None, moved=None):
         self.prs = {pr["number"]: pr for pr in prs}
         self.files, self.runs = files or changed(), REQUIRED if runs is None else runs
+        self.moved = moved or {"status": "identical"}
         self.comments, self.issues, self.after_green, self.writes = list(comments), list(issues), after_green, []
 
     def get(self, path):
@@ -59,6 +60,8 @@ class GH:
             return copy.deepcopy(self.prs[int(parts[1])])
         if parts[0] == "commits":
             return commit()
+        if parts[0] == "compare":
+            return self.moved
         raise GitHubError(404, path)
 
     def paginate(self, path, key=None):
@@ -96,7 +99,7 @@ def found(**extra):
     return {"files": [PATH], "version_only": True, "step": "patch", "record": {"clean": 1, "trouble": []}, "rendered": True,
             "reaches_cluster": True, "blocked": [], "config": [], "unused_settings": [], "restarts": [KEY], "namespaces": ["media"],
             "expected": {KEY: ["x/y:1.2.4"]}, "on_delete": [], "data": {"backed_up": [], "not_backed_up": []}, "stuck_rollouts": [],
-            "head_sha": HEAD, **extra}
+            "head_sha": HEAD, "base_sha": BASE, **extra}
 
 
 def said(**extra):
@@ -104,8 +107,8 @@ def said(**extra):
             "migration": "none", "question": "", **extra}
 
 
-def seen(image="x/y:1.2.3", ready=1, applied=BASE, flux="True", **extra):
-    return {"media": {"kustomizations": [{"name": "app", "ready": {"status": flux}, "applied": f"main@sha1:{applied}"}],
+def seen(image="x/y:1.2.3", ready=1, applied=BASE, flux="True", source=turn.SOURCE, **extra):
+    return {"media": {"kustomizations": [{"name": "app", "source": source, "ready": {"status": flux}, "applied": f"main@sha1:{applied}"}],
                       "helm_releases": [{"name": "app", "ready": {"status": "True"}}],
                       "deployments": [{"name": "app", "desired": 1, "ready": ready, "updated": 1, "images": [image]},
                                       {"name": "other", "desired": 1, "ready": 1, "images": ["o:1"]}],
@@ -171,8 +174,8 @@ def test_a_safe_update_with_every_rule_on_its_side_merges():
 @pytest.mark.parametrize("gh, facts, answer, before, outcome", [
     (GH(pull(auto_merge=None)), None, None, None, "retry"),
     (GH(pull(state="closed")), None, None, None, "retry"),
-    (None, found(head_sha="e" * 40), None, None, "retry"),
-    (None, None, said(head_sha="e" * 40), None, "retry"),
+    (None, found(head_sha="e" * 40), None, None, "again"),
+    (None, None, said(head_sha="e" * 40), None, "again"),
     (GH(pull(), files=changed("kubernetes/apps/openbao/x/app/helmrelease.yaml")), None, None, None, "owner"),
     (None, found(blocked=["Job x"]), None, None, "unsafe"),
     (None, found(rendered=False), None, None, "question"),
@@ -187,9 +190,24 @@ def test_a_safe_update_with_every_rule_on_its_side_merges():
     (None, None, None, {}, "question"),
     (None, None, None, seen(ready=0), "retry"),
     (GH(pull(), runs=REQUIRED[1:]), None, None, None, "retry"),
+    (None, found(expected={}, config=["Service x"]), None, {"media": {}}, "question"),
+    (None, found(expected={}), None, {"media": {}}, "merge"),
 ])
 def test_what_the_ai_says_cannot_get_past_the_rules(gh, facts, answer, before, outcome):
     assert judged(gh, facts, answer, before)[0] == outcome
+
+
+@pytest.mark.parametrize("status, paths, outcome", [
+    ("identical", [], "merge"),
+    ("ahead", ["kubernetes/apps/tools/n8n/app/helmrelease.yaml", "docs/x.md"], "merge"),
+    ("ahead", ["kubernetes/apps/media/app/ks.yaml"], "again"),
+    ("ahead", ["kubernetes/apps/media/kustomization.yaml"], "again"),
+    ("ahead", ["kubernetes/components/x/kustomization.yaml"], "again"),
+    ("diverged", [], "again"),
+])
+def test_the_render_must_still_describe_what_merges(status, paths, outcome):
+    gh = GH(pull(), moved={"status": status, "files": [{"filename": p} for p in paths]})
+    assert judged(gh)[0] == outcome
 
 
 def released(gh, dry_run=False, answer=None):
@@ -211,7 +229,7 @@ def test_a_green_check_is_taken_back_when_github_does_not_merge():
 
 def test_a_new_commit_during_the_wait_leaves_no_note():
     gh = GH(pull(), after_green=lambda prs: prs[7]["head"].update(sha="e" * 40))
-    assert released(gh) == ("retry", None) and gh.checks() == ["success", "failure"]
+    assert released(gh) == ("again", None) and gh.checks() == ["success", "failure"]
     assert not [w for w in gh.writes if "comments" in w[0]]
 
 
@@ -238,6 +256,13 @@ def test_a_merge_is_reported_even_when_the_comment_fails(monkeypatch):
 
 def wrong(now, facts=None, before=None):
     return turn.problems(facts or found(), before or seen(), now, lambda commit: commit == MERGE)
+
+
+def test_an_app_from_another_source_never_applies_the_merge():
+    other = "GitRepository/identity-system/homelab-identity"
+    after = seen("x/y:1.2.4", applied="9" * 40, source=other)
+    assert turn.problems(found(), seen(source=other), after, lambda commit: commit == MERGE) == []
+    assert turn.problems(found(), seen(), seen("x/y:1.2.4", applied="9" * 40), lambda commit: commit == MERGE) != []
 
 
 def test_healthy_means_applied_new_and_up():
