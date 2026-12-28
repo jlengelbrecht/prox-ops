@@ -271,9 +271,10 @@ def test_a_dry_run_writes_nothing():
     assert released(gh, dry_run=True) == ("merge", None) and gh.writes == []
 
 
-def test_a_merge_is_reported_even_when_the_comment_fails(monkeypatch):
+@pytest.mark.parametrize("error", [GitHubError(500, "x"), OSError("reset")])
+def test_a_merge_is_reported_even_when_the_comment_fails(monkeypatch, error):
     gh = GH(pull(), after_green=lambda prs: prs[7].update(merged=True, merge_commit_sha=MERGE))
-    monkeypatch.setattr(turn.publish, "upsert_comment", lambda *a: (_ for _ in ()).throw(GitHubError(500, "x")))
+    monkeypatch.setattr(turn.publish, "upsert_comment", lambda *a: (_ for _ in ()).throw(error))
     assert released(gh) == ("merged", MERGE)
 
 
@@ -300,6 +301,55 @@ def test_healthy_means_applied_new_and_up():
     good["media"]["deployments"][1]["ready"] = 0
     assert wrong(good) == ["Deployment media/other was up before and is not now"]
     assert wrong({"media": {}}) and wrong({})
+
+
+DB = "Cluster/media/db"
+
+
+def test_a_database_is_healthy_once_its_instances_run_the_new_image():
+    def now(**row):
+        after = seen("x/y:1.2.3", applied=MERGE)
+        after["media"]["postgres"] = [{"name": "db", "ready": {"status": "True"}, "settled": True, "instances": 2, "ready_instances": 2,
+                                       "image": "pg:16.9", **row}]
+        return wrong(after, found(expected={DB: ["pg:16.9"]}))
+    assert now() == []
+    assert now(image="pg:16.8") == ["database media/db does not have the new version yet"]
+    assert now(settled=False) == now(ready_instances=1) == now(ready={"status": "False"}) == ["database media/db is not ready"]
+
+
+@pytest.mark.parametrize("rows, what", [([], "gone"), ([{"name": "app", "source": turn.SOURCE, "suspended": True}], "suspended")])
+def test_the_app_that_applies_the_update_must_stay(rows, what):
+    after = seen("x/y:1.2.4", applied=MERGE)
+    after["media"]["kustomizations"] = rows
+    assert wrong(after) == [f"Flux Kustomization media/app, which applies this update, is {what}"]
+    assert wrong(after, found(kustomizations=["media/other"])) == []
+
+
+def test_what_is_broken_already_waits():
+    def before(section, **row):
+        rows = seen()
+        rows["media"][section][0].update(row)
+        return judged(before=rows)
+    assert before("deployments", total=2)[0] == "retry", "an old rollout is stuck behind a ready pod"
+    for section in ("kustomizations", "helm_releases"):
+        assert before(section, ready={"status": "False"})[0] == before(section, suspended=True)[0] == "retry"
+    rows = seen()
+    rows["media"]["deployments"][0]["total"] = 2
+    assert judged(facts=found(on_delete=[KEY]), before=rows)[0] == "merge"
+
+
+def test_settings_alone_need_a_kustomization_in_sight():
+    facts = found(expected={}, config=["ConfigMap x"], kinds={"media": ["ConfigMap"]})
+    assert judged(facts=facts)[0] == "merge"
+    hidden = seen()
+    hidden["media"]["kustomizations"] = None
+    assert judged(facts=facts, before=hidden)[0] == "question"
+
+
+def test_a_surge_cannot_be_watched():
+    rows = seen()
+    rows["media"]["deployments"][0]["surge"] = True
+    assert judged(before=rows)[0] == "question"
 
 
 def test_a_new_pod_that_crashes_behind_the_old_one_is_not_healthy():
@@ -359,8 +409,10 @@ def test_an_outage_is_not_a_closed_namespace(monkeypatch):
         raise agent.Refused("the cluster could not be read")
     with pytest.raises(turn.Outage):
         turn.look(down, found())
-    with pytest.raises(turn.Outage):
-        turn.look(lambda *a: {"kustomizations": "not readable: Kubernetes did not answer"}, found())
+    for why in ("did not answer", "answered 503", "answered 429"):
+        with pytest.raises(turn.Outage):
+            turn.look(lambda *a: {"kustomizations": f"not readable: Kubernetes {why}"}, found())
+    assert turn.look(lambda *a: {"kustomizations": "not readable: Kubernetes answered 403"}, found()) == {"media": {"kustomizations": None}}
     now = [0]
     result = turn.watch(down, found(), seen(), lambda c: True, lambda: now[0], lambda s: now.__setitem__(0, now[0] + s))
     assert "could not be asked" in result[0]

@@ -47,6 +47,7 @@ MAX_NAMESPACES = 12
 SOURCE = "GitRepository/flux-system/flux-system"
 _APPLIED = re.compile(r"@sha1:([0-9a-f]{40})$")
 NO_ACCESS = "there is no read access"  # what the evidence service says about a closed namespace
+_NO_ANSWER = re.compile(r"did not answer|is not available|answered (?:429|5\d\d)")
 ERRORS = (GitHubError, OSError, ValueError)  # one failed call to GitHub
 KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets", "DaemonSet": "daemonsets"}
 
@@ -155,7 +156,7 @@ def look(ask, found):
                     raise Outage(str(err)) from None
                 answer = {}
             for section in ("kustomizations", "helm_releases", *KINDS.values(), "postgres"):
-                if "did not answer" in str(answer.get(section) if isinstance(answer.get(section), str) else ""):
+                if isinstance(answer.get(section), str) and _NO_ANSWER.search(answer[section]):
                     raise Outage(f"{namespace}: {section} {answer[section]}")
                 if section in answer:
                     seen[namespace][section] = answer[section] if isinstance(answer[section], list) else None
@@ -174,6 +175,11 @@ def _is_up(row):
     return (row.get("ready") or 0) >= (row.get("desired") or 0)
 
 
+def _is_settled(row):
+    """For a CNPG cluster."""
+    return _is_ready(row) and row.get("settled") is True and (row.get("ready_instances") or 0) >= (row.get("instances") or 1)
+
+
 def _is_rolled_out(row):
     """What kubectl rollout status waits for. While a new pod crashes, the old one still counts as ready."""
     desired, updated = row.get("desired") or 0, row.get("updated") or 0
@@ -185,7 +191,8 @@ def unwatchable(found, seen):
     missing = []
     for key in found["expected"]:
         kind, namespace, name = key.split("/")
-        if name not in _by_name(seen.get(namespace), KINDS.get(kind, "postgres")):
+        row = _by_name(seen.get(namespace), KINDS.get(kind, "postgres")).get(name)
+        if not row or row.get("surge"):
             missing.append(key)
     return missing
 
@@ -203,8 +210,12 @@ def problems(found, before, now, contains):
             for name, old in _by_name(was, section).items():
                 if namespace == "flux-system" and f"{namespace}/{name}" not in found["kustomizations"]:
                     continue  # apps of every namespace are listed there
-                row = rows.get(name)
-                if row is None or row.get("suspended") or not _is_ready(old):
+                row = rows.get(name) or {}
+                if not _is_ready(old):
+                    continue
+                if row.get("suspended") or not row:
+                    if section == "kustomizations" and f"{namespace}/{name}" in found["kustomizations"] and not old.get("suspended"):
+                        wrong.append(f"{title} {namespace}/{name}, which applies this update, is {'suspended' if row else 'gone'}")
                     continue
                 applied = _APPLIED.search(row.get("applied") or "")
                 if not _is_ready(row):
@@ -225,7 +236,9 @@ def problems(found, before, now, contains):
         if row is None:
             wrong.append(f"{kind} {namespace}/{name} is not there")
         elif kind == "Cluster":
-            if not _is_ready(row) or (row.get("ready_instances") or 0) < (row.get("instances") or 1):
+            if row.get("image") not in images:
+                wrong.append(f"database {namespace}/{name} does not have the new version yet")
+            elif not _is_settled(row):
                 wrong.append(f"database {namespace}/{name} is not ready")
         elif key in found["on_delete"]:
             if not _is_up(row):
@@ -238,12 +251,23 @@ def problems(found, before, now, contains):
 
 
 def unhealthy_before(found, seen):
-    """The workloads this update restarts that are down already. A merge on top would hide why."""
+    """What this update touches and is broken already. A merge on top would hide why."""
     down = []
+    for owner in found["kustomizations"]:
+        namespace, name = owner.split("/")
+        row = _by_name(seen.get(namespace), "kustomizations").get(name)
+        if row and (row.get("suspended") or not _is_ready(row)):
+            down.append(f"Flux Kustomization {owner}")
+    # A Helm release is this update's when it is named after a directory the update changes.
+    folders = {part for file in found["files"] for part in file.split("/")[:-1]}
+    for namespace, sections in seen.items():
+        down += [f"Helm release {namespace}/{name}" for name, row in _by_name(sections, "helm_releases").items()
+                 if name in folders and (row.get("suspended") or not _is_ready(row))]
     for key in found["expected"]:
         kind, namespace, name = key.split("/")
         row = _by_name(seen.get(namespace), KINDS.get(kind, "postgres")).get(name)
-        if row and not (_is_ready(row) if kind == "Cluster" else _is_up(row)):
+        healthy = _is_settled if kind == "Cluster" else _is_up if key in found["on_delete"] else _is_rolled_out
+        if row and not healthy(row):
             down.append(f"{kind} {namespace}/{name}")
     return down
 
@@ -255,6 +279,13 @@ def unseen(found, seen):
     """
     return [n for n in found["namespaces"] if (found["config"] or set(found["kinds"][n]) - {"CronJob"})
             and not any(rows is not None for rows in (seen.get(n) or {}).values())]
+
+
+def unapplied(found, seen):
+    """True when nothing would show whether Flux applied the update: only settings change, and its Kustomization is out of sight."""
+    owners = [owner.split("/") for owner in found["kustomizations"]]
+    return bool(found["config"]) and not found["expected"] and not all(
+        name in _by_name(seen.get(namespace), "kustomizations") for namespace, name in owners)
 
 
 def _area(path):
@@ -348,6 +379,8 @@ def judge(gh, pr, files, policy, rules, head, found, decision, seen):
     blind = unseen(found, seen)
     if blind:
         return "question", f"The AI found it safe, but it changes something in {', '.join(blind[:3])}, where the queue cannot look. Merge it?"
+    if unapplied(found, seen):
+        return "question", "The AI found it safe, but it only changes settings and the queue cannot see whether Flux applies them. Merge it?"
     down = unhealthy_before(found, seen)
     if down:
         return "retry", f"not healthy before the update: {', '.join(down[:3])}"
@@ -447,7 +480,7 @@ def release(gh, app_gh, number, policy, rules, head, found, decision, seen, dry_
         existing, _ = remembered(gh, number, policy)
         publish.upsert_comment(app_gh, number, existing, comment(pr, files, outcome, reason, decision, now(), policy["override_label"]))
         set_question(gh, number, {label["name"] for label in pr["labels"]}, outcome == "question")
-    except GitHubError as err:  # a merge must still be watched
+    except ERRORS as err:  # a merge must still be watched
         print(f"#{number}: the comment could not be written: {err}", file=sys.stderr)
     return outcome, merge
 

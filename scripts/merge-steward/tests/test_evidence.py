@@ -229,6 +229,13 @@ def test_an_outage_of_openbao_does_not_look_like_a_closed_namespace(tmp_path, co
         openbao(tmp_path, "kubernetes/creds/gate-reader", code)[0].token("media")
 
 
+def test_a_database_and_a_surge_say_so():
+    row = lambda phase: evidence._postgres({"metadata": {"name": "db"}, "status": {"phase": phase}})["settled"]
+    assert row("Cluster in healthy state") is True and row("Upgrading cluster") is False
+    surge = lambda value: evidence._workload({"metadata": {"name": "a"}, "spec": {"updateStrategy": {"rollingUpdate": {"maxSurge": value}}}}).get("surge")
+    assert surge(1) and surge("10%") and not surge(0) and not surge(None)
+
+
 def test_a_status_from_before_the_change_says_so():
     row = lambda seen: evidence._workload({"metadata": {"name": "app", "generation": 2}, "status": {"observedGeneration": seen}})
     assert row(1)["status_is_old"] is True and "status_is_old" not in row(2)

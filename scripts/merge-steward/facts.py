@@ -345,9 +345,12 @@ class Cluster:
         found = {}
         for workload in workloads:
             if workload in self.by and workload[0] in _LASTING:
-                pod = _pod_spec(self.by[workload])
-                found["/".join(filter(None, workload))] = sorted(
-                    {c["image"] for c in (pod.get("initContainers") or []) + (pod.get("containers") or []) if c.get("image")})
+                doc = self.by[workload]
+                pod = _pod_spec(doc)
+                images = {c.get("image") for c in (pod.get("initContainers") or []) + (pod.get("containers") or [])}
+                if workload[0] == "Cluster":
+                    images = {doc["spec"].get("imageName")}
+                found["/".join(filter(None, workload))] = sorted(filter(None, images))
         return found
 
     def owners(self, files):
