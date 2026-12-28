@@ -201,17 +201,9 @@ spec:
           connectionLimit: 2
           passwordSecret:
             name: hindsight-backlog-metrics-db-credentials
-        # Paperclip. Plain login role: owner of the `paperclip` database only;
-        # the pg_trgm/fuzzystrmatch extensions its migrations need are
-        # pre-created by the Database CR (database-paperclip.yaml).
-        # connectionLimit caps its share of the default max_connections=100.
+        # Retired with Paperclip: dropped once its database is gone.
         - name: paperclip
-          ensure: present
-          login: true
-          createdb: false
-          connectionLimit: 20
-          passwordSecret:
-            name: paperclip-db-credentials
+          ensure: absent
         - name: groschen
           ensure: present
           login: true
