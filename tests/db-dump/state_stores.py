@@ -10,7 +10,16 @@ from dataclasses import asdict, dataclass
 from uuid import uuid4
 
 import yaml
-from rehearse import IMAGES, KUBE, container, docker, images, require
+from rehearse import (
+    IMAGES,
+    KUBE,
+    container,
+    docker,
+    fixture_shell,
+    images,
+    require,
+    running,
+)
 
 POD = yaml.safe_load((KUBE / "apps/siem/copilot/app/statefulset.yaml").read_text())["spec"]
 MINIO = next(c["image"] for c in POD["template"]["spec"]["containers"] if c["name"] == "store")
@@ -25,15 +34,6 @@ MEMBERS = ("database.dump",) + ASSETS
 
 def hashes(parts):
     return {name: hashlib.sha256(data).hexdigest() for name, data in parts.items()}
-
-
-@contextmanager
-def running(*args):
-    cid = docker("run", "--rm", "-d", *args).decode().strip()
-    try:
-        yield cid
-    finally:
-        docker("rm", "-f", cid)
 
 
 @contextmanager
@@ -75,7 +75,7 @@ def storage():
                 time.sleep(0.25)
         else:
             raise RuntimeError("test object store did not start")
-        with running(
+        with fixture_shell(
             *common,
             f"--network=container:{server}",
             "-e",
@@ -92,8 +92,6 @@ def storage():
             f"RCLONE_CONFIG_LAB_SECRET_ACCESS_KEY={password}",
             "--entrypoint=/bin/sh",
             RCLONE,
-            "-c",
-            "sleep 600",
         ) as client:
             assets = Assets(client)
             assets.call("mkdir", "lab:fixture")
@@ -105,10 +103,7 @@ class Assets:
         self.client = client
 
     def call(self, *args, data=b""):
-        return docker(
-            "exec",
-            "-i",
-            self.client,
+        return self.client(
             "rclone",
             "--retries=1",
             "--low-level-retries=1",
@@ -148,7 +143,7 @@ class Binding:
 @contextmanager
 def repository():
     # Reuse the dump rehearsal's unprivileged, network-disabled Restic container.
-    with running(
+    with fixture_shell(
         *container("backup")[2:],
         "-e",
         "HOME=/work",
@@ -157,20 +152,18 @@ def repository():
         "-e",
         f"RESTIC_PASSWORD={secrets.token_hex(32)}",
         IMAGES["backup"],
-        "-c",
-        "sleep 1200",
-    ) as cid:
-        repo = Repository(cid)
+    ) as execute:
+        repo = Repository(execute)
         repo.run("restic --no-cache init")
         yield repo
 
 
 class Repository:
-    def __init__(self, cid):
-        self.cid = cid
+    def __init__(self, execute):
+        self.execute = execute
 
     def run(self, command, data=b""):
-        return docker("exec", "-i", self.cid, "sh", "-euc", command, data=data)
+        return self.execute("sh", "-euc", command, data=data)
 
     @contextmanager
     def scratch(self):

@@ -8,6 +8,12 @@ Docker may download these images on first use. The test containers have no netwo
 access or host mounts. They use disposable storage, a generated Restic password
 and local PostgreSQL sockets. No database connection arguments are accepted.
 
+The test harness gives each disposable PostgreSQL, rclone and Restic shell
+one hour to start commands. Each Docker command has a 90-second timeout.
+The shell stays alive for two additional timeouts so the final command
+and cleanup have time to finish. Normal exit removes the container immediately.
+The finite lifetime also removes a detached shell if the runner dies.
+
 ## What the drill checks
 
 - A synthetic owner creates seven tables with the names expected by the
@@ -58,6 +64,7 @@ a local `kubectl` that includes Kustomize.
 
 ```sh
 python3 -B tests/db-dump/test_component.py -v
+python3 -B tests/db-dump/test_fixture.py -v
 python3 -B tests/db-dump/test_upgrade.py -v
 python3 -B tests/db-dump/test_reconcile.py -v
 ```
@@ -77,8 +84,9 @@ while a real writer connection still fails. A rejected probe must restore
 the original OID and data, retain the rejected copy and block a retry.
 Missing results, a failed previous release check, a late write and a failed
 enrollment leave ordinary sessions blocked. The traffic tests also cover
-lost acknowledgements and lost replies after a committed rename or promotion.
-Even a retry of the active release must respect an outstanding pause.
+lost acknowledgements and lost replies after a committed rename, promotion,
+drain clear or explicit resume. Even a retry of the active release must
+respect an outstanding pause. A previous receipt cannot release a new pause.
 
 ## Coordinated recovery of PostgreSQL, files and S3 objects
 
@@ -173,7 +181,10 @@ the HTTP response, a background writer and the cumulative backup count.
 During each migration the synthetic service returns HTTP 503 and its write
 counter stays constant. A separate Pod mounts the repository read-only,
 checks the stored data and matches every snapshot ID and attempt tag to
-the journal. It has no database credentials. The last check feeds the eight
+the journal. It has no database credentials. After snapshot verification,
+the drill clears an acknowledged request without authorizing a resume.
+It checks that the service still responds with HTTP 503 and the counter
+remains unchanged across successive requests. The last check feeds the eight
 Job decisions and two control events to Wazuh's log tester, then verifies
 the expected rule IDs.
 The Prometheus rule tests use simulated time series. These tools run in local

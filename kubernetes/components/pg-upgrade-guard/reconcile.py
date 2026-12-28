@@ -38,7 +38,7 @@ def reconcile(control, app, *, db, owner, writer, previous, target, drain_timeou
         DO $lock$ BEGIN PERFORM db FROM upgrade_guard.traffic WHERE db='{db}' FOR UPDATE; END $lock$;
         CREATE TEMP TABLE decision ON COMMIT DROP AS
         SELECT CASE
-          WHEN g.request IS NOT NULL OR EXISTS (SELECT FROM upgrade_guard.attempts
+          WHEN g.pause_id IS NOT NULL OR EXISTS (SELECT FROM upgrade_guard.attempts
             WHERE db=g.db AND phase NOT IN ('promoted','quarantined')) THEN 'blocked'
           WHEN p.oid IS NULL OR p.datname<>g.db OR NOT p.datallowconn OR p.datconnlimit<>-1
             THEN 'blocked'
@@ -53,7 +53,7 @@ def reconcile(control, app, *, db, owner, writer, previous, target, drain_timeou
         FROM upgrade_guard.traffic g JOIN upgrade_guard.targets t USING(db)
         LEFT JOIN pg_database p ON p.oid=t.active_oid
         WHERE g.db='{db}';
-        UPDATE upgrade_guard.traffic SET request='{token}', requested_at=clock_timestamp()
+        UPDATE upgrade_guard.traffic SET pause_id='{token}', request='{token}', requested_at=clock_timestamp()
         WHERE db='{db}' AND (SELECT outcome FROM decision)='drain';
         SELECT outcome FROM decision;
         COMMIT;""")
@@ -85,14 +85,34 @@ def reconcile(control, app, *, db, owner, writer, previous, target, drain_timeou
             pause=token,
         )
         active = target if status == "promoted" else previous
-        released = control(f"""
-            UPDATE upgrade_guard.traffic g SET request=NULL, acknowledged=NULL, requested_at=NULL
+        # Forgetting the drain request is not permission to serve. Keep the original
+        # pause and its age until this process has seen the clear commit.
+        proof = f"""
             FROM upgrade_guard.targets t, upgrade_guard.attempts j, pg_database d
-            WHERE g.db='{db}' AND g.request='{token}' AND g.acknowledged=g.request
+            WHERE g.db='{db}' AND g.pause_id='{token}'
               AND t.db=g.db AND t.release='{active}' AND j.db=g.db
               AND j.id='{attempt.token}' AND j.phase='{status}'
               AND d.datname=g.db AND d.oid=t.active_oid AND d.datallowconn
-              AND d.datconnlimit=-1 RETURNING 'resumed'""")
+              AND d.datconnlimit=-1"""
+        cleared = control(f"""
+            UPDATE upgrade_guard.traffic g SET request=NULL, acknowledged=NULL
+            {proof} AND g.request=g.pause_id AND g.acknowledged=g.request
+            RETURNING 'cleared'""")
+        if cleared != "cleared":
+            return event("hold")
+
+        # This commit explicitly authorizes writes. If its reply is lost, check
+        # the receipt for this exact pause without issuing another release.
+        try:
+            released = control(f"""
+                UPDATE upgrade_guard.traffic g
+                SET last_resumed=g.pause_id, pause_id=NULL, requested_at=NULL
+                {proof} AND g.request IS NULL AND g.acknowledged IS NULL
+                RETURNING 'resumed'""")
+        except Exception:  # noqa: BLE001 - uncertain commit, read back only
+            released = control(f"""
+                SELECT 'resumed' FROM upgrade_guard.traffic
+                WHERE db='{db}' AND pause_id IS NULL AND last_resumed='{token}'""")
         return event(status if released == "resumed" else "hold")
     except Exception:  # noqa: BLE001 - redact all adapter and SQL errors at the event boundary
         return event("hold")

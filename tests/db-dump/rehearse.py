@@ -1,6 +1,7 @@
 """Offline PostgreSQL upgrade rehearsal. All data and all database names are fixtures."""
 
 import subprocess
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -9,6 +10,8 @@ import yaml
 KUBE = Path(__file__).resolve().parents[2] / "kubernetes"
 DUMP = KUBE / "components/db-dump"
 VERIFY = KUBE / "apps/flux-system/authentik-restore/app/restore"
+DOCKER_TIMEOUT = 90
+FIXTURE_BUDGET = 3600
 
 
 def images(manifest):
@@ -31,7 +34,7 @@ def require(condition, message):
 
 def docker(*args, data=b"", expect_error=None):
     result = subprocess.run(
-        ["docker", *args], check=False, input=data, capture_output=True, timeout=90
+        ["docker", *args], check=False, input=data, capture_output=True, timeout=DOCKER_TIMEOUT
     )
     if expect_error is not None:
         require(
@@ -64,29 +67,46 @@ def container(name):
 
 
 @contextmanager
-def database():
-    cid = (
-        docker(
-            *container("dump"),
-            "-d",
-            "-e",
-            "PGHOST=/work",
-            "-e",
-            "PGDATA=/work/data",
-            "-e",
-            "PGUSER=postgres",
-            IMAGES["dump"],
-            "-c",
-            "sleep 300",
-        )
-        .decode()
-        .strip()
-    )
-
-    def run(script, **kwargs):
-        return docker("exec", "-i", cid, "sh", "-euc", script, **kwargs)
-
+def running(*args):
+    cid = docker("run", "--rm", "-d", *args).decode().strip()
     try:
+        yield cid
+    finally:
+        docker("rm", "-f", cid)
+
+
+@contextmanager
+def fixture_shell(*args):
+    # Budget from before startup. Leave time for a final command and cleanup,
+    # while still expiring an orphan if the test runner dies.
+    deadline = time.monotonic() + FIXTURE_BUDGET
+    lifetime = FIXTURE_BUDGET + 2 * DOCKER_TIMEOUT
+    with running(*args, "-c", f"exec sleep {lifetime}") as cid:
+
+        def execute(*command, **kwargs):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("fixture runtime budget exhausted")
+            return docker("exec", "-i", cid, *command, **kwargs)
+
+        yield execute
+
+
+@contextmanager
+def database():
+    with fixture_shell(
+        *container("dump")[2:],
+        "-e",
+        "PGHOST=/work",
+        "-e",
+        "PGDATA=/work/data",
+        "-e",
+        "PGUSER=postgres",
+        IMAGES["dump"],
+    ) as execute:
+
+        def run(script, **kwargs):
+            return execute("sh", "-euc", script, **kwargs)
+
         run("""
             initdb -U postgres --locale=C -E UTF8 --auth-local=trust --auth-host=reject >/dev/null
             pg_ctl -w -l /work/server.log -o "-c listen_addresses='' -c unix_socket_directories=/work" start
@@ -95,8 +115,6 @@ def database():
             createdb -O authentik authentik
         """)
         yield run
-    finally:
-        docker("rm", "-f", cid)
 
 
 def sql(run, query, db="authentik", role="postgres", **kwargs):

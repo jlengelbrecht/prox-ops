@@ -317,6 +317,31 @@ print(r.status,r.read().decode())""",
     )
 
 
+def verify_pending_resume():
+    # Simulate a coordinator that disappeared after clearing the drain request.
+    # No more releases run after this check, so leave the disposable writer paused.
+    token = secrets.token_hex(16)
+    control(f"""UPDATE upgrade_guard.traffic SET pause_id='{token}', request='{token}',
+                requested_at=clock_timestamp() WHERE db='demo' AND pause_id IS NULL""")
+    until(
+        lambda: control(f"SELECT acknowledged='{token}' FROM upgrade_guard.traffic") == "t",
+        "missing final drain acknowledgement",
+    )
+    ticks = control("SELECT ticks FROM counters", DB_NAME)
+    if (
+        control(f"""UPDATE upgrade_guard.traffic SET request=NULL, acknowledged=NULL
+                    WHERE db='demo' AND pause_id='{token}' AND acknowledged=request
+                    RETURNING 'cleared'""")
+        != "cleared"
+    ):
+        raise RuntimeError("could not simulate an interrupted resume")
+    # Each HTTP request forces a fresh pass through the writer's single event loop.
+    for _ in range(2):
+        if request() != "503 paused" or control("SELECT ticks FROM counters", DB_NAME) != ticks:
+            raise RuntimeError("writer resumed on a cleared request without authorization")
+    print("Verified HTTP 503 and stable counter after clearing the drain request", flush=True)
+
+
 def verify_snapshots():
     # Read the repository independently after all Jobs, including both retries.
     # The verifier gets no database credentials or write access to the repository.
@@ -460,5 +485,6 @@ if __name__ == "__main__":
                 raise RuntimeError("unexpected metrics")
         print(metrics)
         verify_snapshots()
+        verify_pending_resume()
     elif sys.argv[1] == "try":
         observe(*sys.argv[2:6], paused="pause" in sys.argv)

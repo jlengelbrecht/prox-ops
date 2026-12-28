@@ -66,7 +66,7 @@ def server():
               FROM pg_database WHERE datname='demo';
             INSERT INTO upgrade_guard.traffic(db,max_copies) VALUES ('demo',4);
             CREATE VIEW upgrade_guard.monitor AS
-              SELECT t.release, g.request, g.acknowledged,
+              SELECT t.release, g.pause_id, g.request, g.acknowledged,
                COALESCE(extract(epoch from now()-g.requested_at)::int,0) AS age,
                (SELECT count(*) FROM upgrade_guard.attempts WHERE phase='quarantined') AS failures,
                (SELECT count(*) FROM upgrade_guard.attempts WHERE phase='hold') AS holds,
@@ -116,9 +116,9 @@ def web():
             state = json.loads(
                 sql("SELECT row_to_json(m) FROM upgrade_guard.monitor m", user="writer")
             )
-            state["paused"] = int(bool(state["request"]))
+            state["paused"] = int(state["pause_id"] is not None)
             if state["paused"]:
-                if state["acknowledged"] != state["request"]:
+                if state["request"] and state["acknowledged"] != state["request"]:
                     sql(
                         "UPDATE upgrade_guard.traffic SET acknowledged=request "
                         "WHERE db='demo' AND request IS NOT NULL",

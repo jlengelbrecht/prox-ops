@@ -136,6 +136,82 @@ class ReconcileTests(unittest.TestCase):
             "0",
         )
 
+    def test_lost_clear_reply_survives_restart_and_blocks_all_retries(self):
+        def lost_response(query):
+            result = self.acknowledge(query)
+            if "SET request=NULL" in query:
+                raise TimeoutError("drain request cleared but reply was lost")
+            return result
+
+        seed(self.run_db)
+        self.control("ALTER ROLE writer LOGIN")
+        app = QuietFixture(self.run_db)
+        token = self.rejected("hold", control=lost_response, app=app)
+        self.assertEqual(self.control("SELECT phase FROM upgrade_guard.attempts"), "promoted")
+        self.run_db("pg_ctl -w -m fast -l /work/server.log restart")
+        self.rejected("blocked")
+        self.rejected("blocked", previous=NEW, target=NEXT)
+        self.assertEqual(
+            self.control("""SELECT replace(pause_id::text,'-',''), request IS NULL,
+                acknowledged IS NULL, requested_at IS NOT NULL FROM upgrade_guard.traffic"""),
+            token + "|t|t|t",
+        )
+        self.assertEqual(self.control("SELECT count(*) FROM upgrade_guard.attempts"), "1")
+
+    def test_lost_resume_reply_checks_the_committed_receipt(self):
+        releases = []
+
+        def lost_response(query):
+            result = self.acknowledge(query)
+            if "SET last_resumed=" in query:
+                releases.append(result)
+                raise TimeoutError("resume committed but reply was lost")
+            return result
+
+        seed(self.run_db)
+        self.control("ALTER ROLE writer LOGIN")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            success = reconcile(
+                lost_response,
+                QuietFixture(self.run_db),
+                db="authentik",
+                owner="authentik",
+                writer="writer",
+                previous=OLD,
+                target=NEW,
+            )
+        self.assertTrue(success)
+        self.assertEqual(releases, ["resumed"])
+        event = json.loads(output.getvalue())
+        self.assertEqual(event["result"], "promoted")
+        self.assertEqual(
+            self.control("""SELECT replace(last_resumed::text,'-','') FROM upgrade_guard.traffic
+                WHERE pause_id IS NULL AND requested_at IS NULL"""),
+            event["correlation"],
+        )
+
+    def test_uncommitted_resume_cannot_use_a_previous_receipt(self):
+        def unavailable(query):
+            if "SET last_resumed=" in query:
+                raise TimeoutError("resume did not reach postgres")
+            return self.acknowledge(query)
+
+        self.control("UPDATE upgrade_guard.traffic SET last_resumed=gen_random_uuid()")
+        seed(self.run_db)
+        self.control("ALTER ROLE writer LOGIN")
+        app = QuietFixture(self.run_db)
+        app.healthy = lambda attempt: False
+        token = self.rejected("hold", control=unavailable, app=app)
+        self.assertEqual(self.control("SELECT phase FROM upgrade_guard.attempts"), "quarantined")
+        self.assertEqual(
+            self.control("""SELECT replace(pause_id::text,'-','') FROM upgrade_guard.traffic
+                WHERE request IS NULL AND acknowledged IS NULL"""),
+            token,
+        )
+        self.rejected("blocked", previous=NEW, target=OLD)
+        self.rejected("blocked", target=NEXT)
+
     def test_lost_promotion_response_cannot_resume_on_replay(self):
         def lost_response(query):
             result = self.acknowledge(query)

@@ -117,27 +117,41 @@ Evaluate free space, WAL, archive sizes and backup retention independently.
 The SQL executor must return the trimmed scalar result as text.
 
 1. The coordinator locks the traffic row, checks the enrolled release and
-   database identity, and records a unique pause request. Stale releases,
-   unregistered targets, exhausted capacity and previously rejected releases
-   fail before another backup. An active request or unfinished attempt takes
-   precedence over an already-current release.
+   database identity, and sets both `pause_id` and `request` to a fresh UUID.
+   Stale releases, unregistered targets, exhausted capacity and previously
+   rejected releases fail before another backup. An active pause or unfinished
+   attempt takes precedence over an already-current release.
 2. One trusted drain agent stops accepting traffic and finishes all outstanding
    work, including background writes. Only then may it acknowledge that request
-   ID. It must stay paused across restarts and whenever it cannot confirm the
-   current state. Limit its access to the relevant row and acknowledgement
+   ID. It must stay paused while `pause_id` is set, even when `request` is
+   null. Check the pause after every restart and stay paused if the check
+   fails. Limit the agent's access to the relevant row and acknowledgement
    column. Multiple independent workers need an additional coordination layer.
 3. The coordinator waits for the matching acknowledgement before calling
    the guard. The guard locks and rechecks that acknowledgement when freezing,
    staging, reverting and reopening. Direct calls to `upgrade` without a
    pause token omit this traffic check and are for isolated tests.
-   The coordinator clears the pause only if the request, completed attempt,
-   release and active database still match. The application must independently
-   check that its code and schema are compatible before serving requests.
-4. Return a successful Job exit code only for `promoted` or `current`.
+4. The coordinator clears only `request` and `acknowledged` after checking
+   the pause, completed attempt, release and active database. If the reply
+   is lost, the original `pause_id` and `requested_at` remain in force.
+   A retry cannot release that pause. After a confirmed clear, the same
+   process rechecks those identities in a separate statement that authorizes
+   traffic by moving `pause_id` to `last_resumed` and clearing the timer.
+   This commit is the point at which writes can resume. If the acknowledgement
+   of that commit is lost, the coordinator reads back the matching receipt
+   once. An unavailable receipt requires investigation. Do not assume the
+   writer is still stopped or restore an older database in that case.
+   The application must independently check that its code and schema are
+   compatible before serving requests.
+5. Return a successful Job exit code only for `promoted` or `current`.
    Quarantine can restore service on the prior version while Flux still
    reports a failed revision. A timeout or lost reply never authorizes a
-   retry to clear a pause. Compare the request, journal, database OIDs,
+   retry to clear a pause. Compare the pause ID, receipt, journal, database OIDs,
    deployed version and actual writer state before manual recovery.
+
+Install the traffic schema, coordinator and drain agent together before
+enrollment. An older agent that resumes on a null `request` cannot implement
+this protocol.
 
 ## Observability
 
