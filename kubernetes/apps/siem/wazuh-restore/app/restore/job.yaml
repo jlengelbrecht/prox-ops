@@ -77,7 +77,7 @@ spec:
             - {name: scratch, mountPath: /scratch}
             - {name: rules, mountPath: /rules}
         - name: replay
-          image: docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+          image: docker.io/wazuh/wazuh-manager:4.14.12@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
           command: [/bin/bash, /checks/replay.sh]
           securityContext:
             runAsNonRoot: false
@@ -97,7 +97,7 @@ spec:
             - {name: tls, mountPath: /tls}
       containers:
         - name: verify
-          image: docker.io/wazuh/wazuh-indexer:4.14.11@sha256:643ee13cf892d8c460d1e8c14f3d71ee43725f6e3c7ab00aa17f267ffe228fde
+          image: docker.io/wazuh/wazuh-indexer:4.14.12@sha256:38b18839e48959dc58a8d72b5e47a50d8b51259af39dc70f07d93dac441e8aa0
           command: [/bin/bash, /checks/index.sh]
           env:
             - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
