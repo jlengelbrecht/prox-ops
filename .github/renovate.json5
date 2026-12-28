@@ -78,7 +78,7 @@
   // (Credentials page of the jlengelbrecht account), referenced here by name only.
   // `password` (not `token`) because GHCR's v2 API needs HTTP Basic, and `hostType: docker`
   // keeps the app's automatic GitHub rule from shadowing this one. Private images tracked
-  // here: ghcr.io/jlengelbrecht/{groschen,agent-router-base,runner-build,runner-afk} and
+  // here: ghcr.io/jlengelbrecht/{groschen,agent-router-base,runner-build} and
   // ghcr.io/lumose-health/discord-bot.
   hostRules: [
     {
