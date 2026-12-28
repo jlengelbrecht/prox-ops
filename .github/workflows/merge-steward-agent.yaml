@@ -1,0 +1,179 @@
+---
+# Trial of the investigating agent (scripts/merge-steward/agent.py). It decides on Renovate PRs
+# the way the steward later could, and only reports: a job summary and an artifact. It writes to
+# no PR, check or label, so nothing here can merge or block anything. Started by hand with a
+# list of PR numbers.
+#
+# plan and render run on GitHub-hosted runners without secrets. render is the only place PR
+# content is read from disk, with the same container and limits as merge-steward.yaml. The agent
+# job runs default-branch code on the steward runner, reads the repository as it is on the
+# default branch, and gets the PR only through the API and the render artifact.
+name: "Merge Steward Agent Trial"
+
+on:
+  workflow_dispatch:
+    inputs:
+      prs:
+        description: "Pull request numbers, separated by commas (at most 20)"
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  # renovate: datasource=docker depName=ghcr.io/home-operations/flate
+  FLATE_VERSION: "0.7.3@sha256:a68959461e12234f030adf3a8c51b50af419326dd4ca35ad35048ad01005fedd"
+
+jobs:
+  plan:
+    name: merge-steward agent plan
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.plan.outputs.prs }}
+    steps:
+      # Only open Renovate PRs from this repository get further.
+      - name: Check the list
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PRS: ${{ inputs.prs }}
+        run: |
+          set -euo pipefail
+          [[ "$PRS" =~ ^[0-9]{1,6}(,[0-9]{1,6}){0,19}$ ]] || { echo "::error::prs must be 1 to 20 numbers separated by commas"; exit 1; }
+          found=()
+          for pr in $(tr ',' '\n' <<<"$PRS" | sort -un); do
+            ok=$(gh api "repos/$REPO/pulls/$pr" --jq \
+              '.state == "open" and .user.login == "renovate[bot]" and .user.type == "Bot" and .head.repo.full_name == .base.repo.full_name')
+            if [ "$ok" = "true" ]; then found+=("$pr"); else echo "::notice::skipping $pr: not an open Renovate PR of this repository"; fi
+          done
+          echo "prs=$(printf '%s\n' "${found[@]}" | jq -Rcs 'split("\n") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+
+  render:
+    name: merge-steward agent render
+    needs: plan
+    if: needs.plan.outputs.prs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        pr: ${{ fromJSON(needs.plan.outputs.prs) }}
+    permissions:
+      contents: read
+    steps:
+      # A PR with a conflict has no merge ref. The agent is then told there is no render.
+      - name: Checkout the PR merged into its base
+        id: pull
+        continue-on-error: true
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: refs/pull/${{ matrix.pr }}/merge
+          path: pull
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Find that base
+        id: base
+        if: steps.pull.outcome == 'success'
+        run: |
+          set -euo pipefail
+          { echo "sha=$(git -C pull rev-parse HEAD^1)"; echo "head=$(git -C pull rev-parse HEAD^2)"; } >> "$GITHUB_OUTPUT"
+      - name: Checkout that base
+        if: steps.pull.outcome == 'success'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base
+          persist-credentials: false
+      - name: Render both sides with flate
+        if: steps.pull.outcome == 'success'
+        env:
+          HEAD_SHA: ${{ steps.base.outputs.head }}
+        run: |
+          set -u
+          out="$RUNNER_TEMP/render"
+          mkdir -p "$out"
+          rc=0
+          for side in base pull; do
+            for what in all hr; do
+              docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+                --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 6g \
+                --tmpfs /tmp:exec,mode=1777 \
+                -v "$PWD:/github/workspace:ro" -w "/github/workspace/$side" \
+                "ghcr.io/home-operations/flate:${FLATE_VERSION}" \
+                build "$what" -o json --path kubernetes/flux/cluster --no-progress \
+                --supply /github/workspace/base/tests/flate/supply.yaml \
+                --allow-missing-kinds Secret,CustomResourceDefinition --skip-kinds Secret \
+                > "$RUNNER_TEMP/flate-$side-$what.json" 2> "$RUNNER_TEMP/flate-$side-$what.log" || rc=1
+            done
+          done
+          if [ "$rc" = 0 ]; then
+            python3 -I base/scripts/merge-steward/render_pairs.py \
+              "$RUNNER_TEMP/flate-base-all.json" "$RUNNER_TEMP/flate-pull-all.json" \
+              "$RUNNER_TEMP/flate-base-hr.json" "$RUNNER_TEMP/flate-pull-hr.json" \
+              > "$out/changes.json" 2> "$RUNNER_TEMP/render-pairs.log" || rc=1
+          fi
+          printf '{"failed": %d, "head_sha": "%s"}\n' "$rc" "$HEAD_SHA" > "$out/meta.json"
+          echo "render: exit $rc"
+      - name: Upload the render result
+        if: steps.pull.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-render-${{ matrix.pr }}
+          path: ${{ runner.temp }}/render
+          if-no-files-found: warn
+          retention-days: 3
+
+  agent:
+    name: merge-steward agent
+    needs: [plan, render]
+    if: ${{ !cancelled() && needs.plan.outputs.prs != '' && needs.plan.outputs.prs != '[]' }}
+    runs-on: gha-prox-ops-steward
+    timeout-minutes: 25
+    environment: merge-steward-review
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        pr: ${{ fromJSON(needs.plan.outputs.prs) }}
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The whole repository: it is what the agent searches.
+      - name: Checkout the default branch
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Download the render
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-render-${{ matrix.pr }}
+          path: ${{ runner.temp }}/agent-render
+      # The key and the token stay in this process. The model sees neither, and the log carries
+      # only the decision and counts.
+      - name: Investigate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AGENT_KEY: ${{ secrets.MERGE_STEWARD_LLM_KEY }}
+          AGENT_URL: http://litellm.ai.svc.cluster.local:4000/v1
+          PR_NUMBER: ${{ matrix.pr }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/agent"
+          /opt/pr-agent/bin/python scripts/merge-steward/agent.py --pr "$PR_NUMBER" --root "$GITHUB_WORKSPACE" \
+            --render-dir "$RUNNER_TEMP/agent-render" --out "$RUNNER_TEMP/agent/result.json"
+      - name: Upload the decision
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-decision-${{ matrix.pr }}
+          path: ${{ runner.temp }}/agent/result.json
+          if-no-files-found: warn
+          retention-days: 30
