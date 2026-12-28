@@ -8,6 +8,7 @@ import yaml
 
 import facts
 import lanes
+import replay
 from facts import DAY, Cluster, History, effects, gather, line_pairs, same_but_version, step
 from render_pairs import pair
 
@@ -178,13 +179,38 @@ def test_rollouts_that_wait_for_their_own_volume():
         assert Cluster(docs).stuck_rollouts(workload) == []
 
 
+def dump(host, name="main-dbdump", namespace="database"):
+    pod = {"initContainers": [{"name": "dump", "env": [{"name": "PGHOST", "value": host}]}], "containers": [{"name": "backup"}]}
+    return obj("CronJob", name, {"jobTemplate": {"spec": {"template": {"spec": pod}}}}, namespace)
+
+
+def test_a_dump_only_covers_the_server_it_reads():
+    workload = [("Cluster", "database", "main")]
+    database = obj("Cluster", "main", {}, "database", "postgresql.cnpg.io/v1")
+    for job, saved in ((dump("main-rw"), True), (dump("other-rw"), False), (dump("main-rw", "x-dbdump"), True),
+                       (dump("main-rw.database.svc.cluster.local", namespace="ai"), True), (dump("main-rw", namespace="ai"), False),
+                       (dump(None), False)):
+        assert bool(Cluster([database, job]).data(workload)["backed_up"]) is saved
+
+
+def test_a_render_that_failed_without_saying_where_is_refused(tmp_path):
+    log = tmp_path / "x.log"
+    log.write_text("warning\nexit 0\n")
+    assert replay.read_log(log) == (set(), set())
+    log.write_text("  ✗ HelmRelease media/app failed\nexit 1\n")
+    assert replay.read_log(log) == ({"media/app"}, set())
+    log.write_text("panic\nexit 2\n")
+    with pytest.raises(ValueError):
+        replay.read_log(log)
+
+
 def test_data_and_its_backups():
     workload = [("Deployment", "media", "app")]
     database = obj("Cluster", "main", {}, "database", "postgresql.cnpg.io/v1")
     env = [{"name": "DB", "value": "postgres://main-rw.database.svc/app"}]
     docs = [deployment(claim="data", env=env), claim(), database]
     assert Cluster(docs).data(workload) == {"backed_up": [], "not_backed_up": ["database database/main", "volume media/data"]}
-    docs += [obj("ReplicationSource", "data", {"sourcePVC": "data"}), obj("CronJob", "main-dbdump", {}, "database")]
+    docs += [obj("ReplicationSource", "data", {"sourcePVC": "data"}), dump("main-rw")]
     assert Cluster(docs).data(workload) == {"backed_up": ["database database/main", "volume media/data"], "not_backed_up": []}
     share = [deployment(claim="data"), claim(volumeName="nas"), {"kind": "PersistentVolume", "apiVersion": "v1",
              "metadata": {"name": "nas"}, "spec": {"nfs": {"server": "x"}}}]

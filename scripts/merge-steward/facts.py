@@ -267,11 +267,20 @@ class Cluster:
         self.docs = docs
         self.saved = {(_meta(d, "namespace"), (d.get("spec") or {}).get("sourcePVC"))
                       for d in docs if d["kind"] == "ReplicationSource"}
-        # The db-dump components name their job <app>-dbdump.
-        self.dumps = {(_meta(d, "namespace"), _meta(d, "name").removesuffix("-dbdump"))
-                      for d in docs if d["kind"] == "CronJob" and _meta(d, "name").endswith("-dbdump")}
-        self.dumped = {namespace for namespace, _ in self.dumps}
+        # The db-dump components name their job <app>-dbdump, and PGHOST says which server it dumps.
+        jobs = [d for d in docs if d["kind"] == "CronJob" and _meta(d, "name").endswith("-dbdump")]
+        self.dumps = {(_meta(d, "namespace"), _meta(d, "name").removesuffix("-dbdump")) for d in jobs}
+        self.dumped = {self._server(d) for d in jobs}
         self.databases = [d for d in docs if d["kind"] == "Cluster" and d["apiVersion"].startswith(_CNPG)]
+
+    @staticmethod
+    def _server(job):
+        """(namespace, cluster) of the database server a dump job reads."""
+        pod = _pod_spec(job)
+        hosts = {e.get("value") for c in (pod.get("initContainers") or []) + (pod.get("containers") or [])
+                 for e in c.get("env") or [] if e.get("name") == "PGHOST"}
+        name, _, rest = ((hosts.pop() if len(hosts) == 1 else None) or "").partition(".")
+        return rest.split(".")[0] or _meta(job, "namespace"), re.sub(r"-(?:rw|ro|r)$", "", name)
 
     def _claims(self, workload):
         """[(claim name, claim object or None)] of the volumes a workload keeps."""
@@ -309,7 +318,7 @@ class Cluster:
                 continue
             kind, namespace, app = workload
             if kind == "Cluster":
-                (safe if namespace in self.dumped else unsafe).add(f"database {namespace}/{app}")
+                (safe if (namespace, app) in self.dumped else unsafe).add(f"database {namespace}/{app}")
                 continue
             dumped = any(namespace == home and app.startswith(name) for home, name in self.dumps)
             for name, claim in self._claims(workload):
@@ -319,7 +328,7 @@ class Cluster:
             for database in self.databases:
                 home, name = _meta(database, "namespace"), _meta(database, "name")
                 if re.search(rf"\b{re.escape(name)}-rw\b" + ("" if home == namespace else rf"\.{re.escape(home)}\b"), text):
-                    (safe if home in self.dumped else unsafe).add(f"database {home}/{name}")
+                    (safe if (home, name) in self.dumped else unsafe).add(f"database {home}/{name}")
         return {"backed_up": sorted(safe), "not_backed_up": sorted(unsafe)}
 
     def stuck_rollouts(self, workloads):

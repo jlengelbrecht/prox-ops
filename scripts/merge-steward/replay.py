@@ -110,7 +110,7 @@ def render(tree, out, image):
              f"ghcr.io/home-operations/flate@{image}", "build", "all", "-o", "json", "--path", "kubernetes/flux/cluster", "--no-progress",
              "--supply", "/supply.yaml", "--allow-missing-kinds", "Secret,CustomResourceDefinition", "--skip-kinds", "Secret"],
             capture_output=True, text=True, timeout=600)
-    log.write_text(done.stderr)
+    log.write_text(f"{done.stderr}\nexit {done.returncode}\n")
     try:
         docs = json.loads(done.stdout)
     except ValueError:
@@ -125,9 +125,13 @@ def render(tree, out, image):
 
 
 def read_log(path):
-    """(objects that failed to render, settings a chart does not read) from flate's messages."""
+    """(objects that failed to render, settings a chart does not read) from flate's messages.
+
+    A render that failed without naming what failed is refused: its output may be cut short.
+    """
     failed, unused, release = set(), set(), None
-    for line in path.read_text().splitlines():
+    *lines, status = path.read_text().splitlines()
+    for line in lines:
         if match := re.search(r"✗\s+\w+\s+(\S+/\S+)\s", line):
             failed.add(match.group(1))
         if match := re.search(r"\[StaleValues\] (HelmRelease \S+): ", line):
@@ -136,6 +140,8 @@ def read_log(path):
             release = None
         elif release:
             unused |= {f"{release}: {key.strip()}" for key in line.split(",") if key.strip()}
+    if status != "exit 0" and not failed:
+        raise ValueError(f"{path.name}: the render failed ({status}) and does not say where")
     return failed, unused
 
 
