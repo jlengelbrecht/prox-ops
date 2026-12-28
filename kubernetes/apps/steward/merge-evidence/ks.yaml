@@ -1,0 +1,29 @@
+---
+# Answers the merge steward agent's questions about the live cluster. It needs
+# the gate-reader accounts and OpenBao's ingress rule for it. dependsOn
+# namespaces are the dependency's own CR namespace.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app merge-evidence
+  namespace: flux-system
+spec:
+  targetNamespace: steward
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: openbao-gate-reader
+      namespace: openbao
+    - name: openbao-policies
+      namespace: openbao
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./kubernetes/apps/steward/merge-evidence/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false

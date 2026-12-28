@@ -1,0 +1,54 @@
+---
+# Opens what the namespace's default-deny closes. The caller is matched by its
+# service account, which comes from the pod's real identity: a label can't claim
+# it. The steward runner is the only pod that runs as this account.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: merge-evidence
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: merge-evidence
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: github-actions
+            io.cilium.k8s.policy.serviceaccount: gha-prox-ops-steward-runner
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: openbao-active.openbao.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: openbao
+            app.kubernetes.io/name: openbao
+            component: server
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP
+    # 6443: Cilium sees the port after the Service translation.
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP

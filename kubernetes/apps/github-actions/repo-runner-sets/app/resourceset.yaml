@@ -234,6 +234,9 @@ spec:
       # L3/L4 and would reach every internal route. Nothing else internal is
       # allowed; GitHub comes from the template defaults.
       litellmDirect: true
+      # The merge steward's read-only cluster questions, at
+      # http://merge-evidence.steward.svc.cluster.local:8080.
+      evidenceDirect: true
       # Default-branch review jobs on Renovate and other same-repo PRs run under
       # pull_request_target. The job guard still refuses forks.
       allowPullRequestTarget: true
@@ -282,6 +285,7 @@ spec:
     <<- $fqdnPatterns := list "*.actions.githubusercontent.com" >>
     <<- $gatewayFQDNs := get inputs "gatewayFQDNs" | default (list) >>
     <<- $litellmDirect := get inputs "litellmDirect" | default false >>
+    <<- $evidenceDirect := get inputs "evidenceDirect" | default false >>
     ---
     apiVersion: v1
     kind: ServiceAccount
@@ -517,6 +521,9 @@ spec:
                   <<- if $litellmDirect >>
                   - matchName: "litellm.ai.svc.cluster.local"
                   <<- end >>
+                  <<- if $evidenceDirect >>
+                  - matchName: "merge-evidence.steward.svc.cluster.local"
+                  <<- end >>
         # HTTPS allowlist; see the comment above resourcesTemplate.
         - toFQDNs:
             <<- range $fqdn := $fqdnNames >>
@@ -554,5 +561,17 @@ spec:
           toPorts:
             - ports:
                 - port: "4000"
+                  protocol: TCP
+        <<- end >>
+        <<- if $evidenceDirect >>
+        # The merge steward's evidence service (evidenceDirect) and nothing else
+        # in that namespace.
+        - toEndpoints:
+            - matchLabels:
+                io.kubernetes.pod.namespace: steward
+                app.kubernetes.io/name: merge-evidence
+          toPorts:
+            - ports:
+                - port: "8080"
                   protocol: TCP
         <<- end >>

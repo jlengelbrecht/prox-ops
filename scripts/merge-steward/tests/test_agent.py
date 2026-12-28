@@ -77,7 +77,7 @@ def test_a_release_list_that_was_cut_short_says_so(lookups):
         routes[f"big/r/releases?per_page=100&page={page}"] = [release(f"v3.{600 - page * 100 + n}.0") for n in range(100)]
     ask = {"repo": "big/r", "upto": "3.9999.0"}
     assert "INCOMPLETE: only the newest 500" in lookups.run("release_notes", {**ask, "after": "2.0.0"})
-    assert "INCOMPLETE" not in lookups.run("release_notes", {**ask, "after": "3.590.0"})
+    assert "INCOMPLETE" in lookups.run("release_notes", {**ask, "after": "3.590.0"})
     assert "INCOMPLETE" not in lookups.run("release_notes", {"repo": "o/r", "after": "0.1.0", "upto": "1.2.0"})
 
 
@@ -139,7 +139,7 @@ def test_upstream_files_and_folders(lookups):
 
 def test_open_points_come_from_the_render_and_the_update_type():
     points = agent.open_points([{"name": "app", "update": "major", "current": "1.0"}], CHANGES, "rendered")
-    assert {"U1", "U2", "U3", "R1", "V1"} == set(points)
+    assert {"U1", "U2", "U3", "C1", "C2", "R1", "V1"} == set(points)
     assert "tolerations" in points["R1"] and "ns/app" in points["R1"]
     assert "R0" in agent.open_points([], None, "the render failed")
 
@@ -158,10 +158,23 @@ def answer(**changes):
     ({"points": [{"id": "U1", "answer": "x", "evidence": ["E9"]}, {"id": "U2", "answer": "x", "evidence": ["E1"]}]}, "not a lookup"),
     ({"points": [{"id": "U1", "answer": "x", "evidence": []}, {"id": "U2", "answer": "x", "evidence": ["E1"]}]}, "cites no lookup"),
     ({"decision": "ask_owner"}, "needs one"), ({"question": "Please review?"}, "question is for ask_owner"),
-    ({"revert": " "}, "revert is empty"), ({"summary": ""}, "summary is empty"), ({"points": "none"}, "U1 has no answer")])
+    ({"revert": " "}, "revert is empty"), ({"summary": ""}, "summary is empty"), ({"points": "none"}, "must be a list")])
 def test_a_decision_without_evidence_is_not_accepted(change, why):
     assert any(why in p for p in agent.problems(answer(**change), POINTS, {"E1": {}}))
     assert agent.problems(answer(), POINTS, {"E1": {}}) == []
+
+
+def test_a_malformed_answer_is_sent_back_and_never_crashes():
+    good = answer()["points"]
+    for points in ([*good, {"id": []}], [*good, "x"], [good[0], good[0], good[1]], [{**good[0], "evidence": ["E1", 7]}, good[1]],
+                   [{**good[0], "evidence": "E1"}, good[1]], [{**good[0], "evidence": None}, good[1]]):
+        assert agent.problems(answer(points=points), POINTS, {"E1": {}})
+
+
+def test_every_changed_file_is_named_in_the_first_message():
+    files = [{**FILES[0], "filename": f"apps/{n}.yaml", "patch": "x" * 9000} for n in range(40)]
+    text = agent.brief({"number": 1, "title": "t", "body": ""}, files, POINTS)
+    assert all(f["filename"] in text for f in files) and len(text) < 2 * agent.PAGE
 
 
 def call(name, args, number=1):

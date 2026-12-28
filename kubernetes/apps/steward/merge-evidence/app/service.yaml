@@ -1,0 +1,12 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: merge-evidence
+spec:
+  selector:
+    app.kubernetes.io/name: merge-evidence
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

@@ -90,6 +90,7 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: steward
             app.kubernetes.io/name: merge-evidence
+            io.cilium.k8s.policy.serviceaccount: merge-evidence
       toPorts:
         - ports:
             - port: "8200"

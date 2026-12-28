@@ -11,6 +11,7 @@
 /kubernetes/flux/ @jlengelbrecht
 /kubernetes/components/sops/ @jlengelbrecht
 /kubernetes/apps/steward/ @jlengelbrecht
+/services/merge-evidence/ @jlengelbrecht
 /kubernetes/apps/crossplane-system/ @jlengelbrecht
 /kubernetes/apps/identity-system/tenants/ @jlengelbrecht
 /kubernetes/apps/flux-system/ @jlengelbrecht
