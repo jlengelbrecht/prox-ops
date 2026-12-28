@@ -190,7 +190,7 @@ spec:
           containers:
             - name: sync
               # renovate: datasource=docker depName=alpine/k8s
-              image: alpine/k8s:1.37.4
+              image: alpine/k8s:1.38.0
               command:
                 - /bin/sh
                 - -c
@@ -223,7 +223,7 @@ spec:
           initContainers:
             - name: copy-script
               # renovate: datasource=docker depName=alpine/k8s
-              image: alpine/k8s:1.37.4
+              image: alpine/k8s:1.38.0
               command:
                 - /bin/sh
                 - -c
