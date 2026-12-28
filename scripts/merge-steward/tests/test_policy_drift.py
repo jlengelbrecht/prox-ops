@@ -50,8 +50,8 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is ne
 
 
 @needs_node
-def test_only_automerge_branches_track_base_by_default():
-    assert json5(ROOT / ".github/renovate.json5")["rebaseWhen"] == "automerging"
+def test_a_merge_does_not_rebase_every_open_update():
+    assert json5(ROOT / ".github/renovate.json5")["rebaseWhen"] == "conflicted"
 
 
 @needs_node

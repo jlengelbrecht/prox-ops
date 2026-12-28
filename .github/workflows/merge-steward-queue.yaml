@@ -1,0 +1,332 @@
+---
+# The merge queue (scripts/merge-steward/turn.py). One run is one turn: it takes the next Renovate
+# PR whose checks are all green, lets the AI investigate it, checks that decision against the
+# rules, lets GitHub merge it, and watches the apps until they are healthy. Runs never overlap. If
+# an app is not healthy afterwards, an issue pauses the queue and tells the owner.
+#
+# Who holds what, so that no single job can both be talked into something and act on it:
+#   render   reads PR content; no secrets, read-only token
+#   agent    reads text written by strangers; has the model key and may ask the cluster fixed
+#            questions; its token only reads
+#   release  can turn the check green; reads the AI's answer as data and decides with code
+#   watch    asks the cluster; its token only reads
+#   report   can only write issues
+# All of them run code from the default branch.
+#
+# Off until the repository variable MERGE_STEWARD_QUEUE is "true". By hand it is a dry run unless
+# told otherwise: everything happens except the merge and the comment.
+name: "Merge Steward Queue"
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Give this pull request the turn (empty: the next in line)"
+        required: false
+        type: string
+      dry_run:
+        description: "Decide only; merge nothing and write nothing"
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: merge-steward-queue
+  cancel-in-progress: false
+
+env:
+  # renovate: datasource=pypi depName=pyyaml
+  PYYAML_VERSION: "6.0.3"
+  # renovate: datasource=docker depName=ghcr.io/home-operations/flate
+  FLATE_VERSION: "0.7.3@sha256:a68959461e12234f030adf3a8c51b50af419326dd4ca35ad35048ad01005fedd"
+
+jobs:
+  pick:
+    name: merge-steward queue pick
+    if: >-
+      github.ref_name == github.event.repository.default_branch &&
+      (github.event_name == 'workflow_dispatch' || vars.MERGE_STEWARD_QUEUE == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+    outputs:
+      pr: ${{ steps.pick.outputs.pr }}
+      head: ${{ steps.pick.outputs.head }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/merge-steward
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.15'
+      - run: python -m pip install "PyYAML==${PYYAML_VERSION}"
+      - name: Pick the next update
+        id: pick
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          only=()
+          if [ -n "$ONLY" ]; then
+            [[ "$ONLY" =~ ^[0-9]{1,6}$ ]] || { echo "::error::pr must be a number"; exit 1; }
+            only=(--pr "$ONLY")
+          fi
+          python scripts/merge-steward/turn.py pick "${only[@]}"
+
+  # The only job that reads PR content from disk. The limits are those of merge-steward.yaml.
+  render:
+    name: merge-steward queue render
+    needs: pick
+    if: needs.pick.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the PR merged into its base
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: refs/pull/${{ needs.pick.outputs.pr }}/merge
+          path: pull
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Find that base
+        id: base
+        env:
+          HEAD_SHA: ${{ needs.pick.outputs.head }}
+        run: |
+          set -euo pipefail
+          [ "$(git -C pull rev-parse HEAD^2)" = "$HEAD_SHA" ] || { echo "::error::the merge ref is not from this head yet; the next run tries again"; exit 1; }
+          echo "sha=$(git -C pull rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+      # With its history: facts.py looks up how earlier updates of the same line went.
+      - name: Checkout that base
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.15'
+      - run: python -m pip install "PyYAML==${PYYAML_VERSION}"
+      - name: Render both sides with flate and gather the facts
+        env:
+          HEAD_SHA: ${{ needs.pick.outputs.head }}
+        run: |
+          set -u
+          out="$RUNNER_TEMP/turn"
+          mkdir -p "$out"
+          rc=0
+          for side in base pull; do
+            for what in all hr; do
+              one=0
+              docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+                --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 6g \
+                --tmpfs /tmp:exec,mode=1777 \
+                -v "$PWD:/github/workspace:ro" -w "/github/workspace/$side" \
+                "ghcr.io/home-operations/flate:${FLATE_VERSION}" \
+                build "$what" -o json --path kubernetes/flux/cluster --no-progress \
+                --supply /github/workspace/base/tests/flate/supply.yaml \
+                --allow-missing-kinds Secret,CustomResourceDefinition --skip-kinds Secret \
+                > "$RUNNER_TEMP/flate-$side-$what.json" 2> "$RUNNER_TEMP/flate-$side-$what.log" || one=$?
+              printf '\nexit %d\n' "$one" >> "$RUNNER_TEMP/flate-$side-$what.log"
+              [ "$one" = 0 ] || rc=1
+            done
+          done
+          if [ "$rc" = 0 ]; then
+            python3 -I base/scripts/merge-steward/render_pairs.py \
+              "$RUNNER_TEMP/flate-base-all.json" "$RUNNER_TEMP/flate-pull-all.json" \
+              "$RUNNER_TEMP/flate-base-hr.json" "$RUNNER_TEMP/flate-pull-hr.json" \
+              > "$out/changes.json" 2> "$RUNNER_TEMP/render-pairs.log" || rc=1
+          fi
+          printf '{"failed": %d, "head_sha": "%s"}\n' "$rc" "$HEAD_SHA" > "$out/meta.json"
+          echo "render: exit $rc"
+          python base/scripts/merge-steward/turn.py facts --base base --pull pull \
+            --renders "$RUNNER_TEMP" --head "$HEAD_SHA" --dir "$out"
+      - name: Upload the render and the facts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queue-render
+          path: ${{ runner.temp }}/turn
+          if-no-files-found: error
+          retention-days: 7
+
+  agent:
+    name: merge-steward queue agent
+    needs: [pick, render]
+    runs-on: gha-prox-ops-steward
+    timeout-minutes: 25
+    environment: merge-steward-review
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The whole repository: it is what the agent searches.
+      - name: Checkout the default branch
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Download the render and the facts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-render
+          path: ${{ runner.temp }}/turn
+      # The key and the token stay in this process. The model sees neither, and the log carries
+      # only the decision and counts.
+      - name: Investigate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AGENT_KEY: ${{ secrets.MERGE_STEWARD_LLM_KEY }}
+          AGENT_URL: http://litellm.ai.svc.cluster.local:4000/v1
+          EVIDENCE_URL: http://merge-evidence.steward.svc.cluster.local:8080
+          PR_NUMBER: ${{ needs.pick.outputs.pr }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/decision"
+          /opt/pr-agent/bin/python scripts/merge-steward/agent.py --pr "$PR_NUMBER" --root "$GITHUB_WORKSPACE" \
+            --render-dir "$RUNNER_TEMP/turn" --out "$RUNNER_TEMP/decision/result.json"
+      - name: Look at the apps before the merge
+        env:
+          EVIDENCE_URL: http://merge-evidence.steward.svc.cluster.local:8080
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/turn/facts.json" "$RUNNER_TEMP/decision/facts.json"
+          /opt/pr-agent/bin/python scripts/merge-steward/turn.py baseline --dir "$RUNNER_TEMP/decision"
+      - name: Upload the decision
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queue-decision
+          path: ${{ runner.temp }}/decision
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: merge-steward queue release
+    needs: [pick, agent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Holds the steward app's key. The environment only admits runs from main.
+    environment: merge-steward
+    permissions:
+      contents: read
+      pull-requests: write  # labels on the PR
+      issues: write         # create the label
+      checks: read
+      statuses: read
+    outputs:
+      outcome: ${{ steps.release.outputs.outcome }}
+      merge: ${{ steps.release.outputs.merge }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/merge-steward
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.15'
+      - run: python -m pip install "PyYAML==${PYYAML_VERSION}"
+      - name: Download the decision
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-decision
+          path: ${{ runner.temp }}/decision
+      # A dry run gets no app token, so it cannot write the check.
+      - name: Generate GitHub App token
+        id: app-token
+        if: github.event_name == 'schedule' || !inputs.dry_run
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.STEWARD_APP_ID }}
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          permission-checks: write
+          permission-pull-requests: write
+      - name: Check the decision and let GitHub merge
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STEWARD_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ needs.pick.outputs.pr }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          dry=()
+          if [ "$DRY_RUN" = "true" ]; then dry=(--dry-run); fi
+          python scripts/merge-steward/turn.py release --pr "$PR_NUMBER" --dir "$RUNNER_TEMP/decision" "${dry[@]}"
+
+  watch:
+    name: merge-steward queue watch
+    needs: [pick, release]
+    if: needs.release.outputs.merge != ''
+    runs-on: gha-prox-ops-steward
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/merge-steward
+      - name: Download the facts and the look before
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-decision
+          path: ${{ runner.temp }}/turn
+      - name: Wait until the apps are healthy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVIDENCE_URL: http://merge-evidence.steward.svc.cluster.local:8080
+          MERGE: ${{ needs.release.outputs.merge }}
+        run: /opt/pr-agent/bin/python scripts/merge-steward/turn.py watch --merge "$MERGE" --dir "$RUNNER_TEMP/turn"
+      - name: Upload the result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queue-watch
+          path: ${{ runner.temp }}/turn/watch.json
+          if-no-files-found: error
+          retention-days: 30
+
+  report:
+    name: merge-steward queue report
+    needs: [pick, release, watch]
+    # After a merge, whatever became of the watch, and when release broke: it may have merged.
+    if: always() && (needs.release.outputs.merge != '' || needs.release.result == 'failure' || needs.release.result == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/merge-steward
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.15'
+      - run: python -m pip install "PyYAML==${PYYAML_VERSION}"
+      - name: Download the result
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-watch
+          path: ${{ runner.temp }}/turn
+      - name: Pause the queue if something is wrong
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.pick.outputs.pr }}
+          MERGE: ${{ needs.release.outputs.merge }}
+        run: python scripts/merge-steward/turn.py report --pr "$PR_NUMBER" --merge "$MERGE" --dir "$RUNNER_TEMP/turn"

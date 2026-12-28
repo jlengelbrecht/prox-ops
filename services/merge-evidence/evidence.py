@@ -220,6 +220,7 @@ def _release(obj):
 
 def _kustomization(obj):
     return compact({"name": word(at(obj, "metadata", "name")), "ready": condition(obj),
+                    "applied": word(at(obj, "status", "lastAppliedRevision")),
                     "suspended": at(obj, "spec", "suspend") is True or None, "depends_on": _depends(obj)})
 
 

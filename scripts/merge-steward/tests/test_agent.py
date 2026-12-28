@@ -153,7 +153,7 @@ POINTS = {"U1": "What breaks?", "U2": "Is it used?"}
 
 
 def answer(**changes):
-    return {"decision": "safe", "summary": "Only the image moves.", "revert": "Goes back cleanly.", "question": "",
+    return {"decision": "safe", "summary": "Only the image moves.", "revert": "Goes back cleanly.", "migration": "none", "question": "",
             "cluster_lookups": [], "points": [{"id": "U1", "answer": "FOO is gone.", "evidence": ["E1"]},
                                               {"id": "U2", "answer": "FOO is not set.", "evidence": ["E1"]}], **changes}
 

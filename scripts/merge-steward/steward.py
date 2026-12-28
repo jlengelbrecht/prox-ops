@@ -12,7 +12,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -43,6 +43,11 @@ ADVISORY_RETRY_BUDGET = 100
 # The reason of the pending check a run leaves when GitHub would not let it read the PR. Sweeps
 # look for it, so a head that was held for this reason is evaluated again.
 RATE_LIMITED = "GitHub rate limit reached; the next run evaluates this commit again"
+
+
+# How long the run for a labelled event may take to record the approval. Until then another run
+# leaves the label alone: runs for a check suite or a sweep do not wait for that one.
+LABEL_RUN_TIME = timedelta(minutes=30)
 
 
 class Superseded(Exception):
@@ -333,6 +338,8 @@ def check_override(gh, pr, files, comment, policy, labeled_sha, dry_run):
             elif not labeled_sha:
                 # Only the run for the labeled event records an approval; commit dates are
                 # set by the pusher, so other runs re-verify an existing record only.
+                if datetime.now(timezone.utc) - publish._when(event["created_at"]) < LABEL_RUN_TIME:
+                    return None, None, Stage("override", HOLD, "waiting for the run that records the approval")
                 problem = f"no recorded approval yet for {label}; re-apply it to approve this version"
             elif labeled_sha == pr["head"]["sha"] and publish.label_postdates_head(
                     pr, event, gh.paginate(f"pulls/{number}/commits"), branch_pushes(gh, pr)):

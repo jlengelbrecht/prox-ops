@@ -35,6 +35,7 @@ import review
 from ghapi import GitHub, GitHubError
 
 DECISIONS = ("safe", "unsafe", "ask_owner")
+MIGRATIONS = ("none", "reversible", "one_way", "unknown")
 PAGE = 14_000                # characters one lookup returns
 TOTAL = 320_000              # characters all lookups may return
 MAX_TURNS, MAX_REJECTED = 40, 4
@@ -66,6 +67,8 @@ How to work:
    works, so do not claim that.
 5. Work out what a revert would do. Reverting a stateless app is cheap. A one-way data migration
    is not undone by reverting.
+   Say so in migration: none (stored data keeps its format), reversible (the old version can still
+   read it), one_way (the old version cannot), or unknown.
 6. Call decide.
 
 Choosing:
@@ -128,13 +131,14 @@ TOOLS = [
     _tool("cluster_versions", "Live: the Kubernetes version and each node's kubelet, kernel, runtime and architecture.",
           offset=_OFFSET),
     _tool("decide", "Your decision. Call this once, when you are done.",
-          ("decision", "summary", "points", "revert", "question", "cluster_lookups"),
+          ("decision", "summary", "points", "revert", "migration", "question", "cluster_lookups"),
           decision={"type": "string", "enum": list(DECISIONS)},
           summary={"type": "string", "description": "At most three plain sentences: what changes here and why you decided this"},
           points={"type": "array", "description": "One entry for every open point, by its id", "items": {
               "type": "object", "required": ["id", "answer", "evidence"], "additionalProperties": False,
               "properties": {"id": _STR, "answer": _STR, "evidence": {"type": "array", "items": _STR}}}},
           revert={"type": "string", "description": "What happens if this merge is reverted"},
+          migration={"type": "string", "enum": list(MIGRATIONS), "description": "What the new version does to stored data"},
           question={"type": "string", "description": "For ask_owner: the one question. Otherwise empty"},
           cluster_lookups={"type": "array", "items": _STR, "description": "What you wanted from the cluster and could not read"}),
 ]
@@ -454,6 +458,8 @@ def problems(answer, points, ledger):
         found.append("summary is empty")
     if not str(answer.get("revert") or "").strip():
         found.append("revert is empty")
+    if answer.get("migration") not in MIGRATIONS:
+        found.append("migration must be one of " + ", ".join(MIGRATIONS))
     if (answer["decision"] == "ask_owner") != bool(str(answer.get("question") or "").strip()):
         found.append("question is for ask_owner, and ask_owner needs one")
     return found
@@ -466,6 +472,7 @@ def published(answer, ledger, points):
     return {
         "available": True, "decision": answer["decision"], "summary": review.scrub(answer["summary"], 900),
         "question": review.scrub(answer.get("question") or "", 500), "revert": review.scrub(answer["revert"], 400),
+        "migration": answer["migration"],
         "points": [{"id": key, "point": review.scrub(points[key], 400), "answer": review.scrub(rows[key]["answer"], 700),
                     "evidence": [f"{e} {ledger[e]['lookup']} " + review.scrub(
                         " ".join(str(v) for k, v in ledger[e].items() if k != "lookup"), 160) for e in rows[key]["evidence"]]}

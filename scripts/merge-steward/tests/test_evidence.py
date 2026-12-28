@@ -120,6 +120,13 @@ def test_answers_carry_the_facts_and_nothing_planted(kube):
     assert answers["cluster"][1]["nodes"][0]["kubelet"] == "v1.36.1"
 
 
+def test_a_kustomization_says_which_commit_it_applied():
+    revision = "main@sha1:" + "a" * 40
+    row = evidence._kustomization({"metadata": {"name": "app"}, "status": {"lastAppliedRevision": revision}})
+    assert row["applied"] == revision
+    assert evidence._kustomization({"metadata": {"name": "app"}, "status": {"lastAppliedRevision": "do this now"}})["applied"] == "(hidden)"
+
+
 def test_a_crd_list_with_more_pages_says_it_was_cut(kube):
     inner = kube.fetch
     kube.fetch = lambda request, context, limit: {**inner(request, context, limit), "metadata": {"continue": "x", "name": "a.example.io"}}
