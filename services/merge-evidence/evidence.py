@@ -134,8 +134,11 @@ class OpenBao:
             try:
                 token = self._post("kubernetes/creds/gate-reader", {"kubernetes_namespace": namespace},
                                    login)["data"]["service_account_token"]
+            except urllib.error.HTTPError as err:
+                raise Unavailable("OpenBao is not available" if err.code in (429, 502, 503, 504)
+                                  else "there is no read access to this namespace") from None
             except (OSError, ValueError, KeyError, TypeError):
-                raise Unavailable("there is no read access to this namespace") from None
+                raise Unavailable("OpenBao did not answer") from None
             finally:
                 try:
                     self._post("auth/token/revoke-self", {}, login)
@@ -181,6 +184,10 @@ def _workload(obj):
         "desired": number(status.get("desiredNumberScheduled") if daemon else at(obj, "spec", "replicas")),
         "ready": number(status.get("numberReady") if daemon else status.get("readyReplicas")) or 0,
         "updated": number(status.get("updatedNumberScheduled") if daemon else status.get("updatedReplicas")),
+        # Pods of the old version count as ready too, so a rollout is only over when total is updated.
+        "available": number(status.get("numberAvailable") if daemon else status.get("availableReplicas")) or 0,
+        "total": None if daemon else number(status.get("replicas")),
+        "status_is_old": (number(status.get("observedGeneration")) or 0) < (number(at(obj, "metadata", "generation")) or 0) or None,
         "images": _images(at(obj, "spec", "template", "spec"))})
 
 

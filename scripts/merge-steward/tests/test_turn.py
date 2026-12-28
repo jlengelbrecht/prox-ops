@@ -10,6 +10,7 @@ import yaml
 
 import agent
 import lanes
+import queue_record
 import steward
 import turn
 from classify import PASS, load_policy
@@ -92,12 +93,12 @@ class GH:
 
 def note(outcome, head=HEAD, fp="-", at=NOW, app=POLICY["steward_app_id"]):
     return {"id": 1, "performed_via_github_app": {"id": app},
-            "body": f"<!-- merge-steward-turn head={head} fp={fp} at={turn.stamp(at)} outcome={outcome} -->\n### x"}
+            "body": f"<!-- merge-steward-turn head={head} fp={fp} at={queue_record.stamp(at)} outcome={outcome} -->\n### x"}
 
 
 def found(**extra):
     return {"files": [PATH], "version_only": True, "step": "patch", "record": {"clean": 1, "trouble": []}, "rendered": True,
-            "reaches_cluster": True, "blocked": [], "config": [], "unused_settings": [], "restarts": [KEY], "namespaces": ["media"],
+            "reaches_cluster": True, "blocked": [], "config": [], "unused_settings": [], "restarts": [KEY], "namespaces": ["media"], "kinds": {"media": ["Deployment"]}, "kustomizations": ["media/app"],
             "expected": {KEY: ["x/y:1.2.4"]}, "on_delete": [], "data": {"backed_up": [], "not_backed_up": []}, "stuck_rollouts": [],
             "head_sha": HEAD, "base_sha": BASE, **extra}
 
@@ -110,7 +111,7 @@ def said(**extra):
 def seen(image="x/y:1.2.3", ready=1, applied=BASE, flux="True", source=turn.SOURCE, **extra):
     return {"media": {"kustomizations": [{"name": "app", "source": source, "ready": {"status": flux}, "applied": f"main@sha1:{applied}"}],
                       "helm_releases": [{"name": "app", "ready": {"status": "True"}}],
-                      "deployments": [{"name": "app", "desired": 1, "ready": ready, "updated": 1, "images": [image]},
+                      "deployments": [{"name": "app", "desired": 1, "ready": ready, "available": ready, "updated": 1, "total": 1, "images": [image]},
                                       {"name": "other", "desired": 1, "ready": 1, "images": ["o:1"]}],
                       "statefulsets": [], "daemonsets": [], **extra}}
 
@@ -162,9 +163,9 @@ def test_an_answer_stands_until_the_change_itself_changes():
 
 # release
 
-def judged(gh=None, facts=None, answer=None, before=None):
+def judged(gh=None, facts=None, answer=None, before=None, head=HEAD):
     gh = gh or GH(pull())
-    return turn.judge(gh, gh.get("pulls/7"), gh.files, POLICY, RULES, facts or found(), answer or said(), seen() if before is None else before)
+    return turn.judge(gh, gh.get("pulls/7"), gh.files, POLICY, RULES, head, found() if facts is None else facts, said() if answer is None else answer, seen() if before is None else before)
 
 
 def test_a_safe_update_with_every_rule_on_its_side_merges():
@@ -174,8 +175,10 @@ def test_a_safe_update_with_every_rule_on_its_side_merges():
 @pytest.mark.parametrize("gh, facts, answer, before, outcome", [
     (GH(pull(auto_merge=None)), None, None, None, "retry"),
     (GH(pull(state="closed")), None, None, None, "retry"),
-    (None, found(head_sha="e" * 40), None, None, "again"),
-    (None, None, said(head_sha="e" * 40), None, "again"),
+    (None, found(head_sha="e" * 40), None, None, "retry"),
+    (None, {}, {}, {}, "retry"),
+    (None, None, {}, {}, "retry"),
+    (None, None, said(head_sha="e" * 40), None, "retry"),
     (GH(pull(), files=changed("kubernetes/apps/openbao/x/app/helmrelease.yaml")), None, None, None, "owner"),
     (None, found(blocked=["Job x"]), None, None, "unsafe"),
     (None, found(rendered=False), None, None, "question"),
@@ -187,11 +190,13 @@ def test_a_safe_update_with_every_rule_on_its_side_merges():
     (None, None, said(migration="unknown"), None, "question"),
     (None, None, {k: v for k, v in said().items() if k != "migration"}, None, "question"),
     (None, None, None, {"media": {}}, "question"),
-    (None, None, None, {}, "question"),
     (None, None, None, seen(ready=0), "retry"),
     (GH(pull(), runs=REQUIRED[1:]), None, None, None, "retry"),
     (None, found(expected={}, config=["Service x"]), None, {"media": {}}, "question"),
-    (None, found(expected={}), None, {"media": {}}, "merge"),
+    (None, found(expected={}), None, {"media": {}}, "question"),
+    (None, found(expected={}, kinds={"media": ["CronJob"]}), None, {"media": {}}, "merge"),
+    (None, None, None, {}, "retry"),
+    (None, None, None, {"media": {"deployments": [{"name": "other", "desired": 1, "ready": 1}]}}, "question"),
 ])
 def test_what_the_ai_says_cannot_get_past_the_rules(gh, facts, answer, before, outcome):
     assert judged(gh, facts, answer, before)[0] == outcome
@@ -212,7 +217,7 @@ def test_the_render_must_still_describe_what_merges(status, paths, outcome):
 
 def released(gh, dry_run=False, answer=None):
     now = [0]
-    return turn.release(gh, gh, 7, POLICY, RULES, found(), answer or said(), seen(), dry_run, now=lambda: NOW,
+    return turn.release(gh, gh, 7, POLICY, RULES, HEAD, found(), answer or said(), seen(), dry_run, now=lambda: NOW,
                         clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
 
 
@@ -227,6 +232,26 @@ def test_a_green_check_is_taken_back_when_github_does_not_merge():
     assert released(gh) == ("retry", None) and gh.checks() == ["success", "failure"]
 
 
+def test_a_failed_call_after_the_check_turned_green_still_takes_it_back():
+    class Flaky(GH):
+        calls = 0
+
+        def get(self, path):
+            if self.checks() and path.startswith("pulls/"):
+                self.calls += 1
+                if self.calls in (1, 2):
+                    raise OSError("reset") if self.calls == 1 else GitHubError(502, path)
+            return super().get(path)
+    gh = Flaky(pull())
+    assert released(gh) == ("retry", None) and gh.checks() == ["success", "failure"]
+
+
+def test_a_turn_that_broke_before_the_ai_answered_is_noted():
+    gh = GH(pull())
+    assert turn.release(gh, gh, 7, POLICY, RULES, HEAD, {}, {}, {}, False, now=lambda: NOW) == ("retry", None)
+    assert gh.checks() == [] and any("outcome=retry" in (b or {}).get("body", "") for _, b in gh.writes)
+
+
 def test_a_new_commit_during_the_wait_leaves_no_note():
     gh = GH(pull(), after_green=lambda prs: prs[7]["head"].update(sha="e" * 40))
     assert released(gh) == ("again", None) and gh.checks() == ["success", "failure"]
@@ -238,7 +263,7 @@ def test_a_question_reaches_the_owner_and_merges_nothing():
     assert released(gh, answer=said(decision="ask_owner", question="Is the old data needed? @someone")) == ("question", None)
     assert gh.checks() == [] and ("issues/7/labels", {"labels": [turn.QUESTION]}) in gh.writes
     body = next(b["body"] for p, b in gh.writes if p == "issues/7/comments")
-    assert "Is the old data needed?" in body and "@" not in body and turn._RECORD.match(body)
+    assert "Is the old data needed?" in body and "@" not in body and queue_record.RECORD.match(body)
 
 
 def test_a_dry_run_writes_nothing():
@@ -277,6 +302,25 @@ def test_healthy_means_applied_new_and_up():
     assert wrong({"media": {}}) and wrong({})
 
 
+def test_a_new_pod_that_crashes_behind_the_old_one_is_not_healthy():
+    def now(**status):
+        after = seen("x/y:1.2.4", applied=MERGE)
+        after["media"]["deployments"][0].update(status)
+        return wrong(after)
+    assert now(total=2, available=1) == ["Deployment media/app is not up on the new version"]
+    assert now(status_is_old=True) and now(available=0) and now(updated=0)
+    assert now(total=1) == []
+
+
+def test_the_app_that_applies_the_update_is_watched_where_it_lives():
+    facts = found(kustomizations=["flux-system/app"])
+    assert turn.watched(facts) == ["flux-system", "media"]
+    rows = lambda ready, other: {**seen("x/y:1.2.4", applied=MERGE), "flux-system": {"kustomizations": [
+        {"name": n, "source": turn.SOURCE, "ready": {"status": s}, "applied": f"x@sha1:{MERGE}"} for n, s in (("app", ready), ("other", other))]}}
+    assert wrong(rows("True", "False"), facts, rows("True", "True")) == []
+    assert wrong(rows("False", "True"), facts, rows("True", "True")) == ["Flux Kustomization flux-system/app is not ready"]
+
+
 def test_what_was_broken_before_is_not_blamed_on_the_update():
     before, after = seen(flux="False"), seen("x/y:1.2.4", flux="False", applied=BASE)
     before["media"]["deployments"][1]["ready"] = after["media"]["deployments"][1]["ready"] = 0
@@ -304,10 +348,22 @@ def test_the_watch_wants_health_to_last_and_gives_up_in_the_end(monkeypatch):
 def test_look_keeps_only_what_it_could_read():
     def ask(question, params):
         if question == "workloads":
-            raise agent.Refused("closed")
+            raise agent.Refused("the cluster service says: there is no read access to this namespace")
         return {"asked_at": "x", "kustomizations": [{"name": "app"}], "helm_releases": "not readable: x"}
     assert turn.look(ask, found()) == {"media": {"kustomizations": [{"name": "app"}], "helm_releases": None}}
     assert turn.look(ask, found(reaches_cluster=False)) == {}
+
+
+def test_an_outage_is_not_a_closed_namespace(monkeypatch):
+    def down(question, params):
+        raise agent.Refused("the cluster could not be read")
+    with pytest.raises(turn.Outage):
+        turn.look(down, found())
+    with pytest.raises(turn.Outage):
+        turn.look(lambda *a: {"kustomizations": "not readable: Kubernetes did not answer"}, found())
+    now = [0]
+    result = turn.watch(down, found(), seen(), lambda c: True, lambda: now[0], lambda s: now.__setitem__(0, now[0] + s))
+    assert "could not be asked" in result[0]
 
 
 def test_only_a_commit_that_contains_the_merge_counts():
@@ -322,8 +378,8 @@ def test_only_a_commit_that_contains_the_merge_counts():
 
 # report
 
-def reported(tmp_path, monkeypatch, *args):
-    gh = GH()
+def reported(tmp_path, monkeypatch, *args, gh=None):
+    gh = gh or GH(pull(), runs=[])
     monkeypatch.setattr(turn, "GitHub", lambda *a: gh)
     monkeypatch.setenv("GITHUB_TOKEN", "x")
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
@@ -341,7 +397,15 @@ def test_an_unhealthy_app_pauses_the_queue_and_so_does_not_knowing(tmp_path, mon
     assert reported(tmp_path, monkeypatch, *merged)
     (tmp_path / "watch.json").write_text("[]")
     assert reported(tmp_path, monkeypatch, *merged) == []
-    assert reported(tmp_path, monkeypatch, "--merge", ""), "release broke, so nobody watched"
+
+
+def test_a_broken_release_pauses_only_when_something_merged_or_still_can(tmp_path, monkeypatch):
+    green = {"id": 1, "name": turn.publish.CHECK_NAME, "app": {"id": POLICY["steward_app_id"]}, "conclusion": "success",
+             "output": {"title": queue_record.RELEASED}}
+    broke = lambda gh: reported(tmp_path, monkeypatch, "--merge", "", gh=gh)
+    assert broke(GH(pull(), runs=[])) == []
+    assert "The queue merged #7" in broke(GH(pull(merged=True)))[0]["body"]
+    assert "before GitHub merged it" in broke(GH(pull(), runs=[green]))[0]["body"]
 
 
 # facts
@@ -370,6 +434,14 @@ def test_facts_come_from_the_merge_and_both_renders(tmp_path):
     assert turn.gather(repo, repo, renders, NOW)["rendered"] is False
 
 
+def test_the_owner_of_a_file_is_the_kustomization_with_the_deepest_path():
+    flux = lambda name, path: {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
+                               "metadata": {"name": name, "namespace": "flux-system"}, "spec": {"path": path}}
+    cluster = turn.facts.Cluster([flux("cluster-apps", "./kubernetes/apps"), flux("app", "./kubernetes/apps/media/app/app"), flux("ap", "./kubernetes/apps/media/ap")])
+    assert cluster.owners([PATH]) == ["flux-system/app"]
+    assert cluster.owners(["kubernetes/apps/media/app/ks.yaml", "README.md"]) == ["flux-system/cluster-apps"]
+
+
 # The workflow
 
 def test_each_job_holds_only_what_it_needs():
@@ -388,8 +460,21 @@ def test_each_job_holds_only_what_it_needs():
                 assert step["with"]["persist-credentials"] is False, name
 
 
+def test_a_broken_turn_is_noted_and_a_dry_run_reports_nothing():
+    jobs = WORKFLOW["jobs"]
+    assert jobs["release"]["needs"] == ["pick", "render", "agent"] and jobs["release"]["if"].startswith("!cancelled()")
+    assert "!(github.event_name == 'workflow_dispatch' && inputs.dry_run)" in jobs["report"]["if"]
+
+
+def test_the_facts_never_pass_through_the_runner_of_the_ai():
+    for name in ("release", "watch"):
+        steps = WORKFLOW["jobs"][name]["steps"]
+        assert [s["with"]["name"] for s in steps if "download-artifact" in s.get("uses", "")] == ["queue-render", "queue-decision"]
+        assert any("--facts" in s.get("run", "") for s in steps)
+
+
 def test_the_queue_is_off_until_switched_on_and_by_hand_a_dry_run():
     assert "vars.MERGE_STEWARD_QUEUE == 'true'" in WORKFLOW["jobs"]["pick"]["if"]
     assert WORKFLOW[True]["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
-    assert turn.remembered(GH(pull(), comments=[note("merged")]), 7, POLICY)[1]["outcome"] == "merged"
+    assert queue_record.remembered(GH(pull(), comments=[note("merged")]), 7, POLICY)[1]["outcome"] == "merged"
     assert turn.ready_checks(GH(pull()), pull(), POLICY).verdict == PASS

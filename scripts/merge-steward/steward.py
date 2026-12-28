@@ -21,7 +21,9 @@ import classify
 import fold
 import ghapi
 import inline
+import lanes
 import publish
+import queue_record
 import render
 import review
 from classify import HOLD, NEEDS, OUT_OF_SCOPE, PASS, Stage
@@ -377,8 +379,22 @@ def publish_out_of_scope(gh, app_gh, pr, policy, dry_run):
     return PASS
 
 
+def queue_stage(gh, pr, files, policy):
+    """With the merge queue on, a Renovate update lands in its turn or by the owner's label, never from here.
+
+    Two ways to merge would let one land unwatched, or one the queue just refused.
+    """
+    reason = lanes.owner_reason(lanes.diff_facts(files), classify.parse_packages(pr.get("body")), lanes.load())
+    if reason:
+        return Stage("queue", NEEDS, f"on the owner's list: {reason}")
+    record = queue_record.remembered(gh, pr["number"], policy)[1]
+    if queue_record.answered(record, pr["head"]["sha"], diff_fingerprint(pr, files)) and record["outcome"] in ("owner", "unsafe", "question"):
+        return Stage("queue", NEEDS, "the merge queue left this to the owner; see its comment")
+    return Stage("queue", HOLD, "waiting for its turn in the merge queue")
+
+
 def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, render_dir=None,
-             ai_enabled=False, review_dir=None):
+             ai_enabled=False, review_dir=None, queue_on=False):
     ai_mode = review.mode(pr, policy) if ai_enabled else review.OFF
     if ai_mode == review.ADVISORY and review_dir:
         post_advisory(gh, app_gh, pr, review_dir, policy, dry_run)
@@ -401,6 +417,9 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
             age = head_age_minutes(gh.paginate(f"pulls/{number}/commits"), pr)
             stage, ai_result = llm_stage(gh, pr, files, policy, review_dir, age)
             stages.append(stage)
+        queued = queue_on and pr.get("auto_merge") and review.mode(pr, policy) == review.VERDICT
+        if queued:
+            stages.append(queue_stage(gh, pr, files, policy))
         override = None
         if label in labels:
             override, approval, problem = check_override(gh, pr, files, comment, policy, labeled_sha, dry_run)
@@ -410,6 +429,11 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
         else:
             approval = None
         verdict, reason = fold.fold(stages, override, expected)
+        if queued and not override:
+            newest = next(iter(steward_runs(gh, sha, policy)), {})
+            if newest.get("conclusion") == "success" and (newest.get("output") or {}).get("title") == queue_record.RELEASED:
+                print(f"PR #{number}: the merge queue has just released it; leaving the check to it", file=sys.stderr)
+                return None
     except Superseded:
         print(f"PR #{number}: head moved while waiting; leaving it to the newer run", file=sys.stderr)
         return None
@@ -512,6 +536,7 @@ def main(argv=None):
         return 0
     # Off until the variable says otherwise: with AI on, a PR without a review is needs-human.
     ai_enabled = os.environ.get("MERGE_STEWARD_AI") == "true"
+    queue_on = os.environ.get("MERGE_STEWARD_QUEUE") == "true"
     try:
         if args.pr:
             prs = [gh.get(f"pulls/{args.pr}")]
@@ -535,7 +560,7 @@ def main(argv=None):
             continue
         try:
             evaluate(gh, app_gh, pr, policy, args.wait, args.dry_run, args.labeled_sha, args.render_dir,
-                     ai_enabled, args.review_dir)
+                     ai_enabled, args.review_dir, queue_on)
         except Exception as err:  # publishing failed; the check stays missing, which blocks merge
             failures += 1
             detail = str(err) if isinstance(err, GitHubError) else type(err).__name__

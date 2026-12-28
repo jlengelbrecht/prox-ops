@@ -625,6 +625,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MERGE_STEWARD_AI: ${{ vars.MERGE_STEWARD_AI }}
+          MERGE_STEWARD_QUEUE: ${{ vars.MERGE_STEWARD_QUEUE }}
           REVIEWED: ${{ needs.review.result == 'success' || needs.review.result == 'failure' }}
           STEWARD_APP_TOKEN: ${{ steps.app-token.outputs.token }}
           EVENT: ${{ github.event_name }}

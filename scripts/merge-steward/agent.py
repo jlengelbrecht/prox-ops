@@ -369,7 +369,7 @@ class Lookups:
             return (gap + "no stable release in that range; list_releases shows how this repository names its tags, and a "
                     "changelog file may exist instead")
         head = f"{gap}{len(inside)} releases: " + ", ".join(r["tag_name"] for _, r in inside)
-        return "\n\n".join([head] + [f"### {r['tag_name']}\n{review._HTML.sub('', r.get('body') or '').strip() or '(no notes)'}"
+        return "\n\n".join([head] + [f"### {r['tag_name']}\n{review.strip_html(r.get('body') or '').strip() or '(no notes)'}"
                                      for _, r in inside])
 
     def upstream_file(self, repo, ref, path):

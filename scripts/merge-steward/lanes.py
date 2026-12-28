@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from classify import glob_match, name_match
+import facts as fact_module
 from facts import STEPS
 
 RULES = Path(__file__).with_name("lanes.yaml")
@@ -41,6 +42,12 @@ def _larger(facts, packages):
     named = [p["update"] for p in packages]
     steps = ["digest" if n in ("pin", "pinDigest") else n for n in named] + [facts["step"]]
     return max((s if s in STEPS else "major" for s in steps), key=STEPS.index)
+
+
+def diff_facts(files):
+    """What GitHub's list of changed files alone says, with both names of a renamed file."""
+    names = [f["filename"] for f in files] + [f["previous_filename"] for f in files if f.get("previous_filename")]
+    return fact_module.gather(files, fact_module.History([], ()), 0) | {"files": names}
 
 
 def owner_reason(facts, packages, rules):

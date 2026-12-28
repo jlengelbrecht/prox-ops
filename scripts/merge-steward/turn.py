@@ -22,7 +22,6 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 import agent
@@ -36,42 +35,26 @@ import review
 import steward
 from classify import HOLD, NEEDS, PASS, Stage
 from ghapi import GitHub, GitHubError, SplitGitHub
+from queue_record import MARKER, RELEASED, RETRY_HOURS, answered, remembered, stamp
 
 HERE = Path(__file__).resolve().parent
 PAUSED = "steward/paused"      # on the issue that stops the queue
 QUESTION = "steward/question"  # on a PR that waits for the owner
-MARKER = "<!-- merge-steward-turn"
-_RECORD = re.compile(r"^<!-- merge-steward-turn head=(?P<head>[0-9a-f]{40}) fp=(?P<fp>[0-9a-f]{64}|-) "
-                     r"at=(?P<at>[0-9TZ:-]{20}) outcome=(?P<outcome>merged|owner|unsafe|question|retry) -->$", re.MULTILINE)
-RETRY_HOURS = 6
 MERGE_WAIT = 300               # seconds GitHub may take to merge once the check is green
 WATCH, SETTLE, POLL = 1500, 180, 30  # seconds: all of the watch, how long health must last, between looks
 MAX_NAMESPACES = 12
 # The Flux source that follows main of this repository. Other sources never apply a merge made here.
 SOURCE = "GitRepository/flux-system/flux-system"
 _APPLIED = re.compile(r"@sha1:([0-9a-f]{40})$")
+NO_ACCESS = "there is no read access"  # what the evidence service says about a closed namespace
+ERRORS = (GitHubError, OSError, ValueError)  # one failed call to GitHub
 KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets", "DaemonSet": "daemonsets"}
-
-
-def stamp(now):
-    return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def output(**values):
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as handle:
         for key, value in values.items():
             handle.write(f"{key}={value}\n")
-
-
-# Memory: one comment per PR, written by the steward app
-
-def remembered(gh, number, policy):
-    """(comment, record) of the app's own turn comment, or (None, None)."""
-    for comment in gh.paginate(f"issues/{number}/comments"):
-        if comment["body"].startswith(MARKER) and (comment.get("performed_via_github_app") or {}).get("id") == policy["steward_app_id"]:
-            found = _RECORD.match(comment["body"])
-            return comment, found.groupdict() if found else None
-    return None, None
 
 
 def settled(record, pr, files, now):
@@ -81,18 +64,10 @@ def settled(record, pr, files, now):
     if record["outcome"] == "retry":
         # As text: both are UTC in one fixed format.
         return record["at"] > stamp(now - RETRY_HOURS * 3600)
-    return record["head"] == pr["head"]["sha"] or record["fp"] == steward.diff_fingerprint(pr, files)
+    return answered(record, pr["head"]["sha"], steward.diff_fingerprint(pr, files))
 
 
 # pick
-
-def _diff_facts(pr, files):
-    return facts.gather(files, facts.History([], ()), 0) | {"files": steward_paths(files)}
-
-
-def steward_paths(files):
-    return [f["filename"] for f in files] + [f["previous_filename"] for f in files if f.get("previous_filename")]
-
 
 def _size(pr):
     names = {label["name"] for label in pr["labels"]}
@@ -123,7 +98,7 @@ def pick(gh, policy, rules, now, only=None):
         pr, files = gh.get(f"pulls/{number}"), gh.paginate(f"pulls/{number}/files")
         if settled(record, pr, files, now):
             continue
-        if lanes.owner_reason(_diff_facts(pr, files), classify.parse_packages(pr.get("body")), rules):
+        if lanes.owner_reason(lanes.diff_facts(files), classify.parse_packages(pr.get("body")), rules):
             continue
         if pr.get("mergeable") is False or ready_checks(gh, pr, policy).verdict != PASS:
             continue
@@ -154,25 +129,34 @@ def gather(base, pull, renders, now):
 
 # baseline and watch
 
+class Outage(Exception):
+    """The cluster could not be asked. That says nothing about the apps."""
+
+
 def watched(found):
-    """The namespaces to look at: where objects change, and the directory the update is in."""
+    """The namespaces to look at: where Flux applies the update, where objects change, and the directory it is in."""
     if not found.get("reaches_cluster"):
         return []
     named = {m.group(1) for f in found["files"] if (m := re.match(r"kubernetes/apps/([a-z0-9-]+)/", f))}
-    return sorted(set(found["namespaces"]) | named)[:MAX_NAMESPACES]
+    owners = sorted({owner.split("/")[0] for owner in found["kustomizations"]})
+    return list(dict.fromkeys(owners + sorted(set(found["namespaces"]) | named)))[:MAX_NAMESPACES]
 
 
 def look(ask, found):
-    """{namespace: {section: rows, or None when it cannot be read}}"""
+    """{namespace: {section: rows, or None when it may not be read}}. Raises Outage when nobody answers."""
     seen = {}
     for namespace in watched(found):
         seen[namespace] = {}
         for question in ("releases", "workloads", *(["data"] if any(k.startswith(f"Cluster/{namespace}/") for k in found["expected"]) else [])):
             try:
                 answer = ask(question, {"namespace": namespace})
-            except agent.Refused:
+            except agent.Refused as err:
+                if NO_ACCESS not in str(err):
+                    raise Outage(str(err)) from None
                 answer = {}
             for section in ("kustomizations", "helm_releases", *KINDS.values(), "postgres"):
+                if "did not answer" in str(answer.get(section) if isinstance(answer.get(section), str) else ""):
+                    raise Outage(f"{namespace}: {section} {answer[section]}")
                 if section in answer:
                     seen[namespace][section] = answer[section] if isinstance(answer[section], list) else None
     return seen
@@ -190,12 +174,18 @@ def _is_up(row):
     return (row.get("ready") or 0) >= (row.get("desired") or 0)
 
 
+def _is_rolled_out(row):
+    """What kubectl rollout status waits for. While a new pod crashes, the old one still counts as ready."""
+    desired, updated = row.get("desired") or 0, row.get("updated") or 0
+    return not row.get("status_is_old") and updated >= desired and (row.get("available") or 0) >= desired and (row.get("total") or 0) <= updated
+
+
 def unwatchable(found, seen):
     """The workloads this update restarts and nobody here can see."""
     missing = []
     for key in found["expected"]:
         kind, namespace, name = key.split("/")
-        if not (seen.get(namespace) or {}).get(KINDS.get(kind, "postgres")):
+        if name not in _by_name(seen.get(namespace), KINDS.get(kind, "postgres")):
             missing.append(key)
     return missing
 
@@ -211,6 +201,8 @@ def problems(found, before, now, contains):
                 continue
             rows = _by_name(sections, section)
             for name, old in _by_name(was, section).items():
+                if namespace == "flux-system" and f"{namespace}/{name}" not in found["kustomizations"]:
+                    continue  # apps of every namespace are listed there
                 row = rows.get(name)
                 if row is None or row.get("suspended") or not _is_ready(old):
                     continue
@@ -240,7 +232,7 @@ def problems(found, before, now, contains):
                 wrong.append(f"{kind} {namespace}/{name} is not up")
         elif row.get("images") != images:
             wrong.append(f"{kind} {namespace}/{name} does not have the new version yet")
-        elif not _is_up(row) or (row.get("updated") or 0) < (row.get("desired") or 0):
+        elif not _is_rolled_out(row):
             wrong.append(f"{kind} {namespace}/{name} is not up on the new version")
     return wrong
 
@@ -257,8 +249,12 @@ def unhealthy_before(found, seen):
 
 
 def unseen(found, seen):
-    """The namespaces where this update changes something and nothing at all can be read."""
-    return [n for n in found.get("namespaces") or [] if not any(rows is not None for rows in (seen.get(n) or {}).values())]
+    """The namespaces where this update changes something that matters and nothing at all can be read.
+
+    A new version of a scheduled job is no reason to ask: there is nothing to watch until it runs.
+    """
+    return [n for n in found["namespaces"] if (found["config"] or set(found["kinds"][n]) - {"CronJob"})
+            and not any(rows is not None for rows in (seen.get(n) or {}).values())]
 
 
 def _area(path):
@@ -273,7 +269,7 @@ def drifted(gh, base, branch, files):
     if moved.get("status") == "identical":
         return False
     changed = moved.get("files") or []
-    areas, mine = {_area(f["filename"]) for f in changed}, {_area(path) for path in steward_paths(files)}
+    areas, mine = {_area(f["filename"]) for f in changed}, {_area(path) for path in lanes.diff_facts(files)["files"]}
     return moved.get("status") != "ahead" or len(changed) >= 300 or "kubernetes" in areas or bool(areas & mine)
 
 
@@ -299,7 +295,10 @@ def watch(ask, found, before, contains, clock=time.monotonic, sleep=time.sleep):
         return []
     start, since = clock(), None
     while True:
-        wrong = problems(found, before, look(ask, found), contains)
+        try:
+            wrong = problems(found, before, look(ask, found), contains)
+        except Outage as err:
+            wrong = [f"the cluster could not be asked: {err}"]
         now = clock()
         since = None if wrong else (now if since is None else since)
         if since is not None and now - since >= SETTLE:
@@ -311,7 +310,7 @@ def watch(ask, found, before, contains, clock=time.monotonic, sleep=time.sleep):
 
 # release
 
-def judge(gh, pr, files, policy, rules, found, decision, seen):
+def judge(gh, pr, files, policy, rules, head, found, decision, seen):
     """(outcome, reason): merge, owner, unsafe, question, retry (later) or again (at once, without a note).
 
     Every rule is read again here, from the PR as it is now.
@@ -319,9 +318,11 @@ def judge(gh, pr, files, policy, rules, found, decision, seen):
     sha, packages = pr["head"]["sha"], classify.parse_packages(pr.get("body"))
     if pr["state"] != "open" or not pr.get("auto_merge") or review.mode(pr, policy) != review.VERDICT:
         return "retry", "it is not an open Renovate update with auto-merge any more"
-    if found.get("head_sha") != sha or decision.get("head_sha") != sha:
+    if sha != head:
         return "again", "the pull request changed during its turn"
-    owner = lanes.owner_reason(_diff_facts(pr, files), packages, rules)
+    if found.get("head_sha") != sha:
+        return "retry", "its turn broke before it was rendered"
+    owner = lanes.owner_reason(lanes.diff_facts(files), packages, rules)
     lane, why = (lanes.OWNER, [owner]) if owner else lanes.choose(found, packages, [], rules)
     if lane == lanes.OWNER:
         return "owner", f"on the owner's list: {why[0]}"
@@ -329,8 +330,8 @@ def judge(gh, pr, files, policy, rules, found, decision, seen):
         return "unsafe", f"Kubernetes would refuse it: {why[0]}"
     if not found["rendered"]:
         return "question", "it could not be rendered, so nobody can say what the cluster would get"
-    if not decision.get("available"):
-        return "retry", f"the AI gave no decision: {decision.get('reason') or 'unknown'}"
+    if not decision.get("available") or decision.get("head_sha") != sha:
+        return "retry", f"the AI gave no decision: {decision.get('reason') or 'its turn broke'}"
     if decision.get("decision") == "unsafe":
         return "unsafe", decision["summary"]
     if decision.get("decision") == "ask_owner":
@@ -339,12 +340,14 @@ def judge(gh, pr, files, policy, rules, found, decision, seen):
         return "retry", "the AI's answer cannot be read"
     if decision.get("migration") not in ("none", "reversible"):
         return "question", "The AI found it safe, but the new version changes stored data and the old version could not read it any more. Merge it?"
+    if watched(found) and not seen:
+        return "retry", "nobody could look at the apps before the merge"
     hidden = unwatchable(found, seen)
     if hidden:
         return "question", f"The AI found it safe, but this app cannot be watched after the merge: {', '.join(hidden[:3])}. Merge it?"
     blind = unseen(found, seen)
-    if blind and found["config"]:
-        return "question", f"The AI found it safe, but it changes settings in {', '.join(blind[:3])}, where the queue cannot look. Merge it?"
+    if blind:
+        return "question", f"The AI found it safe, but it changes something in {', '.join(blind[:3])}, where the queue cannot look. Merge it?"
     down = unhealthy_before(found, seen)
     if down:
         return "retry", f"not healthy before the update: {', '.join(down[:3])}"
@@ -394,26 +397,46 @@ def ensure_label(gh, name, color, description):
             raise
 
 
-def release(gh, app_gh, number, policy, rules, found, decision, seen, dry_run, now=time.time, clock=time.monotonic, sleep=time.sleep):
+def _latest(gh, pr):
+    """The PR as it is now, or as it was when GitHub does not answer."""
+    try:
+        return gh.get(f"pulls/{pr['number']}")
+    except ERRORS:
+        return pr
+
+
+def _insist(call, sleep, attempts=5):
+    for left in reversed(range(attempts)):
+        try:
+            return call()
+        except ERRORS:
+            if not left:
+                raise
+            sleep(15)
+
+
+def release(gh, app_gh, number, policy, rules, head, found, decision, seen, dry_run, now=time.time, clock=time.monotonic, sleep=time.sleep):
     """Returns (outcome, merge commit or None)."""
     pr, files = gh.get(f"pulls/{number}"), gh.paginate(f"pulls/{number}/files")
-    outcome, reason = judge(gh, pr, files, policy, rules, found, decision, seen)
+    outcome, reason = judge(gh, pr, files, policy, rules, head, found, decision, seen)
     print(json.dumps({"pr": number, "outcome": outcome, "reason": fold.clean(reason, 300), "dry_run": dry_run}))
     if dry_run:
         return outcome, None
     merge, sha = None, pr["head"]["sha"]
     if outcome == "merge":
-        stage = Stage("queue", PASS, "the AI found this safe and every rule agrees")
-        publish.publish_check(app_gh, sha, PASS, stage.reason, fold.summary([stage], PASS, stage.reason) + f"\n\n{fold.clean(reason, 900)}")
-        deadline = clock() + MERGE_WAIT
-        while not (pr := gh.get(f"pulls/{number}")).get("merged") and clock() < deadline and pr["head"]["sha"] == sha:
+        stage, deadline = Stage("queue", PASS, RELEASED), clock() + MERGE_WAIT
+        try:
+            publish.publish_check(app_gh, sha, PASS, stage.reason, fold.summary([stage], PASS, stage.reason) + f"\n\n{fold.clean(reason, 900)}")
+        except ERRORS:
+            deadline = clock()  # it may have arrived all the same
+        while not (pr := _latest(gh, pr)).get("merged") and clock() < deadline and pr["head"]["sha"] == sha:
             sleep(10)
         if not pr.get("merged"):
             # Take the green check back, so nothing merges later while nobody watches. Then look once more.
             late = "its turn ended before GitHub merged it"
-            publish.publish_check(app_gh, sha, NEEDS, late, fold.summary([Stage("queue", NEEDS, late)], NEEDS, late))
+            _insist(lambda: publish.publish_check(app_gh, sha, NEEDS, late, fold.summary([Stage("queue", NEEDS, late)], NEEDS, late)), sleep)
             sleep(10)
-            pr = gh.get(f"pulls/{number}")
+            pr = _insist(lambda: gh.get(f"pulls/{number}"), sleep)
         if pr.get("merged"):
             outcome, merge = "merged", pr["merge_commit_sha"]
         else:
@@ -431,16 +454,27 @@ def release(gh, app_gh, number, policy, rules, found, decision, seen, dry_run, n
 
 # report
 
-def report(gh, number, wrong):
+def report(gh, number, wrong, merged=True):
     """Pause the queue: an open issue, assigned to the owner so that GitHub notifies them."""
-    owner = gh.repo.split("/")[0]
+    owner, number = gh.repo.split("/")[0], int(number)
     body = "\n".join([
-        f"The queue merged #{int(number)} and the cluster did not look healthy afterwards:", "",
+        f"The queue merged #{number} and the cluster did not look healthy afterwards:" if merged else
+        f"The queue let #{number} through, but its turn broke before GitHub merged it. It can still merge, and nobody would watch it:", "",
         *(f"- {fold.clean(w)}" for w in wrong[:20]), "",
         "Nothing else merges from the queue until this issue is closed.", "",
-        f"To undo the update, use the Revert button on #{int(number)}. Close this issue when the app is fine again."])
+        f"To undo the update, use the Revert button on #{number}. Close this issue when the app is fine again." if merged else
+        f"Look at #{number}, then close this issue."])
     ensure_label(gh, PAUSED, "b60205", "Merge steward: the queue is stopped while this is open")
-    gh.post("issues", {"title": f"Merge queue paused after #{int(number)}", "body": body, "labels": [PAUSED], "assignees": [owner]})
+    gh.post("issues", {"title": f"Merge queue paused after #{number}", "body": body, "labels": [PAUSED], "assignees": [owner]})
+
+
+def broken_turn(gh, number, policy):
+    """After release broke: (did it merge, is there something the owner must know)."""
+    pr = gh.get(f"pulls/{number}")
+    if pr.get("merged"):
+        return True, True
+    newest = next(iter(steward.steward_runs(gh, pr["head"]["sha"], policy)), {})
+    return False, pr["state"] == "open" and newest.get("conclusion") == "success" and (newest.get("output") or {}).get("title") == RELEASED
 
 
 def _read(path, default):
@@ -459,13 +493,15 @@ def main(argv=None):
     parser.add_argument("--base-sha", default="")
     parser.add_argument("--merge", default="")
     parser.add_argument("--dir", type=Path, default=Path("."), help="where the steps of a turn keep their files")
+    parser.add_argument("--facts", type=Path, help="facts.json, when it is not in --dir")
     parser.add_argument("--base", type=Path)
     parser.add_argument("--pull", type=Path)
     parser.add_argument("--renders", type=Path)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     policy, rules = classify.load_policy(HERE / "policy.yaml"), lanes.load()
-    found = _read(args.dir / "facts.json", {})
+    # From the render job itself, not by way of the runner that hosts the AI.
+    found = _read(args.facts or args.dir / "facts.json", {})
     if args.step == "facts":
         found = gather(args.base, args.pull, args.renders, int(time.time())) | {"head_sha": args.head, "base_sha": args.base_sha}
         (args.dir / "facts.json").write_text(json.dumps(found))
@@ -473,7 +509,15 @@ def main(argv=None):
         print(json.dumps({"lane": lane, "why": why[:5], "restarts": found.get("restarts")}))
         return 0
     if args.step == "baseline":
-        seen = look(agent.Cluster(os.environ["EVIDENCE_URL"]), found) if found.get("rendered") else {}
+        cluster = agent.Cluster(os.environ["EVIDENCE_URL"])
+        for left in (2, 1, 0):
+            try:
+                seen = look(cluster, found) if found.get("rendered") else {}
+                break
+            except Outage as err:
+                print(f"the cluster could not be asked: {err}")
+                seen = {}  # release tries this update again later
+                time.sleep(20 if left else 0)
         (args.dir / "baseline.json").write_text(json.dumps(seen))
         return 0
     gh = GitHub(os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"])
@@ -483,7 +527,7 @@ def main(argv=None):
         output(pr=pr["number"] if pr else "", head=pr["head"]["sha"] if pr else "")
     elif args.step == "release":
         app = None if args.dry_run else GitHub(os.environ["STEWARD_APP_TOKEN"], gh.repo)
-        outcome, merge = release(SplitGitHub(gh, app), app, args.pr, policy, rules, found, _read(args.dir / "result.json", {}),
+        outcome, merge = release(SplitGitHub(gh, app), app, args.pr, policy, rules, args.head, found, _read(args.dir / "result.json", {}),
                                  _read(args.dir / "baseline.json", {}), args.dry_run)
         output(outcome=outcome, merge=merge or "")
     elif args.step == "watch":
@@ -491,11 +535,14 @@ def main(argv=None):
         (args.dir / "watch.json").write_text(json.dumps(wrong))
         print("healthy" if not wrong else "\n".join(wrong))
     else:
-        # No result means a step broke after the merge may have happened, and then nobody knows.
-        done = args.merge and (args.dir / "watch.json").exists()
+        # No result means a step broke, and then nobody knows.
+        done, merged = args.merge and (args.dir / "watch.json").exists(), True
         wrong = _read(args.dir / "watch.json", ["the result of the watch cannot be read"]) if done else ["the turn broke before the watch was done"]
+        if not args.merge:
+            merged, tell = broken_turn(gh, args.pr, policy)
+            wrong = wrong if tell else []
         if wrong:
-            report(gh, args.pr, wrong)
+            report(gh, args.pr, wrong, merged)
         print("paused" if wrong else "healthy")
     return 0
 

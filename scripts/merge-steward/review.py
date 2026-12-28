@@ -80,7 +80,16 @@ _TARGET = re.compile(r"`[^`|]*`[ \t]*→[ \t]*`(?P<version>v?\d+\.\d+[0-9A-Za-z.
 _PACKAGE = re.compile(r"^(?:\[(?P<linked>[^\]|]{1,200})\]|(?P<plain>[^\s\[|]{1,200}))")
 _SOURCE = re.compile(r"https://(?:redirect\.)?github\.com/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})"
                      r"/(?P<repo>[A-Za-z0-9_][A-Za-z0-9._-]{0,99})(?=[/)])")
-_HTML = re.compile(r"<!--.*?-->|<[^>\n]*>", re.DOTALL)
+_TAG = re.compile(r"<[^<>\n]*>")
+
+
+def strip_html(text):
+    """text without comments and tags. Strangers write it, so the time must grow with its length only."""
+    kept, at = [], 0
+    while (start := text.find("<!--", at)) >= 0 and (end := text.find("-->", start + 4)) >= 0:
+        kept.append(text[at:start])
+        at = end + 3
+    return _TAG.sub("", "".join(kept) + text[at:])
 
 
 def mode(pr, policy):
@@ -110,7 +119,7 @@ def _plain(text):
     Real spaces stay, so words never join.
     """
     text = unquote(html.unescape(text))
-    text = unicodedata.normalize("NFKD", _HTML.sub("", text)).replace("\\", "")
+    text = unicodedata.normalize("NFKD", strip_html(text)).replace("\\", "")
     text = "".join(c for c in text if c not in _FILLERS and unicodedata.category(c)[0] != "M")
     text = _INTRA_WORD.sub("", " ".join(text.split()))
     return "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cf"))
@@ -157,7 +166,7 @@ def release_notes(body):
         return ""
     rest = body[start.end():]
     end = _NOTES_END.search(rest)
-    return _HTML.sub("", rest[:end.start()] if end else rest).strip()
+    return strip_html(rest[:end.start()] if end else rest).strip()
 
 
 def upstream_targets(body, policy):
@@ -199,7 +208,7 @@ def _upstream_notes(found, limit):
         return _NOTES_HEADING, f"{NO_NOTES} {detail}"
     share = limit // len(bodies)
     parts = [f"### {f['repo']} {f['tag']} (the target release only, not the ones in between)\n"
-             f"{_HTML.sub('', f['body']).strip()[:share]}" for f in bodies]
+             f"{strip_html(f['body']).strip()[:share]}" for f in bodies]
     parts += [f"No upstream GitHub release was found for {name}." for name in tried]
     return _UPSTREAM_HEADING, "\n\n".join(parts)[:limit]
 
