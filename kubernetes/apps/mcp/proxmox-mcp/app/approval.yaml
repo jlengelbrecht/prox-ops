@@ -15,7 +15,7 @@ spec:
             app.kubernetes.io/instance: approval
             app.kubernetes.io/component: gate
       toPorts:
-        - ports: [{port: "8000", protocol: TCP}]
+        - ports: [{port: "8443", protocol: TCP}]
   egress:
     - toEndpoints:
         - matchLabels:
@@ -42,6 +42,9 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  annotations:
+    secret.reloader.stakater.com/reload: "proxmox-mcp-secrets,proxmox-approval-transport,proxmox-approval-mcp-tls"
+    configmap.reloader.stakater.com/reload: proxmox-approval-tls
   name: proxmox-approval-mcp
 spec:
   replicas: 1
@@ -50,8 +53,6 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: proxmox-approval-mcp, app.kubernetes.io/component: mcp-server}
-      annotations:
-        secret.reloader.stakater.com/reload: "proxmox-mcp-secrets,proxmox-approval-transport"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -114,7 +115,7 @@ spec:
             - {name: MCP_HOST, value: "0.0.0.0"}
             - {name: MCP_PORT, value: "8000"}
             - {name: MCP_DNS_REBINDING_PROTECTION, value: "true"}
-            - {name: MCP_ALLOWED_HOSTS, value: "proxmox-approval-mcp.mcp.svc.cluster.local:8000"}
+            - {name: MCP_ALLOWED_HOSTS, value: "proxmox-approval-mcp.mcp.svc.cluster.local:8443"}
             - {name: MCP_CODE_MODE, value: "false"}
             - {name: MCP_TOOL_ALLOWLIST, value: "get_cluster_status"}
           ports:
@@ -140,6 +141,23 @@ spec:
             - {name: venv, mountPath: /opt/mcp, readOnly: true}
             - {name: ca, mountPath: /etc/proxmox-ca, readOnly: true}
             - {name: tmp, mountPath: /tmp}
+        - name: tls
+          image: docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          command: [nginx, -c, /tls/nginx.conf, -g, "daemon off;"]
+          ports: [{name: https, containerPort: 8443}]
+          readinessProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: tls-tmp, mountPath: /tmp}
       volumes:
         - name: package
           configMap: {name: proxmox-mcp-package}
@@ -152,6 +170,15 @@ spec:
             secretName: proxmox-mcp-secrets
             items:
               - {key: PVE_CA_CERT, path: ca.crt}
+        - name: tls
+          projected:
+            sources:
+              - secret: {name: proxmox-approval-mcp-tls}
+              - configMap:
+                  name: proxmox-approval-tls
+                  items: [{key: nginx.conf, path: nginx.conf}]
+        - name: tls-tmp
+          emptyDir: {sizeLimit: 1Mi}
 ---
 apiVersion: v1
 kind: Service
@@ -160,4 +187,43 @@ metadata:
 spec:
   selector: {app.kubernetes.io/name: proxmox-approval-mcp}
   ports:
-    - {name: http, port: 8000, targetPort: http}
+    - {name: https, port: 8443, targetPort: https}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: proxmox-approval
+spec:
+  ca: {secretName: proxmox-approval-ca}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: proxmox-approval-mcp
+spec:
+  secretName: proxmox-approval-mcp-tls
+  dnsNames: [proxmox-approval-mcp.mcp.svc.cluster.local]
+  issuerRef: {kind: Issuer, name: proxmox-approval}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [digital signature, server auth]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: proxmox-approval-tls
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log stderr warn;
+    events { worker_connections 256; }
+    stream {
+        server {
+            listen 8443 ssl;
+            ssl_certificate /tls/tls.crt;
+            ssl_certificate_key /tls/tls.key;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            proxy_pass 127.0.0.1:8000;
+            proxy_timeout 120s;
+        }
+    }

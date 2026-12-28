@@ -6,6 +6,8 @@
 
 An isolated Open Connector client uses its own Runtime credential to reach `https://approval.homelab0.org/proxmox/mcp` through internal Envoy. Only the Gate can reach the pilot MCP listener, and only the Gate can reach the Integration API. The pilot listener uses the existing Proxmox backend account, its own transport secret and a one-tool allowlist. The ordinary relay cannot select it.
 
+Envoy verifies the Gate with a BackendTLSPolicy. The Gate verifies the API and MCP DNS names over HTTPS. Each Service targets a TLS proxy on 8443 that forwards to loopback. cert-manager renews the leaf certificates. Check reloader rollouts after renewals. Rotate the dedicated MCP signing root before December 2028 by staging the new public CA alongside the old one in the Gate trust mount, rotating the SOPS-encrypted issuer key pair and reissuing the leaf. Confirm discovery before removing old trust. Never copy the signing key to the Gate.
+
 The encrypted homelab Policy registers `proxmox-pilot` under `mcp-gate` at Runtime revision 2. Only the represented operator with a current Reviewer role can decide `proxmox.get_cluster_status`. Each approval covers one exact read. Requests expire after one hour. A grant lasts at most 15 minutes. There is no Discord vote, reusable access or write rule for the pilot.
 
 1. Check Flux readiness for `proxmox-mcp`, `open-approval-infra` and `open-approval`. Confirm the new Policy was accepted. Missing bearer authentication on the pilot path should return 401.

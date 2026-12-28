@@ -68,3 +68,96 @@ spec:
                 value:
                   requests: {cpu: 25m, memory: 64Mi}
                   limits: {memory: 256Mi}
+          # Bearer traffic crosses the pod network only through TLS listeners.
+          - target:
+              kind: Service
+              name: oa-approval-(api|gate)
+            patch: |
+              - op: replace
+                path: /spec/ports
+                value: [{name: https, port: 8443, targetPort: https}]
+          - target:
+              kind: Deployment
+              name: oa-approval(-gate)?
+            patch: |
+              - op: add
+                path: /spec/template/spec/containers/-
+                value:
+                  name: tls
+                  image: docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+                  command: [nginx, -c, /tls/nginx.conf, -g, "daemon off;"]
+                  ports: [{name: https, containerPort: 8443}]
+                  readinessProbe:
+                    tcpSocket: {port: https}
+                    periodSeconds: 5
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities: {drop: [ALL]}
+                  resources:
+                    requests: {cpu: 10m, memory: 16Mi}
+                    limits: {memory: 64Mi}
+                  volumeMounts:
+                    - {name: tls, mountPath: /tls, readOnly: true}
+                    - {name: tls-tmp, mountPath: /tmp}
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value:
+                  name: tls-tmp
+                  emptyDir: {sizeLimit: 1Mi}
+          - target:
+              kind: Deployment
+              name: oa-approval
+            patch: |
+              - op: add
+                path: /metadata/annotations
+                value:
+                  configmap.reloader.stakater.com/reload: approval-tls
+                  secret.reloader.stakater.com/reload: "oa-approval-api-tls"
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value:
+                  name: tls
+                  projected:
+                    sources:
+                      - secret: {name: oa-approval-api-tls}
+                      - configMap:
+                          name: approval-tls
+                          items: [{key: api.conf, path: nginx.conf}]
+          - target:
+              kind: Deployment
+              name: oa-approval-gate
+            patch: |
+              - op: add
+                path: /metadata/annotations
+                value:
+                  configmap.reloader.stakater.com/reload: approval-tls
+                  secret.reloader.stakater.com/reload: "oa-approval-gate-tls,oa-approval-api-tls,open-approval-gate"
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value:
+                  name: tls
+                  projected:
+                    sources:
+                      - secret: {name: oa-approval-gate-tls}
+                      - configMap:
+                          name: approval-tls
+                          items: [{key: gate.conf, path: nginx.conf}]
+              - op: add
+                path: /spec/template/spec/volumes/-
+                value:
+                  name: trust
+                  projected:
+                    sources:
+                      - secret:
+                          name: oa-approval-api-tls
+                          items: [{key: ca.crt, path: api-ca.crt}]
+                      - secret:
+                          name: open-approval-gate
+                          items: [{key: proxmox-ca.crt, path: proxmox-ca.crt}]
+              - op: add
+                path: /spec/template/spec/containers/0/volumeMounts/-
+                value: {name: trust, mountPath: /trust, readOnly: true}
+              - op: add
+                path: /spec/template/spec/containers/0/env
+                value: [{name: SSL_CERT_DIR, value: /trust}]

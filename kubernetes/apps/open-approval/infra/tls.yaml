@@ -1,0 +1,84 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: approval-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: approval-internal-ca
+spec:
+  secretName: approval-internal-ca
+  commonName: Open Approval internal CA
+  isCA: true
+  duration: 43800h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Never}
+  issuerRef: {kind: Issuer, name: approval-bootstrap}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: approval-internal
+spec:
+  ca: {secretName: approval-internal-ca}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: oa-approval-api
+spec:
+  secretName: oa-approval-api-tls
+  dnsNames: [oa-approval-api.open-approval.svc.cluster.local]
+  issuerRef: {kind: Issuer, name: approval-internal}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [digital signature, server auth]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: oa-approval-gate
+spec:
+  secretName: oa-approval-gate-tls
+  dnsNames: [oa-approval-gate.open-approval.svc.cluster.local]
+  issuerRef: {kind: Issuer, name: approval-internal}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [digital signature, server auth]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: approval-tls
+data:
+  api.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log stderr warn;
+    events { worker_connections 256; }
+    stream {
+        server {
+            listen 8443 ssl;
+            ssl_certificate /tls/tls.crt;
+            ssl_certificate_key /tls/tls.key;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            proxy_pass 127.0.0.1:8081;
+            proxy_timeout 120s;
+        }
+    }
+  gate.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log stderr warn;
+    events { worker_connections 256; }
+    stream {
+        server {
+            listen 8443 ssl;
+            ssl_certificate /tls/tls.crt;
+            ssl_certificate_key /tls/tls.key;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            proxy_pass 127.0.0.1:8090;
+            proxy_timeout 120s;
+        }
+    }

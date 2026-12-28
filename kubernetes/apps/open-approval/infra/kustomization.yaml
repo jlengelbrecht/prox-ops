@@ -9,3 +9,4 @@ resources:
   - gate.sops.yaml
   - networkpolicy.yaml
   - cluster.yaml
+  - tls.yaml
