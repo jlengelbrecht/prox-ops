@@ -1,0 +1,13 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: hindsight-rehearsal
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: hindsight-rehearsal
+  ingressDeny:
+    - fromEntities: [all]
+  egressDeny:
+    - toEntities: [all]

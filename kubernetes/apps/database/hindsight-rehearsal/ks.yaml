@@ -1,0 +1,32 @@
+---
+# The deny-all policy goes first, so the pod never runs without it.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: hindsight-rehearsal-isolation
+  namespace: flux-system
+spec:
+  interval: 1h
+  targetNamespace: database
+  path: ./kubernetes/apps/database/hindsight-rehearsal/isolation
+  wait: true
+  prune: true
+  timeout: 5m
+  sourceRef: {kind: GitRepository, name: flux-system, namespace: flux-system}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: hindsight-rehearsal
+  namespace: flux-system
+spec:
+  interval: 1h
+  targetNamespace: database
+  path: ./kubernetes/apps/database/hindsight-rehearsal/app
+  dependsOn:
+    - {name: hindsight-rehearsal-isolation, namespace: database}
+  wait: false
+  prune: true
+  deletionPolicy: WaitForTermination
+  timeout: 10m
+  sourceRef: {kind: GitRepository, name: flux-system, namespace: flux-system}
