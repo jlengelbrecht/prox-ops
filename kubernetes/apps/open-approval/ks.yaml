@@ -19,6 +19,10 @@ spec:
   prune: true
   wait: true
   healthCheckExprs:
+    - apiVersion: snapshot.storage.k8s.io/v1
+      kind: VolumeSnapshot
+      current: has(status.readyToUse) && status.readyToUse == true
+      failed: has(status.error) && has(status.error.message)
     - apiVersion: postgresql.cnpg.io/v1
       kind: Cluster
       current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
