@@ -1,4 +1,4 @@
-"""Security invariants for the dedicated browser-test identity and Paperclip grant."""
+"""Security invariants for the dedicated browser-test identity."""
 
 import copy
 import pathlib
@@ -11,12 +11,11 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 AUTHENTIK = ROOT / "kubernetes/apps/security/authentik/app"
-PAPERCLIP = ROOT / "kubernetes/apps/ai/paperclip/app"
 # Frozen from the thirteen-application live inventory in LIVE-FLOW-APP-AUDIT,
 # plus applications added since then.
 LIVE_APP_SLUGS = frozenset({
     "book-stack", "glycemicgpt", "grafana", "hermes", "hindsight",
-    "light-rag", "lite-llm", "n8n", "obsidian", "open-webui", "paperclip",
+    "light-rag", "lite-llm", "n8n", "obsidian", "open-webui",
     "wizarr",
 })
 
@@ -61,13 +60,13 @@ class Groups:
 
 
 def candidate(username="ai-browser-test", active=True, admin=False,
-              identity=True, paperclip=True, pk=1, malformed_groups=False,
+              identity=True, granted=True, pk=1, malformed_groups=False,
               marker=True, malformed_marker=False, path="agents/browser-test/ai-browser-test"):
     names = set()
     if identity:
         names.add("ai-browser-test-identity")
-    if paperclip:
-        names.add("ai-browser-test-paperclip")
+    if granted:
+        names.add("ai-browser-test-nyctr")
     return types.SimpleNamespace(pk=pk, username=username, path=path, is_active=active,
                                  is_superuser=admin,
                                  groups=None if malformed_groups else Groups(names),
@@ -87,7 +86,7 @@ def anchored_expression(value):
     return parts[0] % 1
 
 
-def check_security(config, external_secret, helm, route, policy):
+def check_security(config, external_secret, helm):
     """Return violated invariants; kept callable for negative-control tests."""
     problems = []
 
@@ -119,7 +118,6 @@ def check_security(config, external_secret, helm, route, policy):
 
     user = entry(apps, "authentik_core.user", "user-ai-browser-test")
     identity = entry(apps, "authentik_core.group", "group-ai-browser-test-identity")
-    group = entry(apps, "authentik_core.group", "group-ai-browser-test-paperclip")
     flow = entry(apps, "authentik_flows.flow", "flow-ai-browser-test")
     identify = entry(apps, "authentik_stages_identification.identificationstage", "stage-ai-browser-test-identification")
     deny = entry(apps, "authentik_stages_deny.denystage", "stage-ai-browser-test-deny")
@@ -129,9 +127,6 @@ def check_security(config, external_secret, helm, route, policy):
     source_guard = entry(apps, "authentik_policies_expression.expressionpolicy", "policy-ai-browser-test-source-login")
     exclusion = entry(apps, "authentik_policies_expression.expressionpolicy", "policy-deny-ungranted-ai-browser-test")
     login = entry(apps, "authentik_stages_user_login.userloginstage", "stage-ai-browser-test-login")
-    paperclip = entry(apps, "authentik_core.application", "app-paperclip")
-    admin_grant = entry(apps, "authentik_policies.policybinding", "binding-paperclip-admins")
-    agent_grant = entry(apps, "authentik_policies.policybinding", "binding-paperclip-ai-browser-test")
 
     require(user.get("state") == "created" and user.get("identifiers") == {"path": "agents/browser-test/ai-browser-test"}, "account must be create-only and retain its lookup across a username rename")
     ua = user.get("attrs", {})
@@ -145,9 +140,6 @@ def check_security(config, external_secret, helm, route, policy):
     require(identity.get("state") == "created" and identity.get("identifiers") == {"name": "ai-browser-test-identity"}, "identity group must be create-only and independent of username updates")
     require(ia.get("is_superuser") is False and ia.get("parents") == [] and ia.get("roles") == [], "identity group must not grant administrator permissions")
     require(ia.get("users") == [reference("KeyOf", "user-ai-browser-test")], "identity group must initially contain only the dedicated account")
-    ga = group.get("attrs", {})
-    require(ga.get("is_superuser") is False and ga.get("parents") == [] and ga.get("roles") == [], "agent group must not inherit administrator permissions")
-    require(ga.get("users") == [reference("KeyOf", "user-ai-browser-test")], "agent group must contain only the dedicated account")
     require(apps.index(user) < apps.index(exclusion), "account must exist before its database ID is formatted into a policy")
     require(flow.get("attrs", {}).get("authentication") == "require_unauthenticated", "agent flow must start from a fresh unauthenticated context")
     require(identify.get("attrs", {}).get("user_fields") == ["username"] and identify.get("attrs", {}).get("sources") == [], "agent identification must use only a local username")
@@ -173,7 +165,7 @@ def check_security(config, external_secret, helm, route, policy):
         for user_case, expected in [
             (candidate(), False), (candidate(username="other-user"), True),
             (candidate(active=False), True), (candidate(admin=True), True),
-            (candidate(identity=False), True), (candidate(paperclip=False), False),
+            (candidate(identity=False), True), (candidate(granted=False), False),
             (None, True),
         ]:
             request = types.SimpleNamespace(context={"flow_plan": types.SimpleNamespace(context={"pending_user": user_case})})
@@ -213,7 +205,7 @@ def check_security(config, external_secret, helm, route, policy):
     try:
         namespace = {}
         exec("def evaluate(request):\n" + textwrap.indent(anchored_expression(source_guard["attrs"]["expression"]), "    "), namespace)
-        for user_case, expected in [(candidate(), False), (candidate(paperclip=False), False), (candidate(username="renamed", identity=False, paperclip=False, marker=False), False), (candidate(username="renamed", identity=False, paperclip=False, malformed_groups=True, malformed_marker=True), False), (candidate(username="renamed", identity=False, paperclip=False, pk=2), False), (candidate(username="human", identity=False, paperclip=False, pk=2, marker=False), True), (None, False)]:
+        for user_case, expected in [(candidate(), False), (candidate(granted=False), False), (candidate(username="renamed", identity=False, granted=False, marker=False), False), (candidate(username="renamed", identity=False, granted=False, malformed_groups=True, malformed_marker=True), False), (candidate(username="renamed", identity=False, granted=False, pk=2), False), (candidate(username="human", identity=False, granted=False, pk=2, marker=False), True), (None, False)]:
             request = types.SimpleNamespace(context={"flow_plan": types.SimpleNamespace(context={"pending_user": user_case})})
             require(namespace["evaluate"](request) is expected, "alternate login admits the agent or blocks an ordinary human")
         require(namespace["evaluate"](types.SimpleNamespace(context={})) is False, "missing flow context must deny alternate login")
@@ -222,10 +214,6 @@ def check_security(config, external_secret, helm, route, policy):
     la = login.get("attrs", {})
     require(la.get("session_duration") == "seconds=0" and la.get("remember_me_offset") == "seconds=0" and la.get("remember_device") == "seconds=0" and la.get("terminate_other_sessions") is True, "agent session must be browser-scoped without remembered-device bypass")
 
-    require(paperclip.get("attrs", {}).get("policy_engine_mode") == "any", "Paperclip grants must be ORed")
-    require(admin_grant.get("attrs", {}).get("group") == reference("Find", ["authentik_core.group", ["name", "authentik Admins"]]), "existing owner Paperclip grant must remain")
-    require(agent_grant.get("attrs", {}).get("group") == reference("KeyOf", "group-ai-browser-test-paperclip") and agent_grant.get("attrs", {}).get("enabled") is True, "Paperclip requires explicit agent group binding")
-    require(agent_grant.get("identifiers", {}).get("order") != admin_grant.get("identifiers", {}).get("order"), "Paperclip grants require distinct orders")
     # No binding means allow everyone; with `any`, a permissive binding can
     # override a deny. All ungranted apps therefore need the exclusion and
     # `all`, including apps that already have an admin-only binding.
@@ -239,12 +227,12 @@ def check_security(config, external_secret, helm, route, policy):
         exec("def evaluate(request):\n" + textwrap.indent(expression, "    "), namespace)
         for user_case, expected in [
             (candidate(), False),
-            (candidate(username="renamed-agent", identity=False, paperclip=False, marker=False), False),
-            (candidate(username="renamed-agent", identity=False, paperclip=False, malformed_groups=True, malformed_marker=True), False),
-            (candidate(username="renamed-agent", identity=False, paperclip=False, pk=2, malformed_groups=True), False),
-            (candidate(paperclip=False), False),
-            (candidate(username="human", identity=False, paperclip=False, pk=2, marker=False), True),
-            (candidate(username="admin", identity=False, paperclip=False, pk=2, marker=False), True),
+            (candidate(username="renamed-agent", identity=False, granted=False, marker=False), False),
+            (candidate(username="renamed-agent", identity=False, granted=False, malformed_groups=True, malformed_marker=True), False),
+            (candidate(username="renamed-agent", identity=False, granted=False, pk=2, malformed_groups=True), False),
+            (candidate(granted=False), False),
+            (candidate(username="human", identity=False, granted=False, pk=2, marker=False), True),
+            (candidate(username="admin", identity=False, granted=False, pk=2, marker=False), True),
         ]:
             try:
                 result = namespace["evaluate"](types.SimpleNamespace(user=user_case))
@@ -260,16 +248,11 @@ def check_security(config, external_secret, helm, route, policy):
     for slug, app in active_apps.items():
         app_bindings = [e for e in apps if e.get("model") == "authentik_policies.policybinding" and e.get("identifiers", {}).get("target") == reference("Find", ["authentik_core.application", ["slug", slug]])]
         exclusions = [e for e in app_bindings if e.get("attrs", {}).get("policy") == reference("KeyOf", "policy-deny-ungranted-ai-browser-test") and e.get("attrs", {}).get("enabled") is True]
-        if slug == "paperclip":
-            require(not exclusions, "Paperclip must use its explicit group grants")
-        else:
-            require(app.get("attrs", {}).get("policy_engine_mode") == "all", f"{slug} must require every binding to pass")
-            require(len(exclusions) == 1, f"{slug} must exclude the agent even with another allow binding")
-            if slug == "light-rag" and exclusions:
-                require(exclusions[0].get("conditions") == [reference("Find", ["authentik_core.application", ["slug", "light-rag"]])], "LightRAG binding must skip when the application is absent")
+        require(app.get("attrs", {}).get("policy_engine_mode") == "all", f"{slug} must require every binding to pass")
+        require(len(exclusions) == 1, f"{slug} must exclude the agent even with another allow binding")
+        if slug == "light-rag" and exclusions:
+            require(exclusions[0].get("conditions") == [reference("Find", ["authentik_core.application", ["slug", "light-rag"]])], "LightRAG binding must skip when the application is absent")
     for e in apps:
-        if e.get("model") == "authentik_policies.policybinding" and e.get("id") != "binding-paperclip-ai-browser-test":
-            require(e.get("attrs", {}).get("group") != reference("KeyOf", "group-ai-browser-test-paperclip"), "agent group must not reach another app")
         if e.get("model") == "authentik_policies.policybinding":
             require(e.get("attrs", {}).get("group") != reference("KeyOf", "group-ai-browser-test-identity"), "identity classification group must never grant application access")
     require(all(e.get("model") != "authentik_core.application" or e.get("id") != "app-admin" for e in apps), "no agent admin application")
@@ -284,9 +267,6 @@ def check_security(config, external_secret, helm, route, policy):
     require(data.get("AUTHENTIK_AI_BROWSER_TEST_INITIAL_PASSWORD") == {"key": "authentik", "property": "ai-browser-test-initial-password"}, "initial password must come from existing Automation vault item")
     env = {e.get("name"): e.get("valueFrom", {}).get("secretKeyRef") for e in helm["spec"]["values"]["global"]["env"]}
     require(env.get("AUTHENTIK_AI_BROWSER_TEST_INITIAL_PASSWORD") == {"name": "authentik-secret", "key": "AUTHENTIK_AI_BROWSER_TEST_INITIAL_PASSWORD"}, "password environment must reference Kubernetes Secret")
-    require(policy["spec"]["targetRefs"] == [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": "paperclip"}], "forward auth must target only Paperclip UI route")
-    routes = {d["metadata"]["name"]: d for d in yaml.safe_load_all(route) if isinstance(d, dict) and d.get("kind") == "HTTPRoute"}
-    require({"paperclip", "paperclip-api", "paperclip-outpost"}.issubset(routes), "Paperclip UI, API and outpost routes must remain separate")
     return problems
 
 
@@ -296,11 +276,9 @@ class AgentBrowserSSOTests(unittest.TestCase):
         cls.config = yaml.safe_load((AUTHENTIK / "configmap-blueprints.yaml").read_text())
         cls.external_secret = yaml.safe_load((AUTHENTIK / "externalsecret.yaml").read_text())
         cls.helm = yaml.safe_load((AUTHENTIK / "helmrelease.yaml").read_text())
-        cls.route = (PAPERCLIP / "httproute.yaml").read_text()
-        cls.policy = yaml.safe_load((PAPERCLIP / "securitypolicy.yaml").read_text())
 
     def check(self, config=None, external_secret=None, helm=None):
-        return check_security(config or self.config, external_secret or self.external_secret, helm or self.helm, self.route, self.policy)
+        return check_security(config or self.config, external_secret or self.external_secret, helm or self.helm)
 
     def assert_mutations_detected(self, cases, key="applications.yaml"):
         for old, new in cases:
@@ -341,10 +319,9 @@ class AgentBrowserSSOTests(unittest.TestCase):
             ("path: agents/browser-test/ai-browser-test", "username: ai-browser-test"),
         ])
 
-    def test_admin_grant_or_missing_paperclip_grant_is_rejected(self):
+    def test_admin_grant_is_rejected(self):
         self.assert_mutations_detected([
             ("is_superuser: false", "is_superuser: true"),
-            ("group: !KeyOf group-ai-browser-test-paperclip", 'group: !Find [authentik_core.group, [name, "authentik Admins"]]'),
         ])
 
     def test_direct_password_and_totp_bypass_is_rejected(self):
@@ -359,18 +336,19 @@ class AgentBrowserSSOTests(unittest.TestCase):
         self.assert_mutations_detected([
             ('return not (\n              user.pk == %s', 'return not (\n              False'),
             ("name: Open WebUI\n      slug: open-webui\n      group: AI\n      policy_engine_mode: all", "name: Open WebUI\n      slug: open-webui\n      group: AI\n      policy_engine_mode: any"),
-            ("target: !Find [authentik_core.application, [slug, open-webui]], order: 90", "target: !Find [authentik_core.application, [slug, paperclip]], order: 90"),
+            ("target: !Find [authentik_core.application, [slug, open-webui]], order: 90", "target: !Find [authentik_core.application, [slug, hermes]], order: 90"),
             ("name: Hermes\n      slug: hermes\n      group: AI\n      policy_engine_mode: all", "name: Hermes\n      slug: hermes\n      group: AI\n      policy_engine_mode: any"),
         ])
 
     def test_identity_group_cannot_become_an_application_grant(self):
-        original = "group: !KeyOf group-ai-browser-test-paperclip"
+        original = 'group: !Find [authentik_core.group, [name, "authentik Admins"]]'
         mutated = copy.deepcopy(self.config)
         self.assertIn(original, mutated["data"]["applications.yaml"])
         mutated["data"]["applications.yaml"] = mutated["data"]["applications.yaml"].replace(
             original, "group: !KeyOf group-ai-browser-test-identity", 1
         )
-        self.assertTrue(self.check(config=mutated))
+        self.assertIn("identity classification group must never grant application access",
+                      self.check(config=mutated))
 
     def test_account_marker_fallback_is_required_in_all_session_policies(self):
         text = self.config["data"]["applications.yaml"]
@@ -403,7 +381,7 @@ class AgentBrowserSSOTests(unittest.TestCase):
         self.assert_mutations_detected([
             ("identifiers: {slug: light-rag}", "identifiers: {slug: light-rag-copy}"),
             ("identifiers: {slug: light-rag}\n    attrs:\n      policy_engine_mode: all", "identifiers: {slug: light-rag}\n    attrs:\n      policy_engine_mode: any"),
-            ("target: !Find [authentik_core.application, [slug, light-rag]], order: 90", "target: !Find [authentik_core.application, [slug, paperclip]], order: 90"),
+            ("target: !Find [authentik_core.application, [slug, light-rag]], order: 90", "target: !Find [authentik_core.application, [slug, hermes]], order: 90"),
             ("[slug, bookstack-authentication]], stage: !Find [authentik_stages_user_login.userloginstage, [name, bookstack-user-login]], order: 10", "[slug, bookstack-authentication]], stage: !Find [authentik_stages_user_login.userloginstage, [name, bookstack-user-login]], order: 11"),
             ("[slug, glycemicgpt-authentication-flow]], stage: !Find [authentik_stages_user_login.userloginstage, [name, default-authentication-login]], order: 30", "[slug, glycemicgpt-authentication-flow]], stage: !Find [authentik_stages_user_login.userloginstage, [name, default-authentication-login]], order: 31"),
             ("target: !KeyOf binding-ai-browser-test-glycemicgpt-login, order: 0", "target: !KeyOf binding-ai-browser-test-bookstack-login, order: 0"),

@@ -31,7 +31,6 @@ def violations(config):
     require(account.get('state') == 'present', 'memberships must reconcile on existing accounts')
     require(account['attrs'] == {'groups': [
         reference('Find', ['authentik_core.group', ['name', 'ai-browser-test-identity']]),
-        reference('Find', ['authentik_core.group', ['name', 'ai-browser-test-paperclip']]),
         reference('KeyOf', 'group-ai-browser-test-nyctr'),
         reference('KeyOf', 'group-nyctr-admins'),
         reference('KeyOf', 'group-nyctr-members'),
@@ -67,7 +66,7 @@ class NyctrBrowserSSOTests(unittest.TestCase):
             ('policy_engine_mode: any', 'policy_engine_mode: all'),
             ('group: !KeyOf group-ai-browser-test-nyctr', 'group: !Find [authentik_core.group, [name, "authentik Admins"]]'),
             ('- !KeyOf group-nyctr-members', '- !KeyOf group-nyctr-admins'),
-            ('- !Find [authentik_core.group, [name, ai-browser-test-paperclip]]', '- !KeyOf group-nyctr-admins'),
+            ('- !Find [authentik_core.group, [name, ai-browser-test-identity]]', '- !KeyOf group-nyctr-admins'),
             ('state: present', 'state: created'),
             ('state: absent', 'state: present'),
             ('required: true', 'required: false'),

@@ -1,6 +1,5 @@
 ---
-# Authentik forward auth (Envoy ext_authz) for the obsidian route, same shape
-# as paperclip/app/securitypolicy.yaml. That route carries every path of the
+# Authentik forward auth (Envoy ext_authz) for the obsidian route. That route carries every path of the
 # web client, including the streaming WebSocket upgrade, so there is no
 # ungated way into the desktop. obsidian-outpost is deliberately not targeted
 # (httproute.yaml).

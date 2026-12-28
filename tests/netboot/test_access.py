@@ -250,10 +250,9 @@ def check(f):
                                                'authentik_core.application',
                                                'authentik_policies.policybinding'},
                         f'unexpected netboot reference in {key}: {entry.get("model")}')
-    for binding_id in ('binding-obsidian-admins', 'binding-paperclip-admins'):
-        existing = [e for e in apps if e.get('id') == binding_id]
-        require(len(existing) == 1 and existing[0].get('attrs') == {'group': ADMINS, 'enabled': True},
-                f'{binding_id} must remain unchanged')
+    existing = [e for e in apps if e.get('id') == 'binding-obsidian-admins']
+    require(len(existing) == 1 and existing[0].get('attrs') == {'group': ADMINS, 'enabled': True},
+            'binding-obsidian-admins must remain unchanged')
 
     # Assets: a separate retained volume that survives restarts and app removal.
     claims = {c['metadata']['name']: c for c in by_kind.get('PersistentVolumeClaim', [])}
