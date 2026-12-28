@@ -36,6 +36,8 @@ Before considering any switch to Policy roles, review every allow rule and refer
 
 For the empty workload configuration, edit the current encrypted Policy with SOPS. [Switch the role source](https://github.com/homelab-0/open-approval/blob/v0.2.0/docs/deployment.md#use-identity-provider-roles) to `policy` and set only `admins` and `groups.reviewers` to currently enrolled, authorized people. Preserve every other field including `runtimes` and `runtime_revision`. Deploy through GitOps, check the reload and verify access with a fresh sign-in.
 
+While `role_source: policy` is active, Authentik group edits have no effect on Open Approval roles. Remove Admin and Reviewer assignments from `admins` and `groups.reviewers` in the encrypted Policy and verify the reload. To return to OIDC, confirm the intended group memberships first, remove both static lists in the same edit that restores `role_source: oidc`, and verify with a fresh sign-in.
+
 ## Operate
 
 - Flux verified the retained `approval-db-pre-oidc-roles` VolumeSnapshot of the primary before migration 16. Its manifest was removed with prune protection. Keep it for recovery until the upgrade is accepted and durable backups are proven. Restore only into an isolated environment and invalidate restored sessions before serving traffic.
