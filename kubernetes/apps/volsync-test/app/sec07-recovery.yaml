@@ -1,0 +1,65 @@
+# Temporary synthetic SEC-07 recovery drill. No application or raw download mounts.
+# Unmount the test pods and remove fixtures before reverting. Retain the empty NFS drive.
+# The NFS size is nominal. Only the two temporary decision claims are provisioned.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec04-library
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec04-library
+    namespace: volsync-test
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-6, k8s-work-10]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04library
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec04-library
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec04-library
+  resources:
+    requests:
+      storage: 512Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-ledger
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteOncePod]
+  storageClassName: ceph-block
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-witness
+  namespace: volsync-test
+spec:
+  accessModes: [ReadWriteOncePod]
+  storageClassName: ceph-block
+  resources:
+    requests:
+      storage: 1Gi
