@@ -3,7 +3,8 @@
 # through authentik (groups openbao-admins / openbao-readers), the
 # Kubernetes auth method, the snapshot job's role, the database engine with the
 # Zabbix login, the Kubernetes secrets engine for the merge gate, KV and a
-# login for Warpgate's secret backend, and agent PAM (scripts/pam): the agent
+# login for Warpgate's secret backend, the root CA for SPIRE at pki-spire/ with
+# the SPIRE server's login, and agent PAM (scripts/pam): the agent
 # login on jwt/, the approver login on pam-oidc/, the audit tune and rate limit
 # on kv/pam, and the throwaway secret kv/pam/live/poc-canary. Safe to run
 # again: every step is an upsert. Only the first run writes the Zabbix static role, and that rotates
@@ -48,7 +49,7 @@ DB_URL="postgresql://$DB_LOGIN@postgres-rw.database.svc:5432/postgres?sslmode=re
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 POLICY_DIR=$REPO_DIR/kubernetes/apps/openbao/openbao/config
 POLICIES=(openbao-admin openbao-reader openbao-snapshot openbao-zabbix-db openbao-gate openbao-warpgate openbao-warpgate-tokens
-  pam-agent pam-sync pam-approver)
+  openbao-spire pam-agent pam-sync pam-approver)
 AUTHENTIK=https://authentik.homelab0.org
 DISCOVERY_URL=$AUTHENTIK/application/o/openbao/
 # The harness tokens warpgate-kube-exec already gets: client_credentials on this
@@ -199,6 +200,8 @@ bao_list() { # <path> <file>: an empty list is exit 2 with {}, anything else sto
   local status=0
   bao list -format=json "$1" >"$2" 2>"$work/list-error" || status=$?
   if [[ $status != 0 ]]; then
+    # kubectl exec reports the exit code on stderr; that line isn't an error of its own.
+    sed -i '/^command terminated with exit code 2$/d' "$work/list-error"
     [[ $status == 2 && $(<"$2") == "{}" && ! -s "$work/list-error" ]] || die "could not list $1"
     echo '[]' >"$2"
   fi
@@ -437,6 +440,40 @@ if ! bao read -format=json kv/metadata/pam/live/poc-canary >/dev/null 2>&1; then
   bao_write_json kv/data/pam/live/poc-canary "$work/canary.json" || die "could not create kv/pam/live/poc-canary"
 fi
 
+# --- SPIRE root CA ----------------------------------------------------------
+# The root every SPIRE identity in homelab0.org chains to. Its key is generated
+# here and never leaves OpenBao except inside Raft snapshots. Replacing it
+# means restarting every workload that has an identity, so it is created once
+# and a later run leaves it alone.
+case $(mount_type secrets pki-spire/) in
+  "")
+    log "Enabling the PKI secrets engine at pki-spire/"
+    bao secrets enable -path=pki-spire -description="root CA for SPIRE (homelab0.org)" pki >/dev/null ;;
+  pki) ;;
+  *) die "pki-spire/ is mounted, but it is not a PKI secrets engine" ;;
+esac
+bao_list pki-spire/issuers "$work/spire-issuers.json"
+if [[ $(jq length "$work/spire-issuers.json") == 0 ]]; then
+  log "Generating the SPIRE root CA (10 years)"
+  # The mount's limit applies to the root too, so raise it for this one call.
+  jq -n '{max_lease_ttl: "87600h"}' >"$work/spire-tune.json"
+  bao_write_json sys/mounts/pki-spire/tune "$work/spire-tune.json"
+  jq -n '{
+      common_name: "homelab0.org SPIRE root",
+      organization: "homelab0",
+      country: "US",
+      issuer_name: "spire-root",
+      key_type: "ec",
+      key_bits: 384,
+      ttl: "87600h"}' >"$work/spire-root.json"
+  bao_write_json pki-spire/root/generate/internal "$work/spire-root.json"
+else
+  log "The SPIRE root CA exists; leaving it alone"
+fi
+# On every run, in case an earlier one stopped with the limit still raised.
+log "Capping what pki-spire/ signs at 7 days"
+jq -n '{default_lease_ttl: "168h", max_lease_ttl: "168h"}' >"$work/spire-tune.json"
+bao_write_json sys/mounts/pki-spire/tune "$work/spire-tune.json"
 
 # --- Kubernetes auth --------------------------------------------------------
 # Roles are added with the workloads that use them. OpenBao reviews tokens
@@ -514,6 +551,20 @@ jq -n '{
     token_max_ttl: "10m",
     token_no_default_policy: true}' >"$work/warpgate-tokens-role.json"
 bao_write_json auth/kubernetes/role/warpgate-tokens "$work/warpgate-tokens-role.json"
+
+# The SPIRE server: its service account only. A batch token can't be renewed,
+# so SPIRE logs in again each time it needs a new CA, every few days.
+log "Writing the Kubernetes auth role spire-server"
+jq -n '{
+    bound_service_account_names: ["spire-server"],
+    bound_service_account_namespaces: ["spire-server"],
+    audience: "openbao",
+    token_type: "batch",
+    token_policies: ["openbao-spire"],
+    token_ttl: "10m",
+    token_max_ttl: "10m",
+    token_no_default_policy: true}' >"$work/spire-role.json"
+bao_write_json auth/kubernetes/role/spire-server "$work/spire-role.json"
 
 
 # --- Kubernetes secrets engine ----------------------------------------------

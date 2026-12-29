@@ -12,6 +12,10 @@ import threading
 import time
 import unittest
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
 import lab
 
 KUBECTL = '''#!/bin/sh
@@ -28,7 +32,10 @@ case "$KUBECTL_FAIL" in
 esac
 while [ "$1" != "--" ]; do shift; done
 shift
-exec "$@"
+"$@"
+status=$?
+[ "$status" = 0 ] || echo "command terminated with exit code $status" >&2
+exit "$status"
 '''
 OP = '''#!/bin/sh
 printf '%s\\n' "$*" >> "$OP_LOG"
@@ -225,6 +232,59 @@ class FullRun(unittest.TestCase):
         self.assertEqual((after["id"], len(after["aliases"])), (before["id"], 1))
         self.assertEqual(self.bao.ok("GET", "identity/group/name/pam-approvers")["data"]["alias"]["id"], group["alias"]["id"])
         self.assertEqual(self.bao.ok("GET", "kv/metadata/pam/live/poc-canary")["data"]["current_version"], 1)
+
+    def spire_sign(self, token, **extra):
+        key = ec.generate_private_key(ec.SECP256R1())
+        csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([])).sign(key, hashes.SHA256())
+        # What SPIRE 1.16.1 sends.
+        body = {"common_name": "homelab0.org", "organization": "homelab0", "country": "US",
+                "uri_sans": "spiffe://homelab0.org", "ttl": "604800",
+                "csr": csr.public_bytes(serialization.Encoding.PEM).decode(), **extra}
+        return self.bao.api("POST", "pki-spire/root/sign-intermediate", token=token, body=body)
+
+    def spire_root(self):
+        issuers = self.bao.ok("LIST", "pki-spire/issuers")["data"]["keys"]
+        self.assertEqual(len(issuers), 1)
+        return issuers[0], x509.load_pem_x509_certificate(
+            self.bao.ok("GET", "pki-spire/cert/ca")["data"]["certificate"].encode())
+
+    def test_spire_can_only_get_a_seven_day_ca_signed(self):
+        self.run_configure()
+        root = self.spire_root()[1]
+        self.assertGreater((root.not_valid_after_utc - root.not_valid_before_utc).days, 3640)
+        token = self.bao.ok("POST", "auth/token/create", {
+            "policies": ["openbao-spire"], "no_default_policy": True, "type": "batch", "ttl": "10m"})["auth"]["client_token"]
+        for extra in ({}, {"ttl": "87600h"}):
+            status, reply = self.spire_sign(token, **extra)
+            self.assertEqual(status, 200, reply)
+            signed = x509.load_pem_x509_certificate(reply["data"]["certificate"].encode())
+            signed.verify_directly_issued_by(root)
+            self.assertLessEqual((signed.not_valid_after_utc - signed.not_valid_before_utc).total_seconds(), 7 * 86400 + 60)
+            names = signed.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            self.assertEqual(names.get_values_for_type(x509.UniformResourceIdentifier), ["spiffe://homelab0.org"])
+        # not_after ignores the mount's limit, so only the policy stops it.
+        late = {"ttl": "", "not_after": "2035-01-01T00:00:00Z"}
+        self.assertEqual(self.spire_sign(self.bao.root, **late)[0], 200)
+        self.assertEqual(self.spire_sign(token, **late)[0], 403)
+        self.assertEqual(self.spire_sign(token, use_csr_values=True)[0], 403)
+        for method, path in (("POST", "pki-spire/root/generate/internal"), ("DELETE", "pki-spire/root"),
+                             ("POST", "pki-spire/issuer/default/sign-intermediate"), ("LIST", "pki-spire/certs"),
+                             ("POST", "pki-spire/roles/any"), ("GET", "kv/data/pam/live/poc-canary"),
+                             ("GET", "sys/mounts"), ("POST", "auth/token/create")):
+            self.assertEqual(self.bao.api(method, path, token=token, body={} if method == "POST" else None)[0], 403, path)
+
+    def test_a_second_run_keeps_the_spire_root_and_restores_the_cap(self):
+        self.run_configure()
+        before = self.spire_root()
+        self.bao.ok("POST", "sys/mounts/pki-spire/tune", {"max_lease_ttl": "87600h"})
+        self.assertIn("==> The SPIRE root CA exists; leaving it alone", self.run_configure().stdout)
+        self.assertEqual(self.spire_root(), before)
+        self.assertEqual(self.bao.ok("GET", "sys/mounts/pki-spire/tune")["data"]["max_lease_ttl"], 604800)
+
+    def test_a_run_that_stopped_before_the_spire_root_is_finished_by_the_next(self):
+        self.bao.ok("POST", "sys/mounts/pki-spire", {"type": "pki"})
+        self.run_configure()
+        self.assertIn("SPIRE root", self.spire_root()[1].subject.rfc4514_string())
 
 
 class NoLivePreflight(unittest.TestCase):
