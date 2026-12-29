@@ -1,0 +1,116 @@
+# Temporary prebound synthetic test drives. Retain the empty exports.
+# Stop all test pods and verify empty exports before pruning.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-test-torrents
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-test-torrents
+    namespace: malware-scanning
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-2, k8s-work-6]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04torrents
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-test-torrents
+  namespace: malware-scanning
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-test-torrents
+  resources:
+    requests:
+      storage: 512Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-test-nzb
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-test-nzb
+    namespace: malware-scanning
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-3, k8s-work-6]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04nzb
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-test-nzb
+  namespace: malware-scanning
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-test-nzb
+  resources:
+    requests:
+      storage: 512Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-test-handoff
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-test-handoff
+    namespace: malware-scanning
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-6, k8s-work-10]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04handoff
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-test-handoff
+  namespace: malware-scanning
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-test-handoff
+  resources:
+    requests:
+      storage: 512Mi
