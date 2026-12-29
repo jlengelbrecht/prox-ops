@@ -1,6 +1,6 @@
 # SEC-07 · Persistent inspection pilot
 
-The existing ClamAV and YARA-X Deployments run a serial, filesystem-backed service for **synthetic data only**. No HTTP listener, new credentials, API grants, NAS mount or default producer. This is a screening service. It cannot publish, delete, stop a torrent or perform source quarantine.
+The existing ClamAV and YARA-X Deployments run a serial, filesystem-backed service for **synthetic data only**. No HTTP listener, new credentials, API grants or NAS mount. The [offline intake pilot](../intake/README.md) is the only standing inbox writer. Its client drops are empty by default. This is a screening service. It cannot publish, delete, stop a torrent or perform source quarantine.
 
 | Actor | Inbox | Antivirus receipts | Final reports | Other access |
 |---|---|---|---|---|

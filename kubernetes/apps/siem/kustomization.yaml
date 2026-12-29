@@ -12,3 +12,4 @@ resources:
   - clamav/ks.yaml
   - yara-x/ks.yaml
   - release/ks.yaml
+  - intake/ks.yaml
