@@ -34,7 +34,8 @@ def decode(raw, source, attempt):
     require(h["state"] == STATES[source] and h["category"] in CATEGORIES[source])
     require(type(h["count"]) is int and h["count"] == 1)
     require(type(h["size"]) is int and h["size"] == len(payload))
-    require(type(h["at"]) is int and 0 <= time.time() - h["at"] < 900)
+    now = int(time.time())
+    require(type(h["at"]) is int and now - 900 < h["at"] <= now)
     require(h["kind"] in ("mp4", "bin") and h["digest"] == sha(payload))
     return attempt + "-" + h["digest"] + "." + h["kind"], payload
 
@@ -77,9 +78,11 @@ def cycle(db):
             if ID.fullmatch(name):
                 require(name not in seen)
                 seen.add(name)
+                if db.execute("SELECT 1 FROM intake WHERE attempt=?", (name,)).fetchone():
+                    continue
                 if (ROOT / source / name).lstat().st_nlink == 1:
                     pending.append((source, name))
-    require(len(seen) <= 16)
+    require(len(pending) <= 16)
     existing = bounded(ROOT / "inbox")
     for job in existing:
         require(db.execute("SELECT 1 FROM intake WHERE attempt=? AND job=? AND outcome='submitted'",

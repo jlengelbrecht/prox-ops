@@ -139,6 +139,32 @@ class TestIntake(unittest.TestCase):
         self.assertEqual(self.cycle(), [])
         self.assertEqual(self.db.execute("SELECT outcome FROM intake").fetchone(), ("hold",))
 
+    def test_oversized_timestamp_is_terminal(self):
+        key = self.torrent()
+        path = self.root / "q" / key
+        header, data = path.read_bytes().split(b"\n", 1)
+        raw = json.dumps(json.loads(header) | {"at": 10**400}, sort_keys=True).encode()
+        path.write_bytes(raw + b"\n" + data)
+        self.sab()
+        self.assertEqual(len(self.cycle()), 1)
+        self.assertEqual(self.db.execute("SELECT outcome FROM intake WHERE attempt=?", (key,)).fetchone(),
+                         ("hold",))
+
+    def test_pending_limit_and_retained_envelopes(self):
+        for i in range(17):
+            key = sources.submit(self.root / "q", "q", "a"*32, str(i), "radarr", self.src, self.data)
+        with self.assertRaises(ValueError):
+            self.cycle()
+        self.assertFalse(list((self.root / "inbox").iterdir()))
+        (self.root / "q" / key).unlink()
+        batch = self.cycle()
+        self.assertEqual(len(batch), 16)
+        for p in batch:
+            p.unlink()
+        self.sab()
+        new, = self.cycle()
+        self.assertEqual(self.cycle(), [new])
+
     def test_invalid_fields(self):
         job = self.torrent()
         header, data = (self.root / "q" / job).read_bytes().split(b"\n", 1)
