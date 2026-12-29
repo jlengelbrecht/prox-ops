@@ -106,10 +106,12 @@ class Release(unittest.TestCase):
         self.assertFalse(self.out.exists())
         other = "b" * 32 + self.job[32:]
         (self.src.parent / other).write_bytes(self.data)
+        (self.src.parent / other).chmod(0o644)
         for v in ("requests", "reports", "av"):
             record = json.loads((a.ROOT / v / self.job).read_bytes())
             record["job"] = other
             (a.ROOT / v / other).write_text(json.dumps(record))
+            (a.ROOT / v / other).chmod(0o644)
         self.assertCountEqual(self.result(), [("retired", None), ("issued", None)])
         self.assertFalse(self.out.exists())
         self.assertTrue((self.out.parent / other).is_file())
