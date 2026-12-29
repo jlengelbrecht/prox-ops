@@ -34,12 +34,27 @@ volumes before changing anything.
    `drill.yaml` and run the drill with it.
 2. Suspend the `langfuse` Kustomization and HelmRelease. Scale web, worker and
    the ClickHouse operator to 0, then the ClickHouse and Keeper StatefulSets.
-3. Restore onto the live claim with the same `restoreAsOf`, and with
-   `enableFileDeletion: true` so files written since the backup go away.
+3. Restore onto the live claim. Apply a copy of only the ReplicationDestination
+   from `drill.yaml` with these fields changed, and wait for its `lastSyncTime`:
+
+   ```yaml
+   metadata:
+     name: langfuse-clickhouse-live
+   spec:
+     restic:
+       destinationPVC: clickhouse-storage-volume-langfuse-clickhouse-0-0-0
+       restoreAsOf: "<the time from step 1>"
+       # Removes files written since the backup.
+       enableFileDeletion: true
+   ```
+
+   Delete it afterwards. Deleting it leaves the live claim in place.
 4. Give Keeper an empty volume. Scale only the Keeper and ClickHouse
    StatefulSets back up.
 5. Run the two `SYSTEM RESTORE` statements from `verify.yaml`, the second one for
    every table. Continue once `system.replicas` lists no read-only table.
 6. Revert the update in Git, and restore the Postgres dump from before the update
    if it also migrated Postgres.
-7. Start the operator, then resume Flux.
+7. Start the operator, then resume Flux. Once the HelmRelease shows the reverted
+   version, check that web and worker each run one replica. Flux doesn't undo a
+   manual scale-down by itself, so scale them to 1 if they are still at 0.
