@@ -1,0 +1,37 @@
+---
+# Temporary synthetic execution observer. No live download mounts or denial actions.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: sec07-exec-test
+  namespace: sec07-exec-test
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: k8s-work-11
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sec07-fixture
+      app.kubernetes.io/instance: sec07-fixture
+      app.kubernetes.io/controller: sec07-fixture
+  containerSelector:
+    matchLabels:
+      name: app
+  options:
+    - name: policy-mode
+      value: monitor
+    - name: disable-kprobe-multi
+      value: "true"
+  kprobes:
+    - call: security_bprm_check
+      syscall: false
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Prefix
+              values: ["/data/"]
+          matchActions:
+            - action: Post
