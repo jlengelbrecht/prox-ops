@@ -48,6 +48,10 @@ static_resources:
                             key: x-gate-client-cert-until
                             value: "%DOWNSTREAM_PEER_CERT_V_END%"
                           append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - header:
+                            key: x-gate-service-cert-until
+                            value: "%UPSTREAM_PEER_CERT_V_END%"
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
                       routes:
                         - match:
                             prefix: /

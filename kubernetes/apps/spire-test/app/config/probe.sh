@@ -3,8 +3,9 @@
 sleep 30
 while true; do
   reply=$(/spire-agent/opt/spire/bin/spire-agent api fetch x509 -timeout 5s -socketPath /spiffe-workload-api/spire-agent.sock 2>&1)
+  status=$?
   ids=$(echo "$reply" | grep -o 'spiffe://.*' | tr '\n' ' ')
-  if [ -n "$ids" ]; then
+  if [ $status = 0 ] && [ -n "$ids" ]; then
     got=identity
     detail="$ids until $(echo "$reply" | sed -n 's/^SVID Valid Until:[[:space:]]*//p' | tr '\n' ' ')"
   else
