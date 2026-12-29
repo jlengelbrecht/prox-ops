@@ -1,0 +1,76 @@
+---
+# SPIRE, which issues workload certificates. Warnings only while nothing in
+# production depends on it; the first workload that does should make the server
+# and CA alerts page. The agents' own metrics aren't scraped (their port is on
+# the node, behind the node firewall), so their state comes from the DaemonSets.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: spire-alerts
+  namespace: observability
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: spire-alerts
+      rules:
+        - alert: SpireServerNotReady
+          # absent(): also fires when the pod is gone altogether.
+          expr: |
+            kube_pod_status_ready{namespace="spire-server",pod="spire-server-0",condition="true"} == 0
+            or absent(kube_pod_status_ready{namespace="spire-server",pod="spire-server-0",condition="true"})
+          for: 15m
+          labels:
+            severity: warning
+            component: spire
+          annotations:
+            summary: "The SPIRE server is not ready"
+            description: "The SPIRE server has been not ready for 15 minutes. New workloads get no identity. Running ones keep their certificate, which lasts 4 hours and is renewed halfway, so they start failing about two hours into an outage. Check the pod spire-server/spire-server-0 and its volume. On a first start it also needs OpenBao."
+
+        # A node being drained or rebooted counts, hence the 15 minutes.
+        - alert: SpireNodeComponentNotReady
+          expr: kube_daemonset_status_number_unavailable{namespace="spire-system"} > 0
+          for: 15m
+          labels:
+            severity: warning
+            component: spire
+          annotations:
+            summary: "{{ $labels.daemonset }} is not ready on {{ $value }} node(s)"
+            description: "Without the agent, workloads on that node can't get or renew an identity. Without the CSI driver, pods that use one can't start there. Check the {{ $labels.daemonset }} pods in spire-system."
+
+        # OpenBao signs a 7-day CA and SPIRE asks for the next one after 3.5
+        # days, so under 48 hours means renewal has failed for over a day.
+        - alert: SpireCAExpiringSoon
+          expr: max(spire_server_manager_x509_ca_rotate_max_expiration) - time() < 48 * 3600
+          for: 15m
+          labels:
+            severity: warning
+            component: spire
+          annotations:
+            summary: "SPIRE's CA expires in {{ $value | humanizeDuration }}"
+            description: "SPIRE hasn't been able to renew its CA certificate. When it expires, every workload identity stops working. Check the SPIRE server's log for upstreamauthority errors, OpenBao's health, the pki-spire mount and the spire-server auth role."
+
+        # SPIRE retries a failed renewal, so this keeps firing until one works.
+        - alert: SpireCARenewalFailing
+          expr: sum(increase(spire_server_ca_manager_x509_ca_prepare{status!="OK"}[30m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+            component: spire
+          annotations:
+            summary: "SPIRE can't renew its CA certificate"
+            description: "OpenBao has refused or not answered SPIRE's CA signing requests for 30 minutes. The current CA keeps working until SpireCAExpiringSoon says otherwise. Check OpenBao, the openbao-server network policy and the spire-server auth role."
+
+        # Without the server's metrics the two CA alerts above can't fire.
+        - alert: SpireMetricsDown
+          expr: |
+            up{namespace="spire-server",container="spire-server"} == 0
+            or absent(up{namespace="spire-server",container="spire-server"})
+          for: 15m
+          labels:
+            severity: warning
+            component: spire
+          annotations:
+            summary: "Prometheus can't scrape the SPIRE server"
+            description: "Scrapes of the server's metrics port (9988) have failed for 15 minutes. Check the PodMonitor and the network policy, both named spire-server, in the spire-server namespace."

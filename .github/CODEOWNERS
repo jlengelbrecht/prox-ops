@@ -18,3 +18,5 @@
 /kubernetes/apps/github-actions/ @jlengelbrecht
 /kubernetes/apps/access/ @jlengelbrecht
 /kubernetes/apps/openbao/ @jlengelbrecht
+/kubernetes/apps/spire-server/ @jlengelbrecht
+/kubernetes/apps/spire-system/ @jlengelbrecht

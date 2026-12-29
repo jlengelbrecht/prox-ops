@@ -21,6 +21,10 @@ owner:
     paths: ["kubernetes/apps/openbao/**", "kubernetes/apps/hsm-system/**", "services/openbao-hsm/**", "services/yubihsm-tools/**"]
     packages: ["/openbao/", "/yubihsm/", "ghcr.io/squat/generic-device-plugin"]
     from: digest
+  - reason: SPIRE, which issues workload identities
+    paths: ["kubernetes/apps/spire-server/**", "kubernetes/apps/spire-system/**"]
+    packages: ["/spiffe/"]
+    from: digest
   - reason: the steward itself
     paths: ["scripts/merge-steward/**", "services/merge-evidence/**", "kubernetes/apps/steward/**",
             # The runner that carries the AI's answer.

@@ -13,6 +13,7 @@ resources:
   - db-dump-alerts.yaml
   - etcd-backup-alerts.yaml
   - openbao-alerts.yaml
+  - spire-alerts.yaml
   - open-flow-approval-alerts.yaml
   - object-store-alerts.yaml
   - plex-proxy-alerts.yaml

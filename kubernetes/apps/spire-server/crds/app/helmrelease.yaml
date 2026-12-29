@@ -1,0 +1,12 @@
+---
+# The chart marks its CRDs helm.sh/resource-policy: keep, so removing this
+# release leaves them, and every registration made with them, in place.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: spire-crds
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: spire-crds
+  interval: 1h

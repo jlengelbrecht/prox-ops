@@ -1,0 +1,17 @@
+---
+# The SPIRE server: it decides which workload gets which SPIFFE identity and
+# signs the certificates. OpenBao's spire-server auth role trusts this
+# namespace and its spire-server service account to have a CA signed, so
+# nothing else belongs in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spire-server
+  # Never pruned with the tree: it holds the server's CA key and registrations.
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    kubernetes.io/metadata.name: spire-server
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
