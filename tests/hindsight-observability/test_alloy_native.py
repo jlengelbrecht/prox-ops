@@ -752,6 +752,71 @@ class CredentialContainmentTests(unittest.TestCase):
         self.assertCountEqual(result.stdout.splitlines(), outcomes, source)
 
 
+class SpireAuditTests(unittest.TestCase):
+    def test_only_successful_routine_reads_are_dropped(self):
+        config = next(d['data']['config.alloy'] for d in rendered() if 'config.alloy' in d.get('data', {}))
+        agent = 'spiffe://homelab0.org/spire/agent/k8s_psat/prox-ops/' + UUID
+        manager = 'caller_gid=1000 caller_path=/spire-controller-manager caller_uid=1000'
+        entry, bundle = 'entry.v1.Entry', 'bundle.v1.Bundle'
+
+        def line(auth, caller, method, service, status='success', level='info', extra=''):
+            return (f'time="{CRI_TS}" level={level} msg="API accessed" {auth} {caller} method={method} '
+                    f'request_id={UUID} service={service} status={status} {extra}subsystem_name=api type=audit')
+
+        def by(caller_id):
+            return f'caller_addr="10.0.0.1:40000" caller_id="{caller_id}"'
+
+        as_agent, nobody = 'authorized_as=agent authorized_via=datastore', 'authorized_as=nobody authorized_via='
+        local = 'authorized_as=local authorized_via=transport'
+        sync = 'SyncAuthorizedEntries'
+        routine = [
+            line(as_agent, by(agent), sync, entry),
+            line(nobody, by(agent), 'GetBundle', bundle).replace('type=audit', 'trust_domain_id=homelab0.org type=audit'),
+            line(nobody, manager, 'GetBundle', bundle),
+            line(local, manager, 'ListEntries', entry),
+            line(local, manager, 'ListFederationRelationships', 'trustdomain.v1.TrustDomain'),
+        ]
+        kept = [
+            # Joining, renewing and issuing certificates, and changing registrations.
+            line(nobody, 'caller_addr="10.0.0.1:40000"', 'AttestAgent', 'agent.v1.Agent', extra='node_attestor_type=k8s_psat '),
+            line(as_agent, by(agent), 'RenewAgent', 'agent.v1.Agent'),
+            line(as_agent, by(agent), 'BatchNewX509SVID', 'svid.v1.SVID'),
+            line(local, manager, 'BatchCreateEntry', entry),
+            line(local, manager, 'BatchDeleteEntry', entry),
+            # Failures, and the same reads by anyone else.
+            line(as_agent, by(agent), sync, entry, 'error', 'error', 'status_code=Internal '),
+            line(as_agent, by(agent), sync, entry, 'error'),
+            line(nobody, by(agent), sync, entry, 'error', extra='status_code=PermissionDenied '),
+            line(local, manager, 'ListEntries', entry, 'error'),
+            line(nobody, 'caller_addr="10.0.0.9:40000"', 'GetBundle', bundle),
+            line(nobody, by('spiffe://homelab0.org/ns/other/sa/other'), 'GetBundle', bundle),
+            line(nobody, by('spiffe://example.org/spire/agent/k8s_psat/prox-ops/' + UUID), 'GetBundle', bundle),
+            line(local, 'caller_gid=0 caller_path=/opt/spire/bin/spire-server caller_uid=0', 'ListEntries', entry),
+            # A routine line quoted inside another message, and other log lines.
+            f'time="{CRI_TS}" level=warning msg="quoted" error="{routine[0]}"'.replace('msg="API accessed"', 'msg=API'),
+            f'time="{CRI_TS}" level=info msg="X509 CA activated" subsystem_name=ca_manager',
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / 'pods'
+            write_pod(root, ORDINARY, [cri(SENTINEL)])
+            server = pod('spire-server', 'spire-server-0', 'spire-server', 'server', 'spire', 'server',
+                         'spire-server', uid(500), pod_controller_kind='StatefulSet')
+            elsewhere = pod('other', 'other-0', 'other', 'server', 'spire', 'server', 'spire-server', uid(501))
+            write_pod(root, server, [cri(x) for x in routine + kept])
+            write_pod(root, elsewhere, [cri(routine[0])])
+            targets = [ORDINARY, server, elsewhere]
+            done = lambda entries: has_sentinel(entries) and any(kept[-1] == x for _, _, x in entries)
+            run = run_alloy(config, pathlib.Path(tmp) / 'run', done, root, targets, scrape=True)
+            seen = lambda r, ns_: [x for labels, _, x in r.entries if labels['namespace'] == ns_]
+            self.assertCountEqual(seen(run, 'spire-server'), kept)
+            self.assertEqual(seen(run, 'other'), [routine[0]])
+            self.assertRegex(run.metrics, r'loki_process_dropped_lines_total\{[^}]*reason="spire_routine_read"[^}]*\} ' + str(len(routine)) + r'\b')
+            # The assertions above must notice a filter that ignores the outcome.
+            loose = swap(config, 'status=success subsystem_name=api ', 'status=', 2)
+            run = run_alloy(loose, pathlib.Path(tmp) / 'loose', done, root, targets)
+            self.assertNotEqual(sorted(seen(run, 'spire-server')), sorted(kept))
+
+
 class StaticLoggingTests(unittest.TestCase):
     """Checks that need neither the Alloy binary nor the chart."""
 
