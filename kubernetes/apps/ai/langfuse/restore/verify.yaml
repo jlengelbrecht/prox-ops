@@ -1,0 +1,143 @@
+---
+# Second half of the drill: apply it once the restore in drill.yaml is done.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langfuse-clickhouse-drill
+  namespace: ai
+data:
+  keeper.xml: |
+    <clickhouse>
+      <listen_host>127.0.0.1</listen_host>
+      <logger><level>warning</level><console>1</console></logger>
+      <keeper_server>
+        <tcp_port>2181</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/keeper/log</log_storage_path>
+        <snapshot_storage_path>/keeper/snapshots</snapshot_storage_path>
+        <raft_configuration>
+          <server><id>1</id><hostname>127.0.0.1</hostname><port>9234</port></server>
+        </raft_configuration>
+      </keeper_server>
+    </clickhouse>
+  server.xml: |
+    <clickhouse>
+      <listen_host>127.0.0.1</listen_host>
+      <zookeeper><node><host>127.0.0.1</host><port>2181</port></node></zookeeper>
+      <macros><cluster>default</cluster><shard>0</shard><replica>0</replica></macros>
+    </clickhouse>
+  verify.sh: |
+    #!/bin/bash
+    # Prints row counts and dates only, never trace contents.
+    set -euo pipefail
+    q() { clickhouse-client -q "$1"; }
+    /entrypoint.sh >/tmp/server.log 2>&1 &
+    for _ in $(seq 120); do q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+    q "SELECT 'started, version ' || version()" || { tail -40 /tmp/server.log; exit 1; }
+
+    # The backup leaves out Keeper on purpose: these two statements rebuild its
+    # contents from the disk. A table refuses the second one until it has
+    # noticed that its Keeper entry is gone, which takes up to a minute.
+    q "SYSTEM RESTORE DATABASE REPLICA default"
+    for _ in $(seq 60); do
+      tables=$(q "SELECT table FROM system.replicas WHERE database = 'default' AND is_readonly")
+      [ -z "$tables" ] && break
+      for t in $tables; do q "SYSTEM RESTORE REPLICA default.\`$t\`" 2>/dev/null || true; done
+      sleep 5
+    done
+
+    fail=0
+    check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: $2"; fail=1; fi; }
+    check "every table accepts writes" "$(q "SELECT count() FROM system.replicas WHERE is_readonly")" 0
+    check "no damaged data parts" "$(q "SELECT count() FROM system.detached_parts WHERE database = 'default' AND reason LIKE '%broken%'")" 0
+    tables=$(q "SELECT name FROM system.tables WHERE database = 'default' AND engine LIKE '%MergeTree' ORDER BY name")
+    check "tables were restored" "$([ -n "$tables" ] && echo yes || echo no)" yes
+    for t in $tables; do
+      check "$t ($(q "SELECT count() FROM default.\`$t\`") rows)" "$(q "CHECK TABLE default.\`$t\` SETTINGS check_query_single_value_result = 1")" 1
+    done
+    for t in traces observations events_core; do
+      grep -qx "$t" <<<"$tables" || continue
+      col=start_time; [ "$t" = traces ] && col=timestamp
+      echo "      $t: $(q "SELECT 'from ' || toString(min($col)) || ' to ' || toString(max($col)) FROM default.\`$t\`")"
+    done
+    [ "$fail" = 0 ] && echo "RESTORE DRILL PASSED" || echo "RESTORE DRILL FAILED"
+    exit "$fail"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: langfuse-clickhouse-drill
+  namespace: ai
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        # The backup's network policy denies this label all traffic, so the
+        # copy can't reach the live database. It only uses localhost.
+        volsync.homelab0.org/mover: langfuse-clickhouse
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: keeper
+          restartPolicy: Always
+          # Use the versions the live pods run.
+          image: clickhouse/clickhouse-keeper:26.8.36.3
+          command: ["clickhouse-keeper", "--config-file=/config/keeper.xml"]
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: keeper
+              mountPath: /keeper
+      containers:
+        - name: verify
+          image: clickhouse/clickhouse-server:26.8.36.3
+          command: ["/bin/bash", "/config/verify.sh"]
+          env:
+            - name: CLICKHOUSE_SKIP_USER_SETUP
+              value: "1"
+          securityContext: *locked
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              memory: 6Gi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/drill.xml
+              subPath: server.xml
+            - name: data
+              mountPath: /var/lib/clickhouse
+              subPath: var-lib-clickhouse
+      volumes:
+        - name: config
+          configMap:
+            name: langfuse-clickhouse-drill
+        - name: keeper
+          emptyDir: {}
+        - name: data
+          persistentVolumeClaim:
+            claimName: langfuse-clickhouse-drill

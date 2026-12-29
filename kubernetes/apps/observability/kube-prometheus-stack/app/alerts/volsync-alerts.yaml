@@ -88,6 +88,12 @@ spec:
             backup_namespace: tools
             backup: n8n-data
             schedule: "10 3 * * *"
+        - record: volsync:backup_expected_seconds
+          expr: vector(time())
+          labels:
+            backup_namespace: ai
+            backup: langfuse-clickhouse
+            schedule: "30 3 * * *"
         # Prefer the live schedule. Keep the expected labels through
         # deletion or scrape loss, even before the very first observation.
         - record: volsync:backup_created_or_expected_seconds

@@ -31,6 +31,10 @@ tests:
         values: '0x1450'
       - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="tools",backup="n8n-data",schedule="10 3 * * *"}'
         values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="ai",backup="langfuse-clickhouse",schedule="30 3 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="ai",backup="langfuse-clickhouse",schedule="30 3 * * *"}'
+        values: '0+60x1450'
       - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="downloads",backup="qbittorrent",schedule="30 3 * * *"}'
         values: '0x1450'
       - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="downloads",backup="qbittorrent",schedule="30 3 * * *"}'
@@ -108,7 +112,7 @@ tests:
     promql_expr_test:
       - expr: count(ALERTS{alertname="VolSyncBackupMetricsMissing",alertstate="firing"})
         eval_time: 11m
-        exp_samples: [{labels: "{}", value: 12}]
+        exp_samples: [{labels: "{}", value: 13}]
       - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",alertstate="firing",pager="true"})
         eval_time: 2h
         exp_samples: [{labels: "{}", value: 1}]
