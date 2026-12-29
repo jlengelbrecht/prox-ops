@@ -292,6 +292,22 @@ spec:
                 values = ["connector_valid"]
               }
             }
+            // SPIRE's agents and controller manager poll the server every few
+            // seconds, which is over 99% of its audit log. Drop those reads
+            // only from those callers and only when they succeed. Each
+            // expression covers the line up to its status, so a failure, any
+            // other caller or a changed format is kept.
+            stage.match {
+              selector = `{namespace="spire-server",container="spire-server"}`
+              stage.drop {
+                expression          = `^time="[^"]*" level=info msg="API accessed" authorized_as=(agent authorized_via=datastore|nobody authorized_via=) caller_addr="[^"]*" caller_id="spiffe://homelab0[.]org/spire/agent/k8s_psat/prox-ops/[0-9a-f-]+" method=(SyncAuthorizedEntries|GetBundle) request_id=[0-9a-f-]+ service=(entry[.]v1[.]Entry|bundle[.]v1[.]Bundle) status=success subsystem_name=api `
+                drop_counter_reason = "spire_routine_read"
+              }
+              stage.drop {
+                expression          = `^time="[^"]*" level=info msg="API accessed" authorized_as=(local authorized_via=transport|nobody authorized_via=) caller_gid=1000 caller_path=/spire-controller-manager caller_uid=1000 method=(GetBundle|ListEntries|ListFederationRelationships) request_id=[0-9a-f-]+ service=(bundle[.]v1[.]Bundle|entry[.]v1[.]Entry|trustdomain[.]v1[.]TrustDomain) status=success subsystem_name=api `
+                drop_counter_reason = "spire_routine_read"
+              }
+            }
             // Count process records after CRI decoding, before the Loki write.
             // Keep the existing node_name label. Never label process data.
             stage.match {
