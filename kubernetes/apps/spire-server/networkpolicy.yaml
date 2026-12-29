@@ -1,0 +1,16 @@
+---
+# Default-deny for the namespace in both directions. The server's own policy
+# (spire/app) opens only what it needs.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  endpointSelector: {}
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - {}
+  egress:
+    - {}

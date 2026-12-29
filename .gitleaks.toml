@@ -262,6 +262,7 @@ tags = ["low", "entropy"]
       '''kubernetes/apps/observability/zabbix/app/openbao-ca\.yaml$''',
       '''kubernetes/apps/access/warpgate/app/openbao-ca\.yaml$''',
       '''kubernetes/apps/steward/merge-evidence/app/openbao-ca\.yaml$''',
+      '''kubernetes/apps/spire-server/spire/app/openbao-ca\.yaml$''',
   ]
 
 [[rules]]

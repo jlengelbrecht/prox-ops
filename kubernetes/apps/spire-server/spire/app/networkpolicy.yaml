@@ -1,0 +1,75 @@
+---
+# The SPIRE server pod, on top of the namespace's default-deny. Ports are the
+# container's: Cilium resolves a Service to its pod before it checks policy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: spire-server
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: server
+      app.kubernetes.io/instance: spire
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+
+  ingress:
+    # The agents. They use the host's network, so they arrive as the node. A
+    # node has to prove it runs the real agent before it's given anything.
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
+
+    # The webhook that checks ClusterSPIFFEID objects.
+    - fromEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "9443"
+              protocol: TCP
+
+    # Prometheus: the server's and the controller manager's metrics.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9988"
+              protocol: TCP
+            - port: "8082"
+              protocol: TCP
+
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+
+    # OpenBao signs the server's CA certificate.
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: openbao
+            app.kubernetes.io/name: openbao
+            component: server
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP
+
+    # Checking agents' tokens, reading pods and SPIRE's own objects, and
+    # publishing the trust bundle. No toPorts: Cilium sees the port of the
+    # control plane's real listener.
+    - toEntities:
+        - kube-apiserver

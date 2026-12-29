@@ -38,7 +38,7 @@ spec:
           'access', 'cert-manager', 'database', 'external-secrets', 'flux-system',
           'health', 'hsm-system', 'identity-system', 'knative-serving', 'kourier-system',
           'kserve', 'kube-system', 'network', 'observability', 'openbao', 'rook-ceph',
-          'security', 'volsync-system'
+          'security', 'spire-server', 'spire-system', 'volsync-system'
         ]
       message: "priorityClassName homelab-critical is limited to platform namespaces."
     - expression: >-

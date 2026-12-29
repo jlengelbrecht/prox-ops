@@ -1,0 +1,17 @@
+---
+# SPIRE's node half: the agent and the SPIFFE CSI driver on every worker, both
+# installed by the HelmRelease in spire-server. Privileged because the agent
+# uses the host's network and process list to tell which pod is calling it, and
+# the CSI driver mounts the agent's socket into pods. Anything running here can
+# reach every workload's identity on its node, so nothing else belongs in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spire-system
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    kubernetes.io/metadata.name: spire-system
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged

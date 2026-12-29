@@ -162,6 +162,8 @@ protected_paths:
   - kubernetes/apps/security-system/**
   - kubernetes/apps/hsm-system/**
   - kubernetes/apps/openbao/**
+  - kubernetes/apps/spire-server/**
+  - kubernetes/apps/spire-system/**
   - kubernetes/apps/cert-manager/**
   # Stateful storage and the cluster backbone
   - kubernetes/apps/rook-ceph/**

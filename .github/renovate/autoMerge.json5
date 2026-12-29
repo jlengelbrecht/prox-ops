@@ -477,6 +477,13 @@
       "matchFileNames": ["services/openbao-hsm/**", "kubernetes/apps/openbao/**"]
     },
     {
+      "description": "FULLY MANUAL: SPIRE - it issues every workload identity. The chart and its pinned images move in one PR, since a chart release is tested with its own image versions; review every bump",
+      "automerge": false,
+      "matchFileNames": ["kubernetes/apps/spire-server/**"],
+      "groupName": "spire",
+      "groupSlug": "spire"
+    },
+    {
       "description": "openbao-hsm: the HelmRelease and the snapshot job follow :main with a pinned digest, in one PR so the snapshot job's bao matches the servers",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["ghcr.io/jlengelbrecht/openbao-hsm"],

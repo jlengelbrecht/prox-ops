@@ -1,0 +1,177 @@
+---
+# SPIRE gives workloads a short-lived certificate that proves which workload
+# they are (a SPIFFE identity under homelab0.org). The server runs here; its
+# agent and the CSI driver run on every worker, in spire-system.
+#
+# This installs no identities. A pod gets one only when a ClusterSPIFFEID names
+# it, and the chart's own catch-all one is turned off below.
+#
+# The root CA stays in OpenBao (pki-spire, set up by
+# scripts/openbao-configure.sh). OpenBao signs a 7-day CA for the server, which
+# renews it halfway through, so OpenBao can be down for about three days before
+# SPIRE is affected.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: spire
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: spire
+  interval: 1h
+  # The agents and CSI drivers restart a few nodes at a time.
+  timeout: 15m
+  values:
+    global:
+      # These hooks run kubectl Jobs that loosen the webhook during each install
+      # and upgrade, for the sake of ClusterSPIFFEIDs shipped in the chart. This
+      # release ships none, so the webhook is strict from the start.
+      installAndUpgradeHooks:
+        enabled: false
+      deleteHooks:
+        enabled: false
+      spire:
+        clusterName: prox-ops
+        # Part of every identity. Changing it means reissuing all of them.
+        trustDomain: homelab0.org
+        caSubject:
+          country: US
+          organization: homelab0
+          commonName: homelab0.org
+        recommendations:
+          enabled: true
+          # It would use the system-* classes, which are kept for kube-system
+          # and storage (kube-system/priorityclasses/admission-policy.yaml).
+          priorityClassName: false
+          # Set per component: the agent's metrics port is on the node, where
+          # the firewall blocks it.
+          prometheus: false
+        namespaces:
+          create: false
+          system:
+            name: spire-system
+          server:
+            name: spire-server
+
+    spire-server:
+      image:
+        registry: ghcr.io
+        repository: spiffe/spire-server
+        tag: 1.16.1@sha256:8b10b89e4bde50ffb6ea9c0881e0a9de43d44cbfab597ef438c864801a2bafff
+      priorityClassName: homelab-critical
+      # One replica: more need a shared database. Workloads keep their
+      # certificates (4 hours, renewed halfway) while it restarts.
+      replicaCount: 1
+      auditLogEnabled: true
+      caKeyType: ec-p256
+      caTTL: 168h
+      defaultX509SvidTTL: 4h
+      # Certificates only. JWT identities need a public issuer, which comes with
+      # the first workload that uses one.
+      jwtSVIDSupport: false
+      # The CA key and the registrations. Losing it is recoverable: the server
+      # gets a new CA from the same root and the agents join again.
+      persistence:
+        storageClass: ceph-block
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+      telemetry:
+        prometheus:
+          enabled: true
+          podMonitor:
+            enabled: true
+      controllerManager:
+        enabled: true
+        image:
+          registry: ghcr.io
+          repository: spiffe/spire-controller-manager
+          tag: 0.8.1@sha256:4d2e7d0f46535190a0fb6b276db44b8b3fd9376b9f42e58c643ba407a3e5e15e
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
+        # No identities from the chart. "default" would give one to every pod.
+        identities:
+          clusterSPIFFEIDs:
+            default:
+              enabled: false
+            oidc-discovery-provider:
+              enabled: false
+            test-keys:
+              enabled: false
+      upstreamAuthority:
+        vault:
+          enabled: true
+          vaultAddr: https://openbao-active.openbao.svc:8200
+          pkiMountPoint: pki-spire
+          caCert:
+            type: Configmap
+            name: openbao-ca
+          k8sAuth:
+            enabled: true
+            k8sAuthRoleName: spire-server
+            token:
+              audience: openbao
+
+    spire-agent:
+      image:
+        registry: ghcr.io
+        repository: spiffe/spire-agent
+        tag: 1.16.1@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+      priorityClassName: homelab-critical
+      updateStrategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: 2
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: 25m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      workloadAttestors:
+        k8s:
+          # Reads the node's pod list with nodes/pods. The default, nodes/proxy,
+          # also allows running commands in any container on the node.
+          kubeletFineGrainedAuthz: true
+
+    spiffe-csi-driver:
+      image:
+        registry: ghcr.io
+        repository: spiffe/spiffe-csi-driver
+        tag: 0.4.0@sha256:c8852e1fd48421aae805847abb083abf50e709bce373476ef1bb86e6039f73a4
+      nodeDriverRegistrar:
+        image:
+          registry: registry.k8s.io
+          repository: sig-storage/csi-node-driver-registrar
+          tag: v2.18.1@sha256:f847fb218cdf1d0f0fa79772ca6f46e11d25635eb49c06efb5dccd00b5245ef5
+      priorityClassName: homelab-critical
+      updateStrategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: 2
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 64Mi
+
+    spiffe-oidc-discovery-provider:
+      enabled: false
+    tornjak-frontend:
+      enabled: false

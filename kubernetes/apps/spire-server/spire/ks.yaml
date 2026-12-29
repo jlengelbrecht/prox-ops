@@ -1,0 +1,31 @@
+---
+# dependsOn namespaces are the dependency's own CR namespace.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app spire
+  namespace: flux-system
+spec:
+  targetNamespace: spire-server
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: spire-crds
+      namespace: spire-server
+    - name: openbao
+      namespace: openbao
+    - name: openbao-policies
+      namespace: openbao
+    - name: rook-ceph-cluster
+      namespace: rook-ceph
+  interval: 1h
+  retryInterval: 2m
+  timeout: 10m
+  path: ./kubernetes/apps/spire-server/spire/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false

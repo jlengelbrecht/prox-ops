@@ -1,0 +1,18 @@
+---
+# Nothing in this namespace needs the pod network. The CSI driver talks to the
+# kubelet and the agent over sockets on the node. The agent uses the host's
+# network, so this policy doesn't apply to it; the node firewall
+# (talos/all/60-ingress-firewall.yaml) closes its ports to everything else.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  endpointSelector: {}
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - {}
+  egress:
+    - {}
