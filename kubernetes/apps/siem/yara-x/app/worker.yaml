@@ -39,6 +39,30 @@ spec:
         fsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
       initContainers:
+        # Image volumes are mounted noexec. Copy only the pinned static ffprobe.
+        - name: probe-install
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          command:
+            - python3
+            - -IBc
+            - |
+              import os, shutil, subprocess
+              from pathlib import Path
+              # An init retry keeps the previous read-only copy in this private emptyDir.
+              Path("/tools/ffprobe").unlink(missing_ok=True)
+              shutil.copyfile("/artifact/ffprobe", "/tools/ffprobe")
+              os.chmod("/tools/ffprobe", 0o500)
+              subprocess.run(["/tools/ffprobe", "-version"], check=True, timeout=10, capture_output=True)
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 192Mi, ephemeral-storage: 256Mi}
+          volumeMounts:
+            - {name: artifact, mountPath: /artifact, readOnly: true}
+            - {name: tools, mountPath: /tools}
         - name: install
           image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           command: ["python3", "-IB", "/config/assets.py", "install"]
@@ -56,8 +80,7 @@ spec:
       containers:
         - name: scanner
           image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
-          # On-demand pilot. No inbound listener, queue or release action.
-          command: ["sleep", "infinity"]
+          command: ["python3", "-IB", "/runtime/inspect_job.py", "combine"]
           securityContext: *restricted
           resources:
             requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi}
@@ -66,13 +89,37 @@ spec:
             - {name: config, mountPath: /config, readOnly: true}
             - {name: engine, mountPath: /engine, readOnly: true}
             - {name: scratch, mountPath: /tmp}
+            - {name: runtime, mountPath: /runtime, readOnly: true}
+            - {name: tools, mountPath: /tools, readOnly: true}
+            - {name: inbox, mountPath: /inbox, readOnly: true}
+            - {name: av, mountPath: /av, readOnly: true}
+            - {name: reports, mountPath: /reports}
           readinessProbe:
             exec:
-              command: ["python3", "-IB", "/config/scan.py", "--self-test"]
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  python3 -IB /runtime/inspect_job.py health
+                  /tools/ffprobe -version >/dev/null
+                  exec python3 -IB /config/scan.py --self-test
             periodSeconds: 180
             timeoutSeconds: 15
             failureThreshold: 2
       volumes:
+        - name: runtime
+          configMap: {name: yara-x-inspection}
+        - name: inbox
+          persistentVolumeClaim: {claimName: inspection-inbox, readOnly: true}
+        - name: av
+          persistentVolumeClaim: {claimName: inspection-av, readOnly: true}
+        - name: reports
+          persistentVolumeClaim: {claimName: inspection-reports}
+        - name: artifact
+          image:
+            reference: docker.io/mwader/static-ffmpeg:9.1-1@sha256:52d9dd0ea1d6521e6205634f27bb187860b1c5a4bb8f7f1279aded27184ae138
+        - name: tools
+          emptyDir: {sizeLimit: 192Mi}
         - name: config
           configMap:
             name: yara-x-config

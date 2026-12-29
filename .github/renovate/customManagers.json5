@@ -3,6 +3,16 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Track the inspection worker ffprobe image volume",
+      "managerFilePatterns": ["/^kubernetes/apps/siem/yara-x/app/worker[.]yaml$/"],
+      "matchStrings": [
+        "reference: (?<depName>docker[.]io/mwader/static-ffmpeg):(?<currentValue>[0-9.]+(?:-[0-9]+)?)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^(?<major>[0-9]+)[.](?<minor>[0-9]+)(?:[.](?<patch>[0-9]+))?(?:-(?<build>[0-9]+))?$"
+    },
+    {
+      "customType": "regex",
       "description": "Track YARA-X Linux CLI and release archive digest",
       "managerFilePatterns": [
         "/^kubernetes/apps/siem/yara-x/app/assets\\.py$/"
