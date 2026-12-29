@@ -1,0 +1,173 @@
+# Temporary SEC-04/07 offline application rehearsal with synthetic files only.
+# Prebind both ends. Restrict scheduling to the NFS hosts for each test export.
+# Downloader hosts write raw files. Inspection reads raw and writes handoff.
+# Worker 10 publishes to the synthetic library. Only the test publisher writes there after initialization.
+# Catalogs mount only their own read-only library subtree.
+# Remove fixtures and stop all offline pods before pruning these bindings.
+# NFS capacity below is nominal. Retain never deletes the backing drive.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-gate-torrents
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-gate-torrents
+    namespace: sec07-gate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-2, k8s-work-6]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04torrents
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-gate-torrents
+  namespace: sec07-gate
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-gate-torrents
+  resources:
+    requests:
+      storage: 512Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-gate-nzb
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-gate-nzb
+    namespace: sec07-gate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-3, k8s-work-6]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04nzb
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-gate-nzb
+  namespace: sec07-gate
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-gate-nzb
+  resources:
+    requests:
+      storage: 512Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-gate-handoff
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-gate-handoff
+    namespace: sec07-gate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-6, k8s-work-10]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04handoff
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-gate-handoff
+  namespace: sec07-gate
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-gate-handoff
+  resources:
+    requests:
+      storage: 512Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-gate-library
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-gate-library
+    namespace: sec07-gate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-10]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04library
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-gate-library
+  namespace: sec07-gate
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-gate-library
+  resources:
+    requests:
+      storage: 512Mi
+---
+# Disposable private staging, quarantine and decisions for synthetic data only.
+# A replacement broker must wait for its predecessor to release the claim.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-gate-private
+  namespace: sec07-gate
+spec:
+  storageClassName: ceph-block
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests:
+      storage: 1Gi
