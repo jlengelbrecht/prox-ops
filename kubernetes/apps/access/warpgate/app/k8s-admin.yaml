@@ -97,6 +97,14 @@ rules:
       - tuppr.home-operations.com
     resources: ["*"]
     verbs: *read
+  # Temporary: lets a session finish deleting one retired runner set. The
+  # controller waits for GitHub, which refuses its token, and stops waiting once
+  # an annotation is removed. Other runner sets stay read-only, because whoever
+  # edits one can run code in CI. Remove this rule once gha-agent-flow-kit is gone.
+  - apiGroups: ["actions.github.com"]
+    resources: ["autoscalingrunnersets"]
+    resourceNames: ["gha-agent-flow-kit"]
+    verbs: ["patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
