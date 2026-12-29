@@ -75,14 +75,19 @@ def fresh(value):
 def antivirus(data):
     before = fresh(send(b"zVERSION\0"))
     answer = send(b"zINSTREAM\0", data)
-    require(fresh(send(b"zVERSION\0")) == before)
     if answer == "stream: OK":
         result = "ok"
     elif answer.startswith("stream: ") and answer.endswith(" FOUND"):
         result = "incomplete" if "Limits.Exceeded" in answer or "Encrypted" in answer else "detected"
     else:
         raise ValueError("incomplete")
-    return {"av": result, "database": before}
+    try:
+        require(fresh(send(b"zVERSION\0")) == before)
+    except (OSError, ValueError, OverflowError):
+        if result != "detected":
+            raise
+        return {"av": result, "database": before, "freshness": "incomplete"}
+    return {"av": result, "database": before, "freshness": "verified"}
 
 
 def yara(data, digest):
@@ -140,6 +145,8 @@ def assess(job, data, receipt):
     require(type(receipt["at"]) is int and 0 <= now - receipt["at"] < TTL)
     fresh(receipt["database"])
     require(receipt["av"] in ("ok", "detected", "incomplete"))
+    require(receipt["freshness"] == "verified"
+            or (receipt["av"] == "detected" and receipt["freshness"] == "incomplete"))
     digest = hashlib.sha256(data).hexdigest()
     require(digest == JOB.fullmatch(job.name)[2])
     pack = hashlib.sha256(read(Path("/engine/pilot.yar"), 4 * 1024**2)).hexdigest()
@@ -155,7 +162,7 @@ def assess(job, data, receipt):
     expires = receipt["at"] + TTL
     fresh(receipt["database"])
     require(receipt["at"] <= time.time() < expires)
-    return dict(av=receipt["av"], database=receipt["database"], yara=result,
+    return dict(av=receipt["av"], freshness=receipt["freshness"], database=receipt["database"], yara=result,
                 pack=pack, media=media, result=outcome, expires=expires)
 
 
@@ -209,6 +216,11 @@ def process(job, role):
     recover(target)
     if target.exists():
         return
+    try:
+        if job.lstat().st_nlink != 1:
+            return  # Input hard link exists but the producer still owns its temporary name.
+    except FileNotFoundError:
+        return
     if role == "combine":
         try:
             if (AV / job.name).lstat().st_nlink != 1:
@@ -226,13 +238,14 @@ def process(job, role):
             receipt = json.loads(read(AV / job.name, 2048))
             if receipt.get("av") == "detected":
                 # Even a failing secondary engine must not downgrade an AV detection.
-                report["result"] = "quarantine"
+                report.update(result="quarantine", av="detected", freshness="incomplete")
             report.update(assess(job, data, receipt))
     except Exception:
         # One-shot attempts. Never retry a failed job into a candidate.
         report.setdefault("result", "hold")
     commit(target, report)
-    print(role, report.get("result", report.get("av")), flush=True)
+    print(json.dumps({"event": "inspection", "role": role,
+                      "result": report.get("result", report.get("av"))}), flush=True)
 
 
 def cycle(role):
@@ -257,6 +270,6 @@ if __name__ == "__main__":
         try:
             cycle(role)
         except Exception:
-            print("inspection queue unavailable", flush=True)
+            print(json.dumps({"event": "queue_unavailable", "role": role}), flush=True)
             time.sleep(15)
         time.sleep(3)

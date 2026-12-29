@@ -29,7 +29,8 @@ class Contract(unittest.TestCase):
         self.target = gate.REPORT / self.job.name
         self.receipt = gate.AV / self.job.name
         self.record = dict(job=self.job.name, at=int(time.time()), av="ok",
-                           bytes=len(self.payload), database="synthetic")
+                           bytes=len(self.payload), freshness="verified",
+                           database=time.strftime("ClamAV 1.5.5/12345/%a %b %d %H:%M:%S %Y", time.gmtime()))
 
     def verdict(self):
         gate.cycle("combine")
@@ -56,9 +57,39 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.verdict(), "hold")
 
     def test_mismatched_or_expired_receipt(self):
-        for change in ({"job": "other"}, {"bytes": 0}, {"at": 0}, {"at": 2**40}):
-            with self.assertRaises(ValueError):
-                gate.assess(self.job, self.payload, self.record | change)
+        with (patch.object(gate, "read", return_value=b"rules"),
+              patch.object(gate, "yara", return_value="no-hit"),
+              patch.object(gate, "video", return_value=True)):
+            self.assertEqual(gate.assess(self.job, self.payload, self.record)["result"], "candidate")
+            for change in ({"job": "other"}, {"bytes": 0}, {"at": 0}, {"at": 2**40},
+                           {"freshness": "incomplete"}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    gate.assess(self.job, self.payload, self.record | change)
+
+    def test_input_publication(self):
+        partial = gate.INBOX / ".upload"
+        partial.hardlink_to(self.job)
+        with patch.object(gate, "antivirus", return_value={"av": "ok"}) as av:
+            gate.cycle("av")
+            self.assertFalse(self.receipt.exists())
+            partial.unlink()
+            gate.cycle("av")
+            gate.cycle("av")
+            av.assert_called_once_with(self.payload)
+
+    def test_detection_survives_failed_recheck(self):
+        db = self.record["database"]
+        for last in (TimeoutError(), db.replace("12345", "12346")):
+            with patch.object(gate, "send", side_effect=[db, "stream: control FOUND", last]):
+                r = gate.antivirus(self.payload)
+                self.assertEqual((r["av"], r["freshness"]), ("detected", "incomplete"))
+            with patch.object(gate, "send", side_effect=[db, "stream: OK", last]):
+                with self.assertRaises((TimeoutError, ValueError)):
+                    gate.antivirus(self.payload)
+        with patch.object(gate, "antivirus", return_value=r):
+            gate.cycle("av")
+        with patch.object(gate, "yara", return_value="no-hit"):
+            self.assertEqual(self.verdict(), "quarantine")
 
     def test_terminal(self):
         self.receipt.write_text(json.dumps(self.record | {"av": "detected"}))

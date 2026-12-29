@@ -97,8 +97,6 @@ def install():
     for name, data, mode in [("yr", binary, 0o500), ("pilot.yar", rules(), 0o400)]:
         path = DEST / name
         path.unlink(missing_ok=True)
-        # Init containers retry against the same emptyDir after an interruption.
-        path.unlink(missing_ok=True)
         path.write_bytes(data)
         path.chmod(mode)
 
