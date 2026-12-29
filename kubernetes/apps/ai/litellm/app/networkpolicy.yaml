@@ -34,6 +34,15 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+    # k8sgpt asks for explanations of cluster problems.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: k8sgpt
+            app.kubernetes.io/name: k8sgpt-mcp
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
     # Allow ingress from other AI services (Open WebUI, etc.)
     - fromEndpoints:
         - matchLabels:

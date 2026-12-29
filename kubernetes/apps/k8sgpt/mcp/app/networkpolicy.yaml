@@ -1,0 +1,38 @@
+---
+# On top of the namespace's default-deny. The MCP has no login, so only Open
+# Connector may call it. The model is reached through LiteLLM and nothing else.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: k8sgpt-mcp
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: k8sgpt-mcp
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-connector
+      toPorts:
+        - ports: [{port: "8089", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/name: litellm
+      toPorts:
+        - ports: [{port: "4000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns:
+              - matchName: litellm.ai.svc.cluster.local

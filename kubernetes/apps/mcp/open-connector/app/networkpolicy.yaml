@@ -58,6 +58,12 @@ spec:
             app.kubernetes.io/name: wazuh-read-mcp
       toPorts:
         - ports: [{port: "9090", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: k8sgpt
+            app.kubernetes.io/name: k8sgpt-mcp
+      toPorts:
+        - ports: [{port: "8089", protocol: TCP}]
     # The relay enforces POST /mcp on ingress. Use one HTTP proxy for this hop.
     - toEndpoints:
         - matchLabels:

@@ -72,6 +72,16 @@ data:
         model_info:
           description: "Merge steward review on ChatGPT Pro. Pinned, no fallbacks."
 
+      # k8sgpt explanations. The small model explained eight test problems as well
+      # as the larger one. Short timeout: Open Connector waits 30 s for an answer.
+      - model_name: "k8sgpt-explain"
+        litellm_params:
+          model: "chatgpt/gpt-6-luna"
+          timeout: 20
+          max_retries: 0
+        model_info:
+          description: "k8sgpt explanations on ChatGPT Pro. Pinned, no fallbacks."
+
       - model_name: "chatgpt-gpt-6-luna"
         litellm_params:
           model: "chatgpt/gpt-6-luna"
