@@ -14,7 +14,7 @@ data:
       "title": "Cluster problems (k8sgpt)",
       "description": "What the scanner found in the last scan. It scans every 30 minutes and never sends alerts.",
       "schemaVersion": 39,
-      "version": 1,
+      "version": 2,
       "refresh": "5m",
       "time": {
         "from": "now-7d",
@@ -27,19 +27,19 @@ data:
         {
           "id": 1,
           "title": "Problems now",
-          "description": "Findings in the last scan. Unknown means no scan has finished in the last 40 minutes.",
+          "description": "The same objects as in the table Broken now. Unknown means no scan has finished in the last 35 minutes.",
           "type": "stat",
           "datasource": "Loki",
           "gridPos": {
             "x": 0,
             "y": 0,
-            "w": 6,
+            "w": 4,
             "h": 4
           },
           "targets": [
             {
               "refId": "A",
-              "expr": "max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [40m]))",
+              "expr": "count(sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) [35m]))) or 0 * max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [35m]))",
               "queryType": "instant",
               "instant": true
             }
@@ -79,15 +79,61 @@ data:
           }
         },
         {
+          "id": 7,
+          "title": "Hidden, known harmless",
+          "description": "Services that have no pods on purpose. They are left out of everything else here.",
+          "type": "stat",
+          "datasource": "Loki",
+          "gridPos": {
+            "x": 4,
+            "y": 0,
+            "w": 4,
+            "h": 4
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind = \"Service\" and (Name =~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` or Error =~ `.*expected label serving.knative.dev/revisionUID=.*`) [35m]))) or 0 * max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [35m]))",
+              "queryType": "instant",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "Unknown",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "none"
+          }
+        },
+        {
           "id": 2,
           "title": "k8sgpt running",
           "description": "1 when the operator answers Prometheus. It does not say whether a scan worked.",
           "type": "stat",
           "datasource": "Prometheus",
           "gridPos": {
-            "x": 6,
+            "x": 8,
             "y": 0,
-            "w": 6,
+            "w": 4,
             "h": 4
           },
           "targets": [
@@ -133,7 +179,7 @@ data:
           "title": "Problems over time",
           "description": "By kind of object.",
           "type": "timeseries",
-          "datasource": "Prometheus",
+          "datasource": "Loki",
           "gridPos": {
             "x": 12,
             "y": 0,
@@ -143,8 +189,9 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "count by (kind) (k8sgpt_number_of_results_by_type)",
-              "legendFormat": "{{kind}}"
+              "expr": "count by (Kind) (sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) [35m])))",
+              "queryType": "range",
+              "legendFormat": "{{Kind}}"
             }
           ],
           "fieldConfig": {
@@ -184,7 +231,7 @@ data:
           },
           "options": {
             "mode": "markdown",
-            "content": "The first table is the last scan. The second is every problem in the chosen time range, longest lasting first. A broken app often shows twice: once for the app and once for its pod."
+            "content": "The first table is the last scan. The second is every problem in the chosen time range, longest lasting first. A broken app often shows twice: once for the app and once for its pod.\n\nHidden: parked AI models, and a fixed list of services that have no pods on purpose. The list is in the queries of this dashboard."
           }
         },
         {
@@ -202,7 +249,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (Kind, Name, Error) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | label_format Error=`{{ regexReplaceAll \"^Error \\\\[\\\\{|\\\\s\\\\[(\\\\{[^{}]*\\\\}\\\\s?)*\\\\]\\\\}\\\\]?\" .Error \"\" | replace \" {\" \" · \" }}` [35m]))",
+              "expr": "sum by (Kind, Name, Error) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) | label_format Error=`{{ regexReplaceAll \"^Error \\\\[\\\\{|\\\\s\\\\[(\\\\{[^{}]*\\\\}\\\\s?)*\\\\]\\\\}\\\\]?\" .Error \"\" | replace \" {\" \" · \" }}` | label_format Error=`{{ regexReplaceAll \"Service has no endpoints, expected label .*\" .Error \"Service has no endpoints\" }}` [35m]))",
               "queryType": "instant",
               "instant": true
             }
@@ -327,7 +374,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json [$__range]))",
+              "expr": "sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) [$__range]))",
               "queryType": "instant",
               "instant": true
             }
