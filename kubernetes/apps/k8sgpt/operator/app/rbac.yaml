@@ -1,0 +1,69 @@
+---
+# Reads the operator's client keeps in memory for the whole cluster, and the two
+# token checks its metrics proxy does for Prometheus. Nothing here can change an
+# object.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8sgpt-operator
+rules:
+  - apiGroups: ["core.k8sgpt.ai"]
+    resources: ["k8sgpts", "results", "mutations"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services", "pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8sgpt-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8sgpt-operator
+subjects:
+  - kind: ServiceAccount
+    name: k8sgpt-operator-controller-manager
+    namespace: k8sgpt
+---
+# Its own namespace only: the findings, and the scanner it runs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: k8sgpt-operator
+rules:
+  - apiGroups: ["core.k8sgpt.ai"]
+    resources: ["k8sgpts", "k8sgpts/status", "k8sgpts/finalizers"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["core.k8sgpt.ai"]
+    resources: ["results", "results/status"]
+    verbs: ["create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k8sgpt-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: k8sgpt-operator
+subjects:
+  - kind: ServiceAccount
+    name: k8sgpt-operator-controller-manager
+    namespace: k8sgpt

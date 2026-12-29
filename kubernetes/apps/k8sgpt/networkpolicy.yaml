@@ -1,0 +1,17 @@
+---
+# Default-deny for the namespace in both directions. The operator's and the
+# scanner's own policies open only what each needs. Neither needs DNS: both
+# reach the API server and each other by address.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  endpointSelector: {}
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - {}
+  egress:
+    - {}

@@ -28,6 +28,18 @@
     },
     {
       "customType": "regex",
+      "description": "Track the k8sgpt scanner image, which the K8sGPT object names by version and digest",
+      "managerFilePatterns": [
+        "/^kubernetes/apps/k8sgpt/scan/app/k8sgpt\\.yaml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=docker depName=(?<depName>ghcr\\.io/k8sgpt-ai/k8sgpt)\\n\\s*version: (?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       "description": "Track Nyctr image release and digest without adding an image tag value",
       "managerFilePatterns": [
         "/^kubernetes/apps/security/nyctr/app/helmrelease\\.yaml$/"
