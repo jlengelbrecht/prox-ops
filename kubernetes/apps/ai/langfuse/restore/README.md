@@ -34,8 +34,10 @@ volumes before changing anything.
    `drill.yaml` and run the drill with it.
 2. Suspend the `langfuse` Kustomization and HelmRelease. Scale web, worker and
    the ClickHouse operator to 0, then the ClickHouse and Keeper StatefulSets.
-3. Restore onto the live claim. Apply a copy of only the ReplicationDestination
-   from `drill.yaml` with these fields changed, and wait for its `lastSyncTime`:
+3. Restore onto the live claim. Delete any `langfuse-clickhouse-live` left from an
+   earlier attempt, because VolSync won't run the same trigger twice. Apply a copy
+   of only the ReplicationDestination from `drill.yaml` with these fields changed,
+   and wait for its `lastSyncTime`:
 
    ```yaml
    metadata:
@@ -49,8 +51,10 @@ volumes before changing anything.
    ```
 
    Delete it afterwards. Deleting it leaves the live claim in place.
-4. Give Keeper an empty volume. Scale only the Keeper and ClickHouse
-   StatefulSets back up.
+4. Give Keeper an empty volume: with its StatefulSet at 0, delete the claim
+   `clickhouse-storage-volume-langfuse-keeper-0-0`. This can't be undone except
+   from the snapshot taken at the start. Scale only the Keeper and ClickHouse
+   StatefulSets back up, and check that the new claim's age is minutes.
 5. Run the two `SYSTEM RESTORE` statements from `verify.yaml`, the second one for
    every table. Continue once `system.replicas` lists no read-only table.
 6. Revert the update in Git, and restore the Postgres dump from before the update
