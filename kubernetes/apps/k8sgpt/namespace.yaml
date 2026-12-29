@@ -1,7 +1,7 @@
 ---
 # k8sgpt looks for broken things in the cluster and lists them in Grafana. It
 # only looks: it cannot change other namespaces, read Secrets, or reach the
-# internet, and no AI is involved.
+# internet. The scan uses no AI. The MCP can have a model explain a finding.
 apiVersion: v1
 kind: Namespace
 metadata:

@@ -1,0 +1,80 @@
+---
+# Answers "what is broken, and why?" for agents, through Open Connector. It runs
+# apart from the scanner on purpose: a failed model call throws away the whole
+# run, which here costs one answer instead of the problem list in Grafana.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8sgpt-mcp
+  annotations:
+    secret.reloader.stakater.com/reload: k8sgpt-litellm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: k8sgpt-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: k8sgpt-mcp
+    spec:
+      serviceAccountName: k8sgpt-mcp
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # k8sgpt adds its AI settings to this file, so it needs a writable copy.
+        - name: config
+          image: docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command: ["/bin/sh", "-ec", "mkdir -p /data/.config/k8sgpt && cp /config/k8sgpt.yaml /data/.config/k8sgpt/k8sgpt.yaml"]
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+      containers:
+        - name: k8sgpt
+          image: ghcr.io/k8sgpt-ai/k8sgpt:v0.4.41@sha256:1bc581442ac9c3a9e2f9a2f818c2bd84ba476b445d46fcb168073799caa58640
+          args: [serve, --mcp, --mcp-http, --mcp-port=8089]
+          env:
+            - {name: XDG_CONFIG_HOME, value: /data/.config}
+            # Explanations are kept here, so a known problem costs no new call.
+            - {name: XDG_CACHE_HOME, value: /data/.cache}
+            - {name: K8SGPT_BACKEND, value: localai}
+            - {name: K8SGPT_MODEL, value: k8sgpt-explain}
+            # The dot at the end makes it one lookup, the only one the network
+            # policy allows. Without a base URL k8sgpt would try api.openai.com.
+            - {name: K8SGPT_BASEURL, value: "http://litellm.ai.svc.cluster.local.:4000/v1"}
+            - name: K8SGPT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: k8sgpt-litellm, key: credential}
+          ports:
+            - {name: mcp, containerPort: 8089}
+          readinessProbe:
+            tcpSocket: {port: mcp}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: mcp}
+            periodSeconds: 30
+          securityContext: *locked
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: config
+          configMap: {name: k8sgpt-mcp-config}
+        # In memory: k8sgpt writes its key into its settings file.
+        - name: data
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}

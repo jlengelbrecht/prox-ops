@@ -8,6 +8,32 @@ Before registering, verify the policy of each other active MCP credential, inclu
 
 Grant `flux_read_mcp.*` and the resulting connection ID to the existing Forge key while preserving its other grants. Confirm an unrelated key is denied and Forge can read a Flux Kustomization through Open Connector. Apply the same scope check when issuing future MCP credentials.
 
+## Cluster problems with k8sgpt
+
+`k8sgpt_mcp` answers what is broken in the cluster and can have a model explain
+it. It runs in the `k8sgpt` namespace. It is not privileged and needs no
+approval, as long as `analyze` is its only usable tool:
+
+- `OOMOL_CONNECT_BLOCKED_ACTIONS` blocks its other tools for every client. They
+  read Secrets and logs or change its settings. After a k8sgpt update, compare
+  the tool list before syncing the registration and block anything new.
+- Its Kubernetes role has no Secrets, ConfigMaps or pod logs.
+- Only Open Connector can reach it, and it reaches only LiteLLM and the
+  Kubernetes API.
+
+Register it as a custom MCP named exactly `k8sgpt_mcp`, because the block list
+uses that name, at `http://k8sgpt-mcp:8089/mcp`. Use header authentication with
+`X-Open-Connector-Connection` and a named connection, as for Flux above. Grant
+`k8sgpt_mcp.analyze` and the connection only to the keys that need it, and check
+the policies of the other keys first, also as above.
+
+Without `filters` it runs the quick checks. `Service` and the webhook checks are
+too slow for the whole cluster, so ask for them with a `namespace`. `explain`
+sends the error texts to the `k8sgpt-explain` model in LiteLLM. Each problem not
+explained before takes about 2 seconds and Open Connector waits 30, so with many
+problems ask for one `namespace` or a few `filters`. If the model fails, ask
+again without `explain`.
+
 ## UniFi Network diagnostics
 
 The existing `unifi_network` connection uses the five-minute Discord lease at

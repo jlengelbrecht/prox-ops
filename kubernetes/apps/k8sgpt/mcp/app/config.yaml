@@ -1,0 +1,13 @@
+# The checks that run when the caller names none. Open Connector waits 30
+# seconds for an answer. These take about 7 together; Service takes about a
+# minute and the webhook checks 16 seconds. A caller can still ask for those,
+# best for one namespace.
+active_filters:
+  - Pod
+  - Deployment
+  - ReplicaSet
+  - StatefulSet
+  - PersistentVolumeClaim
+  - Job
+  - CronJob
+  - Node

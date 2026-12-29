@@ -1,7 +1,7 @@
 ---
-# Default-deny for the namespace in both directions. The operator's and the
-# scanner's own policies open only what each needs. Neither needs DNS: both
-# reach the API server and each other by address.
+# Default-deny for the namespace in both directions. Each workload's own policy
+# opens only what it needs. The operator and the scanner need no DNS: they reach
+# the API server and each other by address.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
