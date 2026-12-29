@@ -25,6 +25,7 @@ spec:
   trigger:
     manual: restore-once
   restic:
+    # Without restoreAsOf (an RFC 3339 time) this takes the newest backup.
     repository: langfuse-clickhouse-volsync
     destinationPVC: langfuse-clickhouse-drill
     copyMethod: Direct
