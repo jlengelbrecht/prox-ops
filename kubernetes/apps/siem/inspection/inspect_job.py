@@ -261,11 +261,26 @@ def cycle(role):
     HEARTBEAT.touch()
 
 
+def wait_for_clamd():
+    # clamd and its client start concurrently. Leave durable work untouched
+    # until the daemon can report a fresh database. No heartbeat while waiting.
+    while True:
+        try:
+            fresh(send(b"zVERSION\0"))
+            return
+        except (OSError, ValueError, OverflowError):
+            print(json.dumps({"event": "waiting_for_clamd", "role": "av"}), flush=True)
+            time.sleep(10)
+
+
 if __name__ == "__main__":
     role, = sys.argv[1:]
     if role == "health":
-        sys.exit(0 if 0 <= time.time() - HEARTBEAT.stat().st_mtime < 300 else 1)
+        sys.exit(0 if HEARTBEAT.exists() and 0 <= time.time() - HEARTBEAT.stat().st_mtime < 300 else 1)
     require(role in ("av", "combine"))
+    HEARTBEAT.unlink(missing_ok=True)
+    if role == "av":
+        wait_for_clamd()
     while True:
         try:
             cycle(role)

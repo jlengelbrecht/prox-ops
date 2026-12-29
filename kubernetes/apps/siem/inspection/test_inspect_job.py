@@ -36,6 +36,20 @@ class Contract(unittest.TestCase):
         gate.cycle("combine")
         return json.loads(self.target.read_bytes())["result"]
 
+    def test_cold_start(self):
+        def waiting(seconds):
+            self.assertGreater(seconds, 0)
+            self.assertFalse(self.receipt.exists() or self.target.exists() or gate.HEARTBEAT.exists())
+
+        current = self.record["database"]
+        replies = [FileNotFoundError(), "ClamAV 1.5.5/12345/Sun Jan 01 00:00:00 2023",
+                   current, current, "stream: OK", current]
+        with patch.object(gate, "send", side_effect=replies), patch.object(gate.time, "sleep", side_effect=waiting) as sleep:
+            gate.wait_for_clamd()
+            self.assertEqual(sleep.call_count, 2)
+            gate.cycle("av")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["av"], "ok")
+
     def test_unavailable(self):
         gate.cycle("combine")
         self.assertFalse(self.target.exists())
@@ -86,10 +100,11 @@ class Contract(unittest.TestCase):
             with patch.object(gate, "send", side_effect=[db, "stream: OK", last]):
                 with self.assertRaises((TimeoutError, ValueError)):
                     gate.antivirus(self.payload)
-        with patch.object(gate, "antivirus", return_value=r):
-            gate.cycle("av")
-        with patch.object(gate, "yara", return_value="no-hit"):
-            self.assertEqual(self.verdict(), "quarantine")
+            with (patch.object(gate, "read", return_value=b"rules"),
+                  patch.object(gate, "yara", return_value="no-hit")):
+                assessed = gate.assess(self.job, self.payload, self.record | r)
+                self.assertEqual(assessed["result"], "quarantine")
+                self.assertEqual(assessed["freshness"], "incomplete")
 
     def test_terminal(self):
         self.receipt.write_text(json.dumps(self.record | {"av": "detected"}))
