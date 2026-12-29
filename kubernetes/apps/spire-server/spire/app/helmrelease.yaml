@@ -143,6 +143,9 @@ spec:
           memory: 64Mi
         limits:
           memory: 256Mi
+      # Set because SPIRE 1.17 changes the default to P-384.
+      agentSVIDKeyType: ec-p256
+      workloadX509SVIDKeyType: ec-p256
       workloadAttestors:
         k8s:
           # Reads the node's pod list with nodes/pods. The default, nodes/proxy,

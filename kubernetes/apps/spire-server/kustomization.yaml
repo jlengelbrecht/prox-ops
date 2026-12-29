@@ -8,3 +8,4 @@ resources:
   - ./networkpolicy.yaml
   - ./crds/ks.yaml
   - ./spire/ks.yaml
+  - ./identities/ks.yaml

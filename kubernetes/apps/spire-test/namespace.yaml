@@ -1,0 +1,25 @@
+---
+# Proves SPIRE on this cluster with stand-ins for an agent, Open Approval's
+# Gate and its service (./app). Temporary: delete it, with its registrations in
+# spire-server/identities, once Open Approval uses SPIRE itself.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spire-test
+  labels:
+    kubernetes.io/metadata.name: spire-test
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# One pod that copies the registered probe's name, account and image from the
+# wrong namespace. It must not get an identity.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spire-test-other
+  labels:
+    kubernetes.io/metadata.name: spire-test-other
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
