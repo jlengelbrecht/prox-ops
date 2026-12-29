@@ -329,16 +329,17 @@ def with_ready(section, reason, status="False", name="app"):
 
 def test_only_a_failure_of_what_the_update_changed_is_blamed_on_it():
     assert blamed(seen("x/y:1.2.4", applied=MERGE, ready=0)) == ["Deployment media/app is not up on the new version"]
-    assert blamed(with_ready("kustomizations", "HealthCheckFailed")) == ["Flux Kustomization media/app is not ready"]
     for reason in ("UpgradeFailed", "RollbackSucceeded"):
         assert blamed(with_ready("helm_releases", reason)) == ["Helm release media/app is not ready"]
-    gone = seen("x/y:1.2.4", applied=MERGE)
-    del gone["media"]["deployments"][0]
-    assert blamed(gone) == ["Deployment media/app is not there"]
+    waiting = with_ready("kustomizations", "HealthCheckFailed")
+    waiting["media"]["deployments"][0].update(ready=0, available=0)
+    assert blamed(waiting) == ["Deployment media/app is not up on the new version"]
 
 
 @pytest.mark.parametrize("now", [
     seen("x/y:1.2.3", applied=BASE),                                                     # Flux is slow
+    seen("x/y:1.2.3", applied=BASE, ready=0),                                            # the old version is down
+    with_ready("kustomizations", "HealthCheckFailed"),                                   # of what, and at which commit?
     *(with_ready("kustomizations", r) for r in ("DependencyNotReady", "ArtifactFailed", "ReconciliationFailed", "Progressing", None)),
     *(with_ready("helm_releases", r) for r in ("ArtifactFailed", "SourceNotReady", "DependencyNotReady", None)),
     {}, {"media": {}}, {"media": {**seen("x/y:1.2.4", applied=MERGE)["media"], "deployments": None}},  # nobody could look
@@ -352,6 +353,16 @@ def test_nothing_is_blamed_on_the_update_while_something_else_broke_too():
     assert blamed(crash)
     crash["media"]["deployments"][1]["ready"] = 0
     assert blamed(crash) == [], "another app went down as well"
+    for reason in ("DependencyNotReady", "ArtifactFailed"):
+        after = with_ready("kustomizations", reason)
+        after["media"]["deployments"][0].update(ready=0, available=0)
+        assert blamed(after) == [], reason
+    after = seen("x/y:1.2.4", applied=MERGE, ready=0)
+    del after["media"]["deployments"][1]
+    assert blamed(after) == [], "another app is gone"
+    assert blamed(after, found(config=["removes Deployment media/other"])), "this update removes it"
+    del (fine := seen("x/y:1.2.4", applied=MERGE))["media"]["deployments"][1]
+    assert wrong(fine) == [], "somebody removed another app on purpose"
     before, after = seen(), seen("x/y:1.2.4", applied=MERGE, ready=0)
     before["media"]["helm_releases"].append({"name": "other", "ready": {"status": "True"}})
     after["media"]["helm_releases"].append({"name": "other", "ready": {"status": "False", "reason": "UpgradeFailed"}})
@@ -560,13 +571,13 @@ def test_facts_come_from_the_merge_and_both_renders(tmp_path):
         (repo / PATH).write_text(f"tag: {tag}\n")
         git("add", ".")
         git("commit", "-qm", tag)
-        doc = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "app", "namespace": "media"},
-               "spec": {"template": {"spec": {"containers": [{"name": "a", "image": f"x/y:{tag}"}]}}}}
+        doc = lambda name: {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": "media"},
+                            "spec": {"template": {"spec": {"containers": [{"name": "a", "image": f"x/y:{tag}"}]}}}}
         side = "base" if tag == "1.2.3" else "pull"
-        (renders / f"flate-{side}-all.json").write_text(json.dumps([doc]))
+        (renders / f"flate-{side}-all.json").write_text(json.dumps([doc("app")] + ([doc("old")] if side == "base" else [])))
         (renders / f"flate-{side}-all.log").write_text("\nexit 0\n")
     result = turn.gather(repo, repo, renders, NOW)
-    assert undo.earlier(result)["expected"] == {KEY: ["x/y:1.2.3"]}
+    assert undo.earlier(result)["expected"] == {KEY: ["x/y:1.2.3"], "Deployment/media/old": ["x/y:1.2.3"]}, "what it removed must come back"
     assert result["expected"] == {KEY: ["x/y:1.2.4"]} and result["namespaces"] == ["media"] and result["step"] == "patch"
     (renders / "flate-pull-all.log").write_text("\nexit 1\n")
     assert turn.gather(repo, repo, renders, NOW)["rendered"] is False

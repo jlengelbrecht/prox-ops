@@ -116,7 +116,7 @@ def test_that_bot_is_trusted_for_nothing_else():
 
 # When an update is taken back
 
-FACTS = {"head_sha": HEAD, "rendered": True, "config": ["Service media/app spec.ports"]}
+FACTS = {"head_sha": HEAD, "rendered": True, "restarts": ["Deployment/media/app"], "config": ["Service media/app spec.ports"]}
 SAID = {"available": True, "head_sha": HEAD, "migration": "none", "take_back": "yes"}
 DOWN = [Own("Deployment media/app is not up on the new version")]
 
@@ -137,6 +137,7 @@ def test_an_app_that_does_not_come_up_goes_back_when_that_is_harmless():
 @pytest.mark.parametrize("case", [
     dict(said={**SAID, "migration": "one_way"}), dict(said={**SAID, "migration": "unknown"}), dict(said={**SAID, "take_back": "no"}),
     dict(said={k: v for k, v in SAID.items() if k != "take_back"}), dict(said={}), dict(said={**SAID, "head_sha": BACK}),
+    dict(facts={**FACTS, "restarts": ["Cluster/media/db"]}),  # a database, even when only its version moves
     dict(facts={}), dict(facts={**FACTS, "rendered": False}), dict(facts={**FACTS, "head_sha": BACK}),
     dict(facts={**FACTS, "config": ["changes CustomResourceDefinition -/x.example.com"]}),
     dict(facts={**FACTS, "config": ["adds PersistentVolumeClaim media/new"]}),
@@ -186,6 +187,8 @@ def test_a_revert_that_does_not_land_never_lands_later():
     assert result["merge"] is None and "did not pass its checks" in result["why"] and bot.calls[-1][0] == "disablePullRequestAutoMerge"
     assert taken(Bot(fail=["revertPullRequest"]))["number"] is None
     assert "would not merge the revert #9 by itself (GitHub API returned a GraphQL error (UNPROCESSABLE)" in taken(Bot(fail=["enablePullRequestAutoMerge"] * 99))["why"]
+    stuck = taken(Bot(fail=["disablePullRequestAutoMerge"] * 3))["why"]
+    assert "may still merge" in stuck and "may still merge" not in taken(Bot(fail=["disablePullRequestAutoMerge"]))["why"]
     assert "was closed" in taken(Bot(), pr=revert(state="closed"))["why"]
 
 

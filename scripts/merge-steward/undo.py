@@ -30,7 +30,7 @@ _BRANCH = re.compile(r"revert-(\d{1,6})-")
 
 
 class Own(str):
-    """A problem with what the update itself changed."""
+    """A failure of the new version itself: a workload that runs it and is not up, or its Helm upgrade."""
 
 
 class Elsewhere(str):
@@ -107,7 +107,7 @@ def refuse(gh, update, found, decision, wrong, policy, asked=False, now=time.tim
         return "it may have changed stored data in a way the old version cannot read"
     if decision.get("take_back") != "yes":
         return "the AI could not say that going back to the old version is harmless"
-    kept = [c for c in found["config"] if KEEPS.search(c)]
+    kept = [c for c in found["config"] if KEEPS.search(c)] + [r for r in found["restarts"] if r.startswith("Cluster/")]
     if kept:
         return f"going back would touch more than the app: {kept[0]}"
     if any(f["status"] != "modified" for f in gh.paginate(f"pulls/{update['number']}/files")):
@@ -152,16 +152,22 @@ def take_back(gh, bot, update, clock=time.monotonic, sleep=time.sleep):
         if clock() >= deadline:
             break
         sleep(POLL)
-    try:  # nothing should merge later, when nobody is looking
-        bot.graphql(_STOP, id=opened["id"])
-    except (GitHubError, OSError):
-        pass
+    stopped = False
+    for _ in range(3):  # nothing should merge later, when nobody is looking
+        try:
+            bot.graphql(_STOP, id=opened["id"])
+            stopped = True
+            break
+        except (GitHubError, OSError):
+            sleep(5)
     try:
         pr = gh.get(f"pulls/{opened['number']}")
     except (GitHubError, OSError):
         pr = {}
     merge = pr.get("merge_commit_sha") if pr.get("merged") else None
     late = f"the revert #{opened['number']} did not pass its checks in time" if armed else f"GitHub would not merge the revert #{opened['number']} by itself ({refusal})"
+    if armed and not stopped:
+        late += "; it may still merge by itself, so close it if you do not want that"
     return {"number": opened["number"], "merge": merge, "why": "" if merge else late}
 
 

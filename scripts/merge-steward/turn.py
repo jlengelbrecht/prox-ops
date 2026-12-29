@@ -54,9 +54,11 @@ _APPLIED = re.compile(r"@sha1:([0-9a-f]{40})$")
 NO_ACCESS = "there is no read access"  # what the evidence service says about a closed namespace
 _NO_ANSWER = re.compile(r"did not answer|is not available|answered (?:429|5\d\d)")
 ERRORS = (GitHubError, OSError, ValueError)  # one failed call to GitHub
-# What Flux says when it tried this very change and it failed. A source or a dependency that is
-# not ready is not the update's fault, and neither is a cluster that refuses every change.
-FAILED = {"kustomizations": {"HealthCheckFailed"}, "helm_releases": {"UpgradeFailed", "RollbackSucceeded", "RollbackFailed", "TestFailed"}}
+# Why Flux says a Helm release is not ready when its upgrade failed.
+FAILED = {"UpgradeFailed", "RollbackSucceeded", "RollbackFailed", "TestFailed"}
+# Why something is not ready while Flux waits for it to come up. Any other reason, such as a source
+# or a dependency that is not ready, has another cause than this update.
+WAITS = {"HealthCheckFailed", "Progressing", "ProgressingWithRetry"}
 KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets", "DaemonSet": "daemonsets"}
 
 
@@ -217,8 +219,8 @@ def unwatchable(found, seen):
 def problems(found, before, now, contains):
     """What is wrong now and was not before. contains(commit) says whether it includes the merge.
 
-    A problem in what the update changed is an Own, one in something else an Elsewhere. The rest,
-    such as a merge that Flux has not applied, can be either.
+    A failure of the new version is an Own, a problem with something else an Elsewhere. The rest,
+    such as a merge that Flux has not applied, can be either and proves nothing.
     """
     wrong, folders = [], _folders(found)
     for namespace, was in before.items():
@@ -241,8 +243,9 @@ def problems(found, before, now, contains):
                 applied = _APPLIED.search(row.get("applied") or "")
                 if not _is_ready(row):
                     mine = f"{namespace}/{name}" in found["kustomizations"] if section == "kustomizations" else name in folders
-                    failed = row["ready"].get("reason") in FAILED[section] if row.get("ready") else False
-                    wrong.append((Elsewhere if not mine else Own if failed else str)(f"{title} {namespace}/{name} is not ready"))
+                    reason = (row.get("ready") or {}).get("reason")
+                    sort = Elsewhere if not mine else Own if section == "helm_releases" and reason in FAILED else str if reason in WAITS else Elsewhere
+                    wrong.append(sort(f"{title} {namespace}/{name} is not ready"))
                 elif old.get("source") == SOURCE and not (applied and contains(applied.group(1))):
                     wrong.append(f"{title} {namespace}/{name} has not applied the merge")
         for kind, section in KINDS.items():
@@ -260,20 +263,28 @@ def problems(found, before, now, contains):
         if (now.get(namespace) or {}).get(section) is None:
             wrong.append(Elsewhere(f"{kind} {namespace}/{name} cannot be read"))
         elif row is None:
-            wrong.append(Own(f"{kind} {namespace}/{name} is not there"))
+            wrong.append(f"{kind} {namespace}/{name} is not there")
         elif kind == "Cluster":
             if images and row.get("image") not in images:  # none when the operator picks it
                 wrong.append(f"database {namespace}/{name} does not have the new version yet")
             elif not _is_settled(row):
-                wrong.append(Own(f"database {namespace}/{name} is not ready"))
+                wrong.append(f"database {namespace}/{name} is not ready")
         elif key in found["on_delete"]:
             if not _is_up(row):
-                wrong.append(Own(f"{kind} {namespace}/{name} is not up"))
+                wrong.append(f"{kind} {namespace}/{name} is not up")
         elif row.get("images") != images:
             wrong.append(f"{kind} {namespace}/{name} does not have the new version yet")
         elif not _is_rolled_out(row):
             wrong.append(Own(f"{kind} {namespace}/{name} is not up on the new version"))
-    return wrong
+    return wrong + (_vanished(found, before, now) if undo.blamed(wrong) else [])
+
+
+def _vanished(found, before, now):
+    """Other workloads that were up and are gone. Somebody may have removed one, so alone it is no problem."""
+    return [Elsewhere(f"{kind} {namespace}/{name} was there before and is not now")
+            for namespace, was in before.items() for kind, section in KINDS.items() for name, old in _by_name(was, section).items()
+            if _is_up(old) and name not in _by_name(now.get(namespace), section) and f"{kind}/{namespace}/{name}" not in found["expected"]
+            and f"removes {kind} {namespace}/{name}" not in found["config"]]
 
 
 def _folders(found):
