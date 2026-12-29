@@ -63,9 +63,9 @@ spec:
       message: agent sessions can only update nodes among cluster-scoped objects
     - expression: >-
         !(variables.requestNamespace in ["access", "cert-manager", "crossplane-system",
-        "external-secrets", "knative-serving", "kserve", "kube-system", "mcp", "network",
-        "open-approval", "openbao", "rook-ceph", "spire-server", "spire-system", "spire-test",
-        "system-upgrade", "volsync-system"])
+        "external-secrets", "hsm-system", "identity-system", "knative-serving", "kserve",
+        "kube-system", "mcp", "network", "open-approval", "openbao", "rook-ceph", "spire-server",
+        "spire-system", "spire-test", "system-upgrade", "volsync-system"])
       message: agent sessions can't change this namespace
     # Gateway listeners are shared across namespaces. Reserve Open Connector,
     # the Authentik host used for workload tokens and the gateway DNS target.
