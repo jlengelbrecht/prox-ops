@@ -13,6 +13,7 @@ import lanes
 import queue_record
 import steward
 import turn
+import undo
 from classify import PASS, load_policy
 from ghapi import GitHubError
 from test_steward import REQUIRED
@@ -105,7 +106,7 @@ def found(**extra):
 
 def said(**extra):
     return {"available": True, "head_sha": HEAD, "decision": "safe", "summary": "Only the image moves.", "revert": "Goes back.",
-            "migration": "none", "question": "", **extra}
+            "migration": "none", "take_back": "yes", "question": "", **extra}
 
 
 def seen(image="x/y:1.2.3", ready=1, applied=BASE, flux="True", source=turn.SOURCE, **extra):
@@ -135,10 +136,23 @@ def test_the_smallest_and_oldest_update_goes_first():
 
 @pytest.mark.parametrize("pr", [
     pull(auto_merge=None), pull(draft=True), pull(user={"login": "someone", "type": "User"}), pull(mergeable=False),
-    pull(labels=[{"name": "steward/human-approved"}]),
+    pull(labels=[{"name": "steward/human-approved"}]), pull(mergeable=None),
 ])
 def test_who_never_gets_a_turn(pr):
-    assert chosen(GH(pr))[0] is None
+    assert chosen(GH(pr), sleep=lambda s: None)[0] is None
+
+
+def test_a_pull_request_github_is_still_checking_is_asked_for_again():
+    class Slow(GH):
+        asked = 0
+
+        def get(self, path):
+            self.asked += 1
+            return {**super().get(path), "mergeable": None if self.asked < 3 else self.last}
+    for last, number in ((True, 7), (False, None)):
+        gh = Slow(pull())
+        gh.last = last
+        assert chosen(gh, sleep=lambda s: None)[0] == number
 
 
 def test_nothing_is_picked_while_paused_or_with_a_red_check_or_for_the_owner():
@@ -303,6 +317,27 @@ def test_healthy_means_applied_new_and_up():
     assert wrong({"media": {}}) and wrong({})
 
 
+def test_only_what_the_update_changed_counts_as_its_own_problem():
+    def own(now, facts=None, before=None):
+        return [str(w) for w in wrong(now, facts, before) if isinstance(w, undo.Own)]
+    assert own(seen("x/y:1.2.4", applied=MERGE, ready=0)) == ["Deployment media/app is not up on the new version"]
+    assert own(seen("x/y:1.2.4", applied=MERGE, flux="False")) == ["Flux Kustomization media/app is not ready"]
+    after = seen("x/y:1.2.4", applied=MERGE)
+    after["media"]["helm_releases"][0]["ready"] = {"status": "False"}
+    assert own(after) == ["Helm release media/app is not ready"]
+    after["media"]["helm_releases"].append({"name": "other", "ready": {"status": "False"}})
+    before = seen()
+    before["media"]["helm_releases"].append({"name": "other", "ready": {"status": "True"}})
+    assert own(after, before=before) == ["Helm release media/app is not ready"]
+    # Flux is slow, another app went down, or a namespace cannot be read: the update may be fine.
+    assert own(seen("x/y:1.2.3", applied=BASE)) == []
+    after = seen("x/y:1.2.4", applied=MERGE)
+    after["media"]["deployments"][1]["ready"] = 0
+    assert wrong(after) and own(after) == []
+    after["media"]["kustomizations"] = None
+    assert own(after) == []
+
+
 DB = "Cluster/media/db"
 
 
@@ -446,13 +481,39 @@ def reported(tmp_path, monkeypatch, *args, gh=None):
 def test_an_unhealthy_app_pauses_the_queue_and_so_does_not_knowing(tmp_path, monkeypatch):
     merged = ("--merge", MERGE)
     assert reported(tmp_path, monkeypatch, *merged)[0]["labels"] == [turn.PAUSED], "no result"
-    (tmp_path / "watch.json").write_text('["Deployment media/app is not up"]')
+    (tmp_path / "watch.json").write_text('{"wrong": ["Deployment media/app is not up"], "own": []}')
     issue, = reported(tmp_path, monkeypatch, *merged)
     assert issue["assignees"] == ["o"] and "media/app is not up" in issue["body"]
     (tmp_path / "watch.json").write_text("{")
     assert reported(tmp_path, monkeypatch, *merged)
-    (tmp_path / "watch.json").write_text("[]")
+    (tmp_path / "watch.json").write_text('{"wrong": [], "own": []}')
     assert reported(tmp_path, monkeypatch, *merged) == []
+
+
+def test_an_update_taken_back_tells_the_owner_and_only_a_second_one_pauses(tmp_path, monkeypatch):
+    def told(settled='{"wrong": []}', issues=(), back='{"number": 9, "merge": "x", "why": ""}', wrong='["Deployment media/app is not up"]', *args):
+        for name, text in (("watch", f'{{"wrong": {wrong}, "own": []}}'), ("undo", back), ("settle", settled)):
+            (tmp_path / f"{name}.json").write_text(text)
+        return reported(tmp_path, monkeypatch, "--merge", MERGE, *args, gh=GH(pull(), issues=issues))[0]
+    fine = told()
+    assert fine["labels"] == [turn.UNDONE] and "#9" in fine["body"] and "media/app is not up" in fine["body"] and fine["assignees"] == ["o"]
+    long_ago, today = {"created_at": "2020-01-01T00:00:00Z"}, {"created_at": "2999-01-01T00:00:00Z"}
+    assert told(issues=[long_ago])["labels"] == [turn.UNDONE]
+    assert told(issues=[today])["labels"] == [turn.UNDONE, turn.PAUSED]
+    still = told(settled='{"wrong": ["Deployment media/app is not there"]}')
+    assert still["labels"] == [turn.PAUSED] and "still not healthy" in still["body"] and "is not there" in still["body"]
+    assert told(settled="")["labels"] == [turn.PAUSED], "nobody knows whether it helped"
+    refused = told(back='{"number": null, "merge": null, "why": "it may have changed stored data"}')
+    assert refused["labels"] == [turn.PAUSED] and "It was not taken back: it may have changed stored data" in refused["body"]
+    assert "Revert button" in refused["body"] and "the step that decides about it broke" in told(back="")["body"]
+
+
+def test_an_undo_the_owner_asked_for_pauses_nothing_when_it_is_refused(tmp_path, monkeypatch):
+    (tmp_path / "undo.json").write_text('{"number": null, "merge": null, "why": "x"}')
+    assert reported(tmp_path, monkeypatch, "--merge", "", "--asked") == []
+    (tmp_path / "undo.json").write_text('{"number": 9, "merge": "x", "why": ""}')
+    (tmp_path / "settle.json").write_text('{"wrong": []}')
+    assert "because you asked" in reported(tmp_path, monkeypatch, "--merge", "", "--asked")[0]["body"]
 
 
 def test_a_broken_release_pauses_only_when_something_merged_or_still_can(tmp_path, monkeypatch):
@@ -485,6 +546,7 @@ def test_facts_come_from_the_merge_and_both_renders(tmp_path):
         (renders / f"flate-{side}-all.json").write_text(json.dumps([doc]))
         (renders / f"flate-{side}-all.log").write_text("\nexit 0\n")
     result = turn.gather(repo, repo, renders, NOW)
+    assert undo.earlier(result)["expected"] == {KEY: ["x/y:1.2.3"]}
     assert result["expected"] == {KEY: ["x/y:1.2.4"]} and result["namespaces"] == ["media"] and result["step"] == "patch"
     (renders / "flate-pull-all.log").write_text("\nexit 1\n")
     assert turn.gather(repo, repo, renders, NOW)["rendered"] is False
@@ -504,10 +566,14 @@ def test_each_job_holds_only_what_it_needs():
     jobs = WORKFLOW["jobs"]
     assert WORKFLOW["permissions"] == {} and WORKFLOW["concurrency"]["cancel-in-progress"] is False
     writes = {name: {k for k, v in job["permissions"].items() if v == "write"} for name, job in jobs.items()}
-    assert writes == {"pick": set(), "render": set(), "agent": set(), "watch": set(), "release": {"pull-requests", "issues"}, "report": {"issues"}}
-    secrets = {name: {w for w in ("STEWARD_APP_PRIVATE_KEY", "MERGE_STEWARD_LLM_KEY") if w in yaml.safe_dump(job)} for name, job in jobs.items()}
+    assert writes == {"pick": set(), "render": set(), "agent": set(), "watch": set(), "release": {"pull-requests", "issues"}, "undo": set(), "settle": set(), "report": {"issues"}}
+    secrets = {name: {w for w in ("STEWARD_APP_PRIVATE_KEY", "MERGE_STEWARD_LLM_KEY", "BOT_APP_PRIVATE_KEY") if w in yaml.safe_dump(job)} for name, job in jobs.items()}
     assert secrets == {"pick": set(), "render": set(), "agent": {"MERGE_STEWARD_LLM_KEY"}, "watch": set(),
-                       "release": {"STEWARD_APP_PRIVATE_KEY"}, "report": set()}
+                       "release": {"STEWARD_APP_PRIVATE_KEY"}, "undo": {"BOT_APP_PRIVATE_KEY"}, "settle": set(), "report": set()}
+    token = next(s for s in jobs["undo"]["steps"] if "create-github-app-token" in s.get("uses", ""))["with"]
+    assert {k: v for k, v in token.items() if k.startswith("permission-")} == {"permission-contents": "write", "permission-pull-requests": "write"}
+    assert not {"owner", "repositories"} & set(token), "only this repository"
+    assert jobs["undo"]["runs-on"] == "ubuntu-latest", "never on the runner that hosts the AI"
     assert jobs["agent"]["environment"] == "merge-steward-review" and jobs["release"]["environment"] == "merge-steward"
     for name, job in jobs.items():
         for step in job["steps"]:
@@ -527,6 +593,17 @@ def test_the_facts_never_pass_through_the_runner_of_the_ai():
         steps = WORKFLOW["jobs"][name]["steps"]
         assert [s["with"]["name"] for s in steps if "download-artifact" in s.get("uses", "")] == ["queue-render", "queue-decision"]
         assert any("--facts" in s.get("run", "") for s in steps)
+
+
+def test_an_undo_follows_a_failed_watch_or_the_owners_request():
+    jobs = WORKFLOW["jobs"]
+    assert "needs.watch.outputs.healthy == 'false'" in jobs["undo"]["if"] and "github.ref_name ==" in jobs["undo"]["if"]
+    assert "!inputs.undo_run" in jobs["pick"]["if"], "it is no turn"
+    assert jobs["settle"]["if"] == "!cancelled() && needs.undo.outputs.merge != ''"
+    for name in ("undo", "settle"):
+        for step in jobs[name]["steps"]:
+            if step.get("with", {}).get("name") in ("queue-render", "queue-decision") and "download" in step["uses"]:
+                assert step["with"]["run-id"] == "${{ inputs.undo_run || github.run_id }}"
 
 
 def test_the_queue_is_off_until_switched_on_and_by_hand_a_dry_run():

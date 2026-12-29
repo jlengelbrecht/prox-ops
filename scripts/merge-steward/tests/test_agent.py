@@ -153,7 +153,7 @@ POINTS = {"U1": "What breaks?", "U2": "Is it used?"}
 
 
 def answer(**changes):
-    return {"decision": "safe", "summary": "Only the image moves.", "revert": "Goes back cleanly.", "migration": "none", "question": "",
+    return {"decision": "safe", "summary": "Only the image moves.", "revert": "Goes back cleanly.", "migration": "none", "take_back": "yes", "question": "",
             "cluster_lookups": [], "points": [{"id": "U1", "answer": "FOO is gone.", "evidence": ["E1"]},
                                               {"id": "U2", "answer": "FOO is not set.", "evidence": ["E1"]}], **changes}
 
@@ -163,7 +163,7 @@ def answer(**changes):
     ({"points": [{"id": "U1", "answer": "x", "evidence": ["E9"]}, {"id": "U2", "answer": "x", "evidence": ["E1"]}]}, "not a lookup"),
     ({"points": [{"id": "U1", "answer": "x", "evidence": []}, {"id": "U2", "answer": "x", "evidence": ["E1"]}]}, "cites no lookup"),
     ({"decision": "ask_owner"}, "needs one"), ({"question": "Please review?"}, "question is for ask_owner"),
-    ({"revert": " "}, "revert is empty"), ({"summary": ""}, "summary is empty"), ({"points": "none"}, "must be a list")])
+    ({"take_back": "maybe"}, "take_back must be"), ({"revert": " "}, "revert is empty"), ({"summary": ""}, "summary is empty"), ({"points": "none"}, "must be a list")])
 def test_a_decision_without_evidence_is_not_accepted(change, why):
     assert any(why in p for p in agent.problems(answer(**change), POINTS, {"E1": {}}))
     assert agent.problems(answer(), POINTS, {"E1": {}}) == []

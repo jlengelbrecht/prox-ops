@@ -26,6 +26,7 @@ import publish
 import queue_record
 import render
 import review
+import undo
 from classify import HOLD, NEEDS, OUT_OF_SCOPE, PASS, Stage
 from ghapi import GitHub, GitHubError
 
@@ -379,6 +380,19 @@ def publish_out_of_scope(gh, app_gh, pr, policy, dry_run):
     return PASS
 
 
+def publish_undo(gh, app_gh, pr, undone, dry_run):
+    """Post success for a pull request that takes one update back and does nothing else."""
+    number, sha, reason = pr["number"], pr["head"]["sha"], f"puts back exactly what #{undone} changed"
+    print(json.dumps({"pr": number, "sha": sha[:12], "verdict": PASS, "reason": reason}))
+    if dry_run:
+        return PASS
+    if gh.get(f"pulls/{number}")["head"]["sha"] != sha:
+        print(f"PR #{number}: head moved during evaluation; leaving it to the newer run", file=sys.stderr)
+        return None
+    publish.publish_check(app_gh, sha, PASS, reason, fold.summary([Stage("undo", PASS, reason)], PASS, reason))
+    return PASS
+
+
 def queue_stage(gh, pr, files, policy):
     """With the merge queue on, a Renovate update lands in its turn or by the owner's label, never from here.
 
@@ -401,6 +415,9 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
     if classify.out_of_scope(pr, policy):
         return publish_out_of_scope(gh, app_gh, pr, policy, dry_run)
     number, sha = pr["number"], pr["head"]["sha"]
+    undone = undo.undoes(gh, pr, policy)
+    if undone:
+        return publish_undo(gh, app_gh, pr, undone, dry_run)
     labels = {l["name"] for l in pr["labels"]}
     label = policy["override_label"]
     comment, stale = publish.find_comments(gh, number, policy)

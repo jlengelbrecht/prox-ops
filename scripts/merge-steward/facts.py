@@ -484,6 +484,6 @@ def gather(files, history, now, before=None, after=None, unused=()):
                   "kinds": {n: sorted({c["kind"] for c in changed["changes"] if c["namespace"] == n})
                             for n in {c["namespace"] for c in changed["changes"] if c["namespace"]}},
                   "kustomizations": cluster.owners(facts["files"]) if changed["changes"] else [],
-                  "expected": cluster.expected(found["restarts"]), "on_delete": cluster.on_delete(found["restarts"]),
+                  "expected": cluster.expected(found["restarts"]), "expected_before": Cluster(before).expected(found["restarts"]), "on_delete": cluster.on_delete(found["restarts"]),
                   "data": cluster.data(found["restarts"]), "stuck_rollouts": cluster.stuck_rollouts(found["restarts"])}
     return facts

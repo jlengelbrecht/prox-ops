@@ -5,7 +5,9 @@
     baseline  how the apps it touches look before the merge                 (cluster questions)
     release   check the AI's decision against the rules and let GitHub merge (the steward app)
     watch     wait until Flux applied the merge and the apps are healthy     (cluster questions)
-    report    pause the queue and tell the owner when they are not           (GitHub, issues)
+    undo      take the update back when what it changed does not come up      (undo.py; the bot app)
+    settle    watch again, now for the old version                           (cluster questions)
+    report    tell the owner, and pause the queue unless all is well again   (GitHub, issues)
 
 The AI (agent.py) only ever gives an opinion. release is code: it re-reads the PR, and what the AI
 says cannot get an update past the owner's list, a failing check, a change Kubernetes refuses, a
@@ -33,13 +35,16 @@ import lanes
 import publish
 import review
 import steward
+import undo
 from classify import HOLD, NEEDS, PASS, Stage
 from ghapi import GitHub, GitHubError, SplitGitHub
 from queue_record import MARKER, RELEASED, RETRY_HOURS, answered, remembered, stamp
+from undo import Own
 
 HERE = Path(__file__).resolve().parent
 PAUSED = "steward/paused"      # on the issue that stops the queue
 QUESTION = "steward/question"  # on a PR that waits for the owner
+UNDONE = "steward/undone"      # on the issue that tells the owner an update was taken back
 MERGE_WAIT = 300               # seconds GitHub may take to merge once the check is green
 WATCH, SETTLE, POLL = 1500, 180, 30  # seconds: all of the watch, how long health must last, between looks
 MAX_NAMESPACES = 12
@@ -83,7 +88,16 @@ def ready_checks(gh, pr, policy):
     return checks.evaluate(runs, statuses, policy)[0]
 
 
-def pick(gh, policy, rules, now, only=None):
+def mergeable(gh, number, sleep):
+    """The PR once GitHub knows whether it conflicts with main. After every merge it works that out anew."""
+    for left in reversed(range(5)):
+        pr = gh.get(f"pulls/{number}")
+        if pr.get("mergeable") is not None or not left:
+            return pr
+        sleep(3)
+
+
+def pick(gh, policy, rules, now, only=None, sleep=time.sleep):
     """(PR, reason). The PR is None when there is nothing to do."""
     if [i for i in gh.paginate(f"issues?state=open&labels={PAUSED}") if not i.get("pull_request")]:
         return None, "the queue is paused by an open issue"
@@ -96,12 +110,12 @@ def pick(gh, policy, rules, now, only=None):
         record = None if only else remembered(gh, number, policy)[1]
         if record and record["head"] == listed["head"]["sha"] and record["outcome"] != "retry":
             continue
-        pr, files = gh.get(f"pulls/{number}"), gh.paginate(f"pulls/{number}/files")
+        pr, files = mergeable(gh, number, sleep), gh.paginate(f"pulls/{number}/files")
         if settled(record, pr, files, now):
             continue
         if lanes.owner_reason(lanes.diff_facts(files), classify.parse_packages(pr.get("body")), rules):
             continue
-        if pr.get("mergeable") is False or ready_checks(gh, pr, policy).verdict != PASS:
+        if pr.get("mergeable") is not True or ready_checks(gh, pr, policy).verdict != PASS:
             continue
         return pr, "next in line"
     return None, f"none of {len(waiting)} updates is ready for a turn"
@@ -198,8 +212,12 @@ def unwatchable(found, seen):
 
 
 def problems(found, before, now, contains):
-    """What is wrong now and was not before. contains(commit) says whether it includes the merge."""
-    wrong = []
+    """What is wrong now and was not before. contains(commit) says whether it includes the merge.
+
+    What only this update can have caused is an Own. A Flux that is slow, or another app that went
+    down in the meantime, is not: taking the update back might not help there.
+    """
+    wrong, folders = [], _folders(found)
     for namespace, was in before.items():
         sections = now.get(namespace) or {}
         for section, title in (("kustomizations", "Flux Kustomization"), ("helm_releases", "Helm release")):
@@ -219,7 +237,8 @@ def problems(found, before, now, contains):
                     continue
                 applied = _APPLIED.search(row.get("applied") or "")
                 if not _is_ready(row):
-                    wrong.append(f"{title} {namespace}/{name} is not ready")
+                    mine = f"{namespace}/{name}" in found["kustomizations"] if section == "kustomizations" else name in folders
+                    wrong.append((Own if mine else str)(f"{title} {namespace}/{name} is not ready"))
                 elif old.get("source") == SOURCE and not (applied and contains(applied.group(1))):
                     wrong.append(f"{title} {namespace}/{name} has not applied the merge")
         for kind, section in KINDS.items():
@@ -234,20 +253,25 @@ def problems(found, before, now, contains):
         kind, namespace, name = key.split("/")
         row = _by_name(now.get(namespace), KINDS.get(kind, "postgres")).get(name)
         if row is None:
-            wrong.append(f"{kind} {namespace}/{name} is not there")
+            wrong.append(Own(f"{kind} {namespace}/{name} is not there"))
         elif kind == "Cluster":
             if images and row.get("image") not in images:  # none when the operator picks it
                 wrong.append(f"database {namespace}/{name} does not have the new version yet")
             elif not _is_settled(row):
-                wrong.append(f"database {namespace}/{name} is not ready")
+                wrong.append(Own(f"database {namespace}/{name} is not ready"))
         elif key in found["on_delete"]:
             if not _is_up(row):
-                wrong.append(f"{kind} {namespace}/{name} is not up")
+                wrong.append(Own(f"{kind} {namespace}/{name} is not up"))
         elif row.get("images") != images:
             wrong.append(f"{kind} {namespace}/{name} does not have the new version yet")
         elif not _is_rolled_out(row):
-            wrong.append(f"{kind} {namespace}/{name} is not up on the new version")
+            wrong.append(Own(f"{kind} {namespace}/{name} is not up on the new version"))
     return wrong
+
+
+def _folders(found):
+    """A Helm release is this update's when it is named after a directory the update changes."""
+    return {part for file in found["files"] for part in file.split("/")[:-1]}
 
 
 def unhealthy_before(found, seen):
@@ -258,8 +282,7 @@ def unhealthy_before(found, seen):
         row = _by_name(seen.get(namespace), "kustomizations").get(name)
         if row and (row.get("suspended") or not _is_ready(row)):
             down.append(f"Flux Kustomization {owner}")
-    # A Helm release is this update's when it is named after a directory the update changes.
-    folders = {part for file in found["files"] for part in file.split("/")[:-1]}
+    folders = _folders(found)
     for namespace, sections in seen.items():
         down += [f"Helm release {namespace}/{name}" for name, row in _by_name(sections, "helm_releases").items()
                  if name in folders and (row.get("suspended") or not _is_ready(row))]
@@ -407,6 +430,8 @@ def comment(pr, files, outcome, reason, decision, now, label):
         if outcome != "merged" and decision["summary"] != reason:
             lines += [f"**What the AI found:** {fold.clean(decision['summary'], 900)}", ""]
         lines += [f"**If reverted:** {fold.clean(decision['revert'], 400)}", ""]
+    if outcome == "merged" and os.environ.get("GITHUB_RUN_ID"):
+        lines.append(f"To take it back later, run the workflow Merge Steward Queue with pr `{pr['number']}`, undo_run `{os.environ['GITHUB_RUN_ID']}` and no dry run.")
     if outcome in ("question", "unsafe", "owner"):
         lines.append(f"To merge it, add the label `{label}`. To skip it, close this pull request. A new version gets a new look.")
     elif outcome == "retry":
@@ -487,18 +512,46 @@ def release(gh, app_gh, number, policy, rules, head, found, decision, seen, dry_
 
 # report
 
-def report(gh, number, wrong, merged=True):
-    """Pause the queue: an open issue, assigned to the owner so that GitHub notifies them."""
-    owner, number = gh.repo.split("/")[0], int(number)
-    body = "\n".join([
-        f"The queue merged #{number} and the cluster did not look healthy afterwards:" if merged else
-        f"The queue let #{number} through, but its turn broke before GitHub merged it. It can still merge, and nobody would watch it:", "",
-        *(f"- {fold.clean(w)}" for w in wrong[:20]), "",
-        "Nothing else merges from the queue until this issue is closed.", "",
-        f"To undo the update, use the Revert button on #{number}. Close this issue when the app is fine again." if merged else
-        f"Look at #{number}, then close this issue."])
-    ensure_label(gh, PAUSED, "b60205", "Merge steward: the queue is stopped while this is open")
-    gh.post("issues", {"title": f"Merge queue paused after #{number}", "body": body, "labels": [PAUSED], "assignees": [owner]})
+def _open_issue(gh, title, body, labels):
+    """An issue assigned to the owner, so that GitHub notifies them."""
+    for name, color, text in ((PAUSED, "b60205", "Merge steward: the queue is stopped while this is open"),
+                              (UNDONE, "fbca04", "Merge steward: an update was taken back")):
+        if name in labels:
+            ensure_label(gh, name, color, text)
+    gh.post("issues", {"title": title, "body": "\n".join(body), "labels": labels, "assignees": [gh.repo.split("/")[0]]})
+
+
+def report(gh, number, wrong, merged=True, back=None, left=None, now=time.time):
+    """Tell the owner, and pause the queue unless the update was taken back and all is well again.
+
+    back: what undo wrote, if it ran. left: what settle still found wrong, None when it did not finish.
+    """
+    listed = [f"- {fold.clean(w)}" for w in wrong[:20]]
+    if merged and back and back.get("merge") and left == []:
+        recent = [i for i in gh.paginate(f"issues?state=all&labels={UNDONE}&since={stamp(now() - 86400)}")
+                  if not i.get("pull_request") and i["created_at"] >= stamp(now() - 86400)]
+        body = [f"The queue merged #{number}, but it did not come up:" if wrong else f"#{number} was taken back because you asked for it.", "", *listed, "",
+                f"It was taken back with #{back['number']}, and the old version is healthy again. Renovate leaves this version to you now; a newer one gets a new look.", ""]
+        body.append("This is the second one within a day, so nothing else merges from the queue until this issue is closed." if recent else
+                    "The queue goes on. There is nothing you have to do; close this issue when you have read it.")
+        _open_issue(gh, f"Took back #{number}", body, [UNDONE, PAUSED] if recent else [UNDONE])
+        return
+    body = [f"The queue merged #{number} and the cluster did not look healthy afterwards:" if merged else
+            f"The queue let #{number} through, but its turn broke before GitHub merged it. It can still merge, and nobody would watch it:", "", *listed, ""]
+    if merged and back and back.get("merge"):
+        body += [f"It was taken back with #{back['number']}, but the cluster is still not healthy:" if left else
+                 f"It was taken back with #{back['number']}, but nobody could check whether that helped.", "", *(f"- {fold.clean(w)}" for w in (left or [])[:20]), ""]
+    elif merged:
+        why = (back or {}).get("why") or "the step that decides about it broke"
+        body += [f"It was not taken back: {fold.clean(why, 300)}.", ""]
+    body += ["Nothing else merges from the queue until this issue is closed.", ""]
+    if not merged:
+        body.append(f"Look at #{number}, then close this issue.")
+    elif not (back or {}).get("merge"):
+        body.append(f"To undo the update, use the Revert button on #{number}. Close this issue when the app is fine again.")
+    else:
+        body.append("Close this issue when the app is fine again.")
+    _open_issue(gh, f"Merge queue paused after #{number}", body, [PAUSED])
 
 
 def broken_turn(gh, number, policy):
@@ -520,7 +573,7 @@ def _read(path, default):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("step", choices=("pick", "facts", "baseline", "release", "watch", "report"))
+    parser.add_argument("step", choices=("pick", "facts", "baseline", "release", "watch", "undo", "settle", "report"))
     parser.add_argument("--pr", type=int)
     parser.add_argument("--head", default="")
     parser.add_argument("--base-sha", default="")
@@ -531,6 +584,7 @@ def main(argv=None):
     parser.add_argument("--pull", type=Path)
     parser.add_argument("--renders", type=Path)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--asked", action="store_true", help="undo: the owner asked for it")
     args = parser.parse_args(argv)
     policy, rules = classify.load_policy(HERE / "policy.yaml"), lanes.load()
     # From the render job itself, not by way of the runner that hosts the AI.
@@ -565,18 +619,38 @@ def main(argv=None):
         output(outcome=outcome, merge=merge or "")
     elif args.step == "watch":
         wrong = watch(agent.Cluster(os.environ["EVIDENCE_URL"]), found, _read(args.dir / "baseline.json", {}), includes(gh, args.merge))
-        (args.dir / "watch.json").write_text(json.dumps(wrong))
+        (args.dir / "watch.json").write_text(json.dumps({"wrong": wrong, "own": [w for w in wrong if isinstance(w, Own)]}))
+        output(healthy="false" if wrong else "true")
         print("healthy" if not wrong else "\n".join(wrong))
+    elif args.step == "undo":
+        update, wrong = gh.get(f"pulls/{args.pr}"), _read(args.dir / "watch.json", {})
+        why = undo.refuse(gh, update, found, _read(args.dir / "result.json", {}), [Own(w) for w in wrong.get("own") or []], policy, args.asked)
+        back = {"number": None, "merge": None, "why": why or ("a dry run" if args.dry_run else "")}
+        if not why and not args.dry_run:
+            back = undo.take_back(gh, GitHub(os.environ["BOT_TOKEN"], gh.repo), update)
+        (args.dir / "undo.json").write_text(json.dumps(back))
+        output(merge=back["merge"] or "")
+        print(json.dumps(back))
+    elif args.step == "settle":
+        left = watch(agent.Cluster(os.environ["EVIDENCE_URL"]), undo.earlier(found), _read(args.dir / "baseline.json", {}), includes(gh, args.merge))
+        (args.dir / "settle.json").write_text(json.dumps({"wrong": left}))
+        print("healthy" if not left else "\n".join(left))
     else:
         # No result means a step broke, and then nobody knows.
         done, merged = args.merge and (args.dir / "watch.json").exists(), True
-        wrong = _read(args.dir / "watch.json", ["the result of the watch cannot be read"]) if done else ["the turn broke before the watch was done"]
-        if not args.merge:
+        wrong = _read(args.dir / "watch.json", {}).get("wrong", ["the result of the watch cannot be read"]) if done else ["the turn broke before the watch was done"]
+        back = _read(args.dir / "undo.json", {})
+        if args.asked:
+            wrong = []
+            if not back.get("merge"):  # nothing changed, so there is nothing to pause for
+                print(f"::error::#{args.pr} was not taken back: {fold.clean(back.get('why') or 'the step broke', 300)}")
+                return 1
+        elif not args.merge:
             merged, tell = broken_turn(gh, args.pr, policy)
             wrong = wrong if tell else []
-        if wrong:
-            report(gh, args.pr, wrong, merged)
-        print("paused" if wrong else "healthy")
+        if wrong or args.asked:
+            report(gh, args.pr, wrong, merged, back, _read(args.dir / "settle.json", {}).get("wrong"))
+        print("reported" if wrong or args.asked else "healthy")
     return 0
 
 
