@@ -1,0 +1,86 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: yara-x-offline
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: yara-x
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yara-x
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}
+  progressDeadlineSeconds: 660
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: yara-x
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: yara-x
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: install
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          command: ["python3", "-IB", "/config/assets.py", "install"]
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 384Mi, ephemeral-storage: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: assets, mountPath: /cache, readOnly: true}
+            - {name: engine, mountPath: /engine}
+      containers:
+        - name: scanner
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          # On-demand pilot. No inbound listener, queue or release action.
+          command: ["sleep", "infinity"]
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi}
+            limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 4Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: engine, mountPath: /engine, readOnly: true}
+            - {name: scratch, mountPath: /tmp}
+          readinessProbe:
+            exec:
+              command: ["python3", "-IB", "/config/scan.py", "--self-test"]
+            periodSeconds: 180
+            timeoutSeconds: 15
+            failureThreshold: 2
+      volumes:
+        - name: config
+          configMap:
+            name: yara-x-config
+        - name: assets
+          persistentVolumeClaim:
+            claimName: yara-x-assets
+            readOnly: true
+        - name: engine
+          emptyDir: {sizeLimit: 96Mi}
+        - name: scratch
+          emptyDir: {sizeLimit: 3400Mi}
