@@ -185,6 +185,7 @@ def test_a_revert_that_does_not_land_never_lands_later():
     result = taken(bot)
     assert result["merge"] is None and "did not pass its checks" in result["why"] and bot.calls[-1][0] == "disablePullRequestAutoMerge"
     assert taken(Bot(fail=["revertPullRequest"]))["number"] is None
+    assert "would not merge the revert #9 by itself (GitHub API returned a GraphQL error (UNPROCESSABLE)" in taken(Bot(fail=["enablePullRequestAutoMerge"] * 99))["why"]
     assert "was closed" in taken(Bot(), pr=revert(state="closed"))["why"]
 
 

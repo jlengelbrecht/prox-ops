@@ -336,6 +336,12 @@ def test_only_what_the_update_changed_counts_as_its_own_problem():
     assert wrong(after) and own(after) == []
     after["media"]["kustomizations"] = None
     assert own(after) == []
+    # Not being able to look is not the same as an app that is gone.
+    for blind in ({}, {"media": {}}, {"media": {**seen("x/y:1.2.4", applied=MERGE)["media"], "deployments": None}}):
+        assert "Deployment media/app cannot be read" in wrong(blind) and own(blind) == []
+    gone = seen("x/y:1.2.4", applied=MERGE)
+    del gone["media"]["deployments"][0]
+    assert own(gone) == ["Deployment media/app is not there"]
 
 
 DB = "Cluster/media/db"

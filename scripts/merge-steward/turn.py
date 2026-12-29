@@ -251,8 +251,11 @@ def problems(found, before, now, contains):
                     wrong.append(f"{kind} {namespace}/{name} was up before and is not now")
     for key, images in found["expected"].items():
         kind, namespace, name = key.split("/")
-        row = _by_name(now.get(namespace), KINDS.get(kind, "postgres")).get(name)
-        if row is None:
+        section = KINDS.get(kind, "postgres")
+        row = _by_name(now.get(namespace), section).get(name)
+        if (now.get(namespace) or {}).get(section) is None:
+            wrong.append(f"{kind} {namespace}/{name} cannot be read")  # says nothing about the app
+        elif row is None:
             wrong.append(Own(f"{kind} {namespace}/{name} is not there"))
         elif kind == "Cluster":
             if images and row.get("image") not in images:  # none when the operator picks it

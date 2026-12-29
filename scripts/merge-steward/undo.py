@@ -124,14 +124,14 @@ def take_back(gh, bot, update, clock=time.monotonic, sleep=time.sleep):
         opened = bot.graphql(_REVERT, id=update["node_id"], body=body)["revertPullRequest"]["revertPullRequest"]
     except (GitHubError, OSError, KeyError, TypeError) as err:
         return {"number": None, "merge": None, "why": f"GitHub could not open the revert ({err})"}
-    deadline, armed = clock() + LAND, False
+    deadline, armed, refusal = clock() + LAND, False, ""
     while True:
         try:
             if not armed:
                 bot.graphql(_MERGE, id=opened["id"], head=opened["headRefOid"])
                 armed = True
-        except (GitHubError, OSError):
-            pass  # GitHub refuses until it has looked at the new pull request; the next round asks again
+        except (GitHubError, OSError) as err:
+            refusal = str(err)  # GitHub refuses until it has looked at the new pull request; the next round asks again
         try:
             pr = gh.get(f"pulls/{opened['number']}")
             if pr.get("merged"):
@@ -152,7 +152,8 @@ def take_back(gh, bot, update, clock=time.monotonic, sleep=time.sleep):
     except (GitHubError, OSError):
         pr = {}
     merge = pr.get("merge_commit_sha") if pr.get("merged") else None
-    return {"number": opened["number"], "merge": merge, "why": "" if merge else f"the revert #{opened['number']} did not pass its checks in time"}
+    late = f"the revert #{opened['number']} did not pass its checks in time" if armed else f"GitHub would not merge the revert #{opened['number']} by itself ({refusal})"
+    return {"number": opened["number"], "merge": merge, "why": "" if merge else late}
 
 
 def earlier(found):
