@@ -11,3 +11,4 @@ resources:
   - copilot/access-ks.yaml
   - clamav/ks.yaml
   - yara-x/ks.yaml
+  - release/ks.yaml
