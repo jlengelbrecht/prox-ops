@@ -1,0 +1,82 @@
+"""Offline contract tests. No real scanner, mounts or network needed."""
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import inspect_job as gate
+
+
+class Contract(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name in ("INBOX", "AV", "REPORT", "HEARTBEAT"):
+            path = root / name
+            if name != "HEARTBEAT":
+                path.mkdir()
+            change = patch.object(gate, name, path)
+            change.start()
+            self.addCleanup(change.stop)
+        self.payload = b"test fixture"
+        digest = hashlib.sha256(self.payload).hexdigest()
+        self.job = gate.INBOX / ("a" * 32 + "-" + digest + ".mp4")
+        self.job.write_bytes(self.payload)
+        self.target = gate.REPORT / self.job.name
+        self.receipt = gate.AV / self.job.name
+        self.record = dict(job=self.job.name, at=int(time.time()), av="ok",
+                           bytes=len(self.payload), database="synthetic")
+
+    def verdict(self):
+        gate.cycle("combine")
+        return json.loads(self.target.read_bytes())["result"]
+
+    def test_unavailable(self):
+        gate.cycle("combine")
+        self.assertFalse(self.target.exists())
+        with patch.object(gate, "send", side_effect=TimeoutError):
+            gate.cycle("av")
+        self.assertEqual(self.verdict(), "hold")
+
+    def test_wrong_bytes(self):
+        self.job.write_bytes(b"changed")
+        with patch.object(gate, "antivirus") as av:
+            gate.cycle("av")
+            av.assert_not_called()
+        self.assertEqual(self.verdict(), "hold")
+
+    def test_nonregular(self):
+        self.job.unlink()
+        self.job.symlink_to(self.target)
+        gate.cycle("av")
+        self.assertEqual(self.verdict(), "hold")
+
+    def test_mismatched_or_expired_receipt(self):
+        for change in ({"job": "other"}, {"bytes": 0}, {"at": 0}, {"at": 2**40}):
+            with self.assertRaises(ValueError):
+                gate.assess(self.job, self.payload, self.record | change)
+
+    def test_terminal(self):
+        self.receipt.write_text(json.dumps(self.record | {"av": "detected"}))
+        with patch.object(gate, "assess", side_effect=TimeoutError):
+            self.assertEqual(self.verdict(), "quarantine")
+        with self.assertRaises(FileExistsError):
+            gate.commit(self.target, {"result": "candidate"})
+        self.assertEqual(self.verdict(), "quarantine")
+
+    def test_limits(self):
+        with patch.object(gate, "LIMIT", 0), self.assertRaises(ValueError):
+            gate.cycle("av")
+        self.assertFalse(gate.HEARTBEAT.exists())
+
+    def test_stale_database(self):
+        with self.assertRaises(ValueError):
+            gate.fresh("ClamAV 1.5.5/10001/Mon Jan 01 00:00:00 2024")
+
+
+if __name__ == "__main__":
+    unittest.main()

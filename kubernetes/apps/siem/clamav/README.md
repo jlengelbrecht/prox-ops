@@ -1,6 +1,6 @@
 # Standalone ClamAV · SEC-06
 
-Flux manages one scanner in `malware-scanning`. There is no Service, route, shared media mount, download integration, deletion, quarantine or alert forwarding to Wazuh. No files reach the scanner automatically. It can only receive local requests on its private Unix socket. Never publish clamd directly over TCP.
+Flux manages one scanner in `malware-scanning`. There is no Service, route, shared media mount, download integration, deletion, quarantine or alert forwarding to Wazuh. A [private inspection sidecar](../inspection/README.md) automatically scans synthetic submissions on a separate read-only CephFS inbox. There is no standing producer. It can only receive local requests on its private Unix socket. Never publish clamd directly over TCP.
 
 ## Health and updates
 

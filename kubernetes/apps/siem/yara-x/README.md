@@ -1,12 +1,12 @@
 # SEC-07 · Offline YARA-X inspection worker
 
-Synthetic pilot in the restricted malware-scanning namespace. No live consumer, public endpoint, queue, importer, Wazuh action or scheduled scan. ClamAV remains a separate Deployment with a private Unix socket. The worker has no access to it. No media or NAS volumes are mounted.
+Synthetic pilot in the restricted malware-scanning namespace. No live consumer, public endpoint, importer, Wazuh action or scheduled scan. ClamAV remains a separate Deployment with a private Unix socket. The worker has no access to it. No live media or NAS volumes are mounted.
 
 ## Deployment and trust
 
 - Flux waits for the existing ClamAV namespace and default deny. Only the short-lived setup Job has egress, limited to exact DNS names and TCP 443 to DNS-derived addresses for GitHub releases. Shared IPs can serve other names. Keep certificate verification, the redirect allowlist and pinned archive hashes. Only public software and rules enter the separate 256 MiB CephFS cache.
 - The offline init container independently verifies both archives, extracts just the Linux amd64 CLI and rebuilds the fixed selection. The final digest locks the twelve community rules, upstream notices and nine local media indicators together. Never automatically load a new rule feed. The cache is mounted read-only during installation and absent from the scanner. The engine and rules live on a private read-only mount during scans.
-- The scanner waits for explicit local execution. Its readiness probe runs both positive and negative controls. It requests 100m CPU, 256 MiB RAM and 512 MiB ephemeral storage. Limits are two cores, 2 GiB RAM and 4 GiB ephemeral storage. Run one synthetic job at a time. Large inputs can cause node disk pressure. Check free space first. Short reads, timeouts, unexpected diagnostics, skip results and absent completion evidence are incomplete.
+- The [offline inspection worker](../inspection/README.md) consumes synthetic submissions after receiving their ClamAV receipts. No standing producer or release action exists. Its readiness probe runs both positive and negative controls. It requests 100m CPU, 256 MiB RAM and 512 MiB ephemeral storage. Limits are two cores, 2 GiB RAM and 4 GiB ephemeral storage. Run one synthetic job at a time. Large inputs can cause node disk pressure. Check free space first. Short reads, timeouts, unexpected diagnostics, skip results and absent completion evidence are incomplete.
 
 ## Validation
 
