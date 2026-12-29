@@ -17,7 +17,7 @@ import review
 import review_job
 import steward
 from classify import HOLD, NEEDS, PASS, Stage, load_policy
-from test_steward import APP_COMMENT, FILES, POLICY, REQUIRED, SHA, FakeGitHub, fresh_head, recorded, renovate_pr, routes  # noqa: F401
+from test_steward import APP_COMMENT, EVENTS, FILES, POLICY, REQUIRED, SHA, FakeGitHub, approved_pr, fresh_head, recorded, renovate_pr, routes  # noqa: F401
 
 PATH = FILES[0]["filename"]
 LOW = {"available": True, "risk": "low", "recommendation": "no_concerns_found", "findings": []}
@@ -64,6 +64,28 @@ def test_the_check_the_queue_just_released_is_left_alone(tmp_path):
     green = {"id": 99, "name": "merge-steward", "app": {"id": 5615799}, "status": "completed", "conclusion": "success",
              "output": {"title": queue_record.RELEASED}}
     assert queue_verdict(tmp_path, runs=[green]) == (None, [])
+
+
+    green["output"]["title"] = queue_record.APPROVED
+    assert queue_verdict(tmp_path, runs=[green]) == (None, [])
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_the_owners_label_waits_for_the_turn_and_is_recorded_at_once(tmp_path, ready):
+    """ready: the render and the AI's review are there already."""
+    pr = {**approved_pr(), "auto_merge": {"merge_method": "squash"}}
+
+    def label(queue_on, labeled_sha=SHA, comments=()):
+        data = routes(pr, runs=REQUIRED + ([recorded()] if ready else []), labelled=EVENTS, comments=list(comments))
+        app = FakeGitHub({})
+        verdict = steward.evaluate(FakeGitHub(data), app, pr, POLICY, 0, False, labeled_sha, None, True, artifact(tmp_path) if ready else None, queue_on)
+        return verdict, {w[1]: w[2] for w in app.writes}
+    verdict, wrote = label(True)
+    note = wrote["issues/7/comments"]["body"]
+    assert verdict == HOLD and wrote["check-runs"]["output"]["title"] == "approved by owner; waiting for its turn in the merge queue"
+    assert "merge-steward-approval login=owner event=LE_501" in note and "To merge anyway" not in note
+    assert label(True, None, [dict(APP_COMMENT, body=note)])[0] == HOLD, "a later run keeps it"
+    assert label(False)[0] == PASS, "without the queue the label lets it through at once"
 
 
 @pytest.mark.parametrize("text, left", [("a<!-- x -->b", "ab"), ("<b>a</b>", "a"), ("a <!-- open", "a <!-- open"), ("1 < 2", "1 < 2")])

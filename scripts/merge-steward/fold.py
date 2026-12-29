@@ -80,7 +80,7 @@ def comment(stages, verdict, reason, sha, override_label, ai=None):
     body = [MARKER, f"### Merge steward: {ICON[verdict]}", "", summary(stages, verdict, reason, ai), "",
             f"Evaluated commit `{sha[:12]}`. The verdict comes from deterministic rules in "
             "`scripts/merge-steward/policy.yaml` on the default branch. The AI assessment can only lower it."]
-    if verdict != PASS:
+    if verdict != PASS and override_label:
         body += ["", f"To merge anyway, a repository admin adds the `{override_label}` label. "
                  "The steward checks the labeller's permission and ignores the label otherwise."]
     return "\n".join(body)
