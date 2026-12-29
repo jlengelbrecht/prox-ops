@@ -39,7 +39,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "count(sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) [35m]))) or 0 * max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [35m]))",
+              "expr": "count(sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) or Error !~ `.*Service has no endpoints.*` or Error =~ `.* has event .*` [35m]))) or 0 * max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [35m]))",
               "queryType": "instant",
               "instant": true
             }
@@ -93,7 +93,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "count(sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind = \"Service\" and (Name =~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` or Error =~ `.*expected label serving.knative.dev/revisionUID=.*`) [35m]))) or 0 * max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [35m]))",
+              "expr": "count(sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind = \"Service\" and (Name =~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` or Error =~ `.*expected label serving.knative.dev/revisionUID=.*`) and Error =~ `.*Service has no endpoints.*` and Error !~ `.* has event .*` [35m]))) or 0 * max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [35m]))",
               "queryType": "instant",
               "instant": true
             }
@@ -189,7 +189,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "count by (Kind) (sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) [35m])))",
+              "expr": "count by (Kind) (sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) or Error !~ `.*Service has no endpoints.*` or Error =~ `.* has event .*` [35m])))",
               "queryType": "range",
               "legendFormat": "{{Kind}}"
             }
@@ -249,7 +249,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (Kind, Name, Error) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) | label_format Error=`{{ regexReplaceAll \"^Error \\\\[\\\\{|\\\\s\\\\[(\\\\{[^{}]*\\\\}\\\\s?)*\\\\]\\\\}\\\\]?\" .Error \"\" | replace \" {\" \" · \" }}` | label_format Error=`{{ regexReplaceAll \"Service has no endpoints, expected label .*\" .Error \"Service has no endpoints\" }}` [35m]))",
+              "expr": "sum by (Kind, Name, Error) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) or Error !~ `.*Service has no endpoints.*` or Error =~ `.* has event .*` | label_format Error=`{{ regexReplaceAll \"^Error \\\\[\\\\{|\\\\s\\\\[(\\\\{[^{}]*\\\\}\\\\s?)*\\\\]\\\\}\\\\]?\" .Error \"\" | replace \" {\" \" · \" }}` | label_format Error=`{{ regexReplaceAll \"Service has no endpoints, expected label [^ ]+( · Service has no endpoints, expected label [^ ]+)*\" .Error \"Service has no endpoints\" }}` [35m]))",
               "queryType": "instant",
               "instant": true
             }
@@ -374,7 +374,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) [$__range]))",
+              "expr": "sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | Kind != \"Service\" or (Name !~ `ai/hindsight-worker|database/postgres-ro|flagger-pilot/podinfo-canary|health/glycemicgpt-db-ro|kserve/llmisvc-controller-manager-service|kserve/llmisvc-webhook-server-service|kserve/localmodel-webhook-server-service|kube-system/kube-prometheus-stack-kube-proxy` and Error !~ `.*expected label serving.knative.dev/revisionUID=.*`) or Error !~ `.*Service has no endpoints.*` or Error =~ `.* has event .*` [$__range]))",
               "queryType": "instant",
               "instant": true
             }
