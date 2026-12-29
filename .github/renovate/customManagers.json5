@@ -3,6 +3,19 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Track YARA-X Linux CLI and release archive digest",
+      "managerFilePatterns": [
+        "/^kubernetes/apps/siem/yara-x/app/assets\\.py$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=github-release-attachments depName=VirusTotal/yara-x\\nVERSION = '(?<currentValue>v\\d+\\.\\d+\\.\\d+)'\\nARCHIVE = '(?<currentDigest>[a-f0-9]{64})'"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "VirusTotal/yara-x",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       "description": "Track the official Envoy image embedded in the dedicated Connect Helm patches",
       "managerFilePatterns": [
         "/^kubernetes/apps/mcp/onepassword-connect-(ai-access|lumose)/app/helmrelease\\.yaml$/"

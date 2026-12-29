@@ -1,0 +1,15 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: yara-x
+  namespace: flux-system
+spec:
+  dependsOn:
+    - {name: clamav, namespace: flux-system}
+  interval: 10m
+  timeout: 12m
+  path: ./kubernetes/apps/siem/yara-x/app
+  sourceRef: {kind: GitRepository, name: flux-system}
+  prune: true
+  wait: true

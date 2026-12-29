@@ -1209,6 +1209,13 @@
       automerge: false,
       ignoreTests: false,
     },
+    {
+      description: 'Review YARA-X runtime and archive updates against synthetic controls',
+      matchFileNames: ['kubernetes/apps/siem/yara-x/app/**'],
+      groupName: 'YARA-X inspection worker',
+      automerge: false,
+      ignoreTests: false,
+    },
   ],
   ignorePaths: [
     '**/*.sops.*',
