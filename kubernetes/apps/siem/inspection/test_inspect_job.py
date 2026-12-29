@@ -68,6 +68,38 @@ class Contract(unittest.TestCase):
             gate.commit(self.target, {"result": "candidate"})
         self.assertEqual(self.verdict(), "quarantine")
 
+    def test_restart_after_link(self):
+        tmp = gate.pending(self.receipt)
+        tmp.write_text(json.dumps(self.record))
+        self.receipt.hardlink_to(tmp)
+        gate.cycle("combine")
+        self.assertFalse(self.target.exists())
+        with patch.object(gate, "antivirus") as av:
+            gate.cycle("av")
+            av.assert_not_called()
+        self.assertFalse(tmp.exists())
+        self.assertEqual(self.receipt.stat().st_nlink, 1)
+        self.assertEqual(json.loads(self.receipt.read_bytes()), self.record)
+        with patch.object(gate, "assess", return_value={"result": "hold"}):
+            self.assertEqual(self.verdict(), "hold")
+
+    def test_restart_before_link(self):
+        gate.pending(self.receipt).write_bytes(b"partial")
+        with patch.object(gate, "antivirus", return_value={"av": "ok"}) as av:
+            gate.cycle("av")
+            av.assert_called_once_with(self.payload)
+        self.assertFalse(gate.pending(self.receipt).exists())
+        self.assertEqual(json.loads(self.receipt.read_bytes())["av"], "ok")
+
+    def test_unrelated_pending_name(self):
+        self.target.write_bytes(b"original")
+        tmp = gate.pending(self.target)
+        tmp.write_bytes(b"unrelated")
+        with self.assertRaises(ValueError):
+            gate.recover(self.target)
+        self.assertEqual(tmp.read_bytes(), b"unrelated")
+        self.assertEqual(self.target.read_bytes(), b"original")
+
     def test_mp4_profile(self):
         def box(brand, compat=b"isom"):
             return (20).to_bytes(4, "big") + b"ftyp" + brand + bytes(4) + compat

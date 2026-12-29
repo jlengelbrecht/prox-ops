@@ -159,27 +159,54 @@ def assess(job, data, receipt):
                 pack=pack, media=media, result=outcome, expires=expires)
 
 
-def commit(target, report):
-    # One writer per role. Never overwrite a previous result, including on retry.
-    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
-        path = Path(tmp.name)
-        try:
-            tmp.write(json.dumps(report, sort_keys=True).encode())
-            tmp.flush()
-            os.fchmod(tmp.fileno(), 0o644)
-            os.fsync(tmp.fileno())
-            os.link(path, target)
-        finally:
-            path.unlink()
-    fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
 
 
+def pending(target):
+    return target.with_name("." + target.name + ".pending")
+
+
+def recover(target):
+    # Each role has a single Recreate writer and its own output claim.
+    # Only that writer removes its private pending name. Never modify a final name.
+    path = pending(target)
+    try:
+        tmp = path.lstat()
+    except FileNotFoundError:
+        return
+    require(stat.S_ISREG(tmp.st_mode) and tmp.st_uid == os.getuid())
+    try:
+        published = target.lstat()
+    except FileNotFoundError:
+        require(tmp.st_nlink == 1)  # Interrupted before commit. Rescan from scratch.
+    else:
+        require(tmp.st_nlink == 2 and os.path.samestat(tmp, published))
+    path.unlink()
+    sync_directory(target.parent)
+
+
+def commit(target, report):
+    path = pending(target)
+    with path.open("xb") as tmp:
+        tmp.write(json.dumps(report, sort_keys=True).encode())
+        tmp.flush()
+        os.fchmod(tmp.fileno(), 0o644)
+        os.fsync(tmp.fileno())
+    try:
+        os.link(path, target)
+    finally:
+        path.unlink()
+    sync_directory(target.parent)
+
+
 def process(job, role):
     target = (AV if role == "av" else REPORT) / job.name
+    recover(target)
     if target.exists():
         return
     if role == "combine":
