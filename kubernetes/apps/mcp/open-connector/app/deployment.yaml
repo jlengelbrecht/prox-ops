@@ -52,7 +52,7 @@ spec:
             - {name: onepassword-connect-ca, mountPath: /run/onepassword-connect}
       containers:
         - name: open-connector
-          image: ghcr.io/jlengelbrecht/open-connector-n8n-approval@sha256:82e9a0a01c615dc749814c5ab9f03fa68bb84b8f11dba5ea69c7e86da3e93413
+          image: ghcr.io/jlengelbrecht/open-connector-n8n-approval@sha256:873a2513274685dc4494146d32dca1f82723506ca6c27fa67888fa6d1980bf72
           ports:
             - {name: http, containerPort: 3000}
           env:
