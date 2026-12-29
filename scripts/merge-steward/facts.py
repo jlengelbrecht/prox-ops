@@ -478,12 +478,13 @@ def gather(files, history, now, before=None, after=None, unused=()):
         changed = render_pairs.pair(before, after, [], [])
         found = effects(changed)
         cluster = Cluster(after)
+        gone = [(c["kind"], c["namespace"], c["name"]) for c in changed["changes"] if c["after"] is None]
         facts |= {"reaches_cluster": bool(changed["changes"]), "blocked": found["blocked"], "config": found["config"], "unused_settings": sorted(unused),
                   "restarts": ["/".join(filter(None, w)) for w in found["restarts"]],
                   "namespaces": sorted({c["namespace"] for c in changed["changes"] if c["namespace"]}),
                   "kinds": {n: sorted({c["kind"] for c in changed["changes"] if c["namespace"] == n})
                             for n in {c["namespace"] for c in changed["changes"] if c["namespace"]}},
                   "kustomizations": cluster.owners(facts["files"]) if changed["changes"] else [],
-                  "expected": cluster.expected(found["restarts"]), "on_delete": cluster.on_delete(found["restarts"]),
+                  "expected": cluster.expected(found["restarts"]), "expected_before": Cluster(before).expected(found["restarts"] + gone), "on_delete": cluster.on_delete(found["restarts"]),
                   "data": cluster.data(found["restarts"]), "stuck_rollouts": cluster.stuck_rollouts(found["restarts"])}
     return facts

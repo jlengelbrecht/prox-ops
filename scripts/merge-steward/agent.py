@@ -36,6 +36,7 @@ from ghapi import GitHub, GitHubError
 
 DECISIONS = ("safe", "unsafe", "ask_owner")
 MIGRATIONS = ("none", "reversible", "one_way", "unknown")
+TAKE_BACK = ("yes", "no")
 PAGE = 14_000                # characters one lookup returns
 TOTAL = 320_000              # characters all lookups may return
 MAX_TURNS, MAX_REJECTED = 40, 4
@@ -69,6 +70,9 @@ How to work:
    is not undone by reverting.
    Say so in migration: none (stored data keeps its format), reversible (the old version can still
    read it), one_way (the old version cannot), or unknown.
+   Say in take_back whether code may put the old version back by itself when the new one does not
+   come up. yes only when that is harmless: the old version can read the stored data, and upstream
+   does not warn against going back to it. When you do not know, no.
 6. Call decide.
 
 Choosing:
@@ -131,7 +135,7 @@ TOOLS = [
     _tool("cluster_versions", "Live: the Kubernetes version and each node's kubelet, kernel, runtime and architecture.",
           offset=_OFFSET),
     _tool("decide", "Your decision. Call this once, when you are done.",
-          ("decision", "summary", "points", "revert", "migration", "question", "cluster_lookups"),
+          ("decision", "summary", "points", "revert", "migration", "take_back", "question", "cluster_lookups"),
           decision={"type": "string", "enum": list(DECISIONS)},
           summary={"type": "string", "description": "At most three plain sentences: what changes here and why you decided this"},
           points={"type": "array", "description": "One entry for every open point, by its id", "items": {
@@ -139,6 +143,7 @@ TOOLS = [
               "properties": {"id": _STR, "answer": _STR, "evidence": {"type": "array", "items": _STR}}}},
           revert={"type": "string", "description": "What happens if this merge is reverted"},
           migration={"type": "string", "enum": list(MIGRATIONS), "description": "What the new version does to stored data"},
+          take_back={"type": "string", "enum": list(TAKE_BACK), "description": "May code put the old version back by itself if this one does not come up"},
           question={"type": "string", "description": "For ask_owner: the one question. Otherwise empty"},
           cluster_lookups={"type": "array", "items": _STR, "description": "What you wanted from the cluster and could not read"}),
 ]
@@ -460,6 +465,8 @@ def problems(answer, points, ledger):
         found.append("revert is empty")
     if answer.get("migration") not in MIGRATIONS:
         found.append("migration must be one of " + ", ".join(MIGRATIONS))
+    if answer.get("take_back") not in TAKE_BACK:
+        found.append("take_back must be one of " + ", ".join(TAKE_BACK))
     if (answer["decision"] == "ask_owner") != bool(str(answer.get("question") or "").strip()):
         found.append("question is for ask_owner, and ask_owner needs one")
     return found
@@ -472,7 +479,7 @@ def published(answer, ledger, points):
     return {
         "available": True, "decision": answer["decision"], "summary": review.scrub(answer["summary"], 900),
         "question": review.scrub(answer.get("question") or "", 500), "revert": review.scrub(answer["revert"], 400),
-        "migration": answer["migration"],
+        "migration": answer["migration"], "take_back": answer["take_back"],
         "points": [{"id": key, "point": review.scrub(points[key], 400), "answer": review.scrub(rows[key]["answer"], 700),
                     "evidence": [f"{e} {ledger[e]['lookup']} " + review.scrub(
                         " ".join(str(v) for k, v in ledger[e].items() if k != "lookup"), 160) for e in rows[key]["evidence"]]}

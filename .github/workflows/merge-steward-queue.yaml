@@ -2,7 +2,8 @@
 # The merge queue (scripts/merge-steward/turn.py). One run is one turn: it takes the next Renovate
 # PR whose checks are all green, lets the AI investigate it, checks that decision against the
 # rules, lets GitHub merge it, and watches the apps until they are healthy. Runs never overlap. If
-# an app is not healthy afterwards, an issue pauses the queue and tells the owner.
+# what the update changed does not come up, the update is taken back when that is harmless, and an
+# issue tells the owner. The queue pauses unless everything is healthy again.
 #
 # Who holds what, so that no single job can both be talked into something and act on it:
 #   render   reads PR content; no secrets, read-only token
@@ -10,11 +11,14 @@
 #            questions; its token only reads
 #   release  can turn the check green; reads the AI's answer as data and decides with code
 #   watch    asks the cluster; its token only reads
+#   undo     has the bot's token, which can open a revert; the steward's check passes only an exact one
+#   settle   like watch
 #   report   can only write issues
 # All of them run code from the default branch.
 #
 # Off until the repository variable MERGE_STEWARD_QUEUE is "true". By hand it is a dry run unless
-# told otherwise: everything happens except the merge and the comment.
+# told otherwise: everything happens except the merge and the comment. To take back an update the
+# queue merged, start it with pr and with undo_run, the run that merged it.
 name: "Merge Steward Queue"
 
 on:
@@ -31,6 +35,10 @@ on:
         required: false
         default: true
         type: boolean
+      undo_run:
+        description: "Take pr back instead: the id of the run that gave it its turn"
+        required: false
+        type: string
 
 permissions: {}
 
@@ -48,7 +56,7 @@ jobs:
   pick:
     name: merge-steward queue pick
     if: >-
-      github.ref_name == github.event.repository.default_branch &&
+      github.ref_name == github.event.repository.default_branch && !inputs.undo_run &&
       (github.event_name == 'workflow_dispatch' || vars.MERGE_STEWARD_QUEUE == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -285,6 +293,8 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
+    outputs:
+      healthy: ${{ steps.watch.outputs.healthy }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -302,6 +312,7 @@ jobs:
           name: queue-decision
           path: ${{ runner.temp }}/turn
       - name: Wait until the apps are healthy
+        id: watch
         env:
           GITHUB_TOKEN: ${{ github.token }}
           EVIDENCE_URL: http://merge-evidence.steward.svc.cluster.local:8080
@@ -317,14 +328,151 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Takes the update back when what it changed did not come up, or when the owner asks for it.
+  # GitHub writes the revert; the steward's check and every other required one still decide whether
+  # it lands. The bot's token exists only here, and only for this repository.
+  undo:
+    name: merge-steward queue undo
+    needs: [pick, release, watch]
+    if: >-
+      !cancelled() && github.ref_name == github.event.repository.default_branch &&
+      (inputs.undo_run || needs.watch.outputs.healthy == 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read  # the files of the turn it takes back
+    outputs:
+      merge: ${{ steps.undo.outputs.merge }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/merge-steward
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.15'
+      - run: python -m pip install "PyYAML==${PYYAML_VERSION}"
+      - name: The run must be a turn of this queue
+        if: inputs.undo_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.undo_run }}
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]{1,20}$ && "$PR_NUMBER" =~ ^[0-9]{1,6}$ ]] || { echo "::error::pr and undo_run must be numbers"; exit 1; }
+          from="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '.path + " " + .head_branch')"
+          [ "$from" = ".github/workflows/merge-steward-queue.yaml $GITHUB_REF_NAME" ] || { echo "::error::that is not a run of this queue"; exit 1; }
+      - name: Download the facts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-render
+          path: ${{ runner.temp }}/render
+          run-id: ${{ inputs.undo_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download the decision and the look before the merge
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-decision
+          path: ${{ runner.temp }}/turn
+          run-id: ${{ inputs.undo_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download the result of the watch
+        if: ${{ !inputs.undo_run }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-watch
+          path: ${{ runner.temp }}/turn
+      - name: Generate the bot's token
+        id: bot
+        if: ${{ !(inputs.undo_run && inputs.dry_run) }}
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Take the update back if that is harmless
+        id: undo
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ steps.bot.outputs.token }}
+          PR_NUMBER: ${{ inputs.undo_run && inputs.pr || needs.pick.outputs.pr }}
+          ASKED: ${{ inputs.undo_run }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ -n "$ASKED" ]; then
+            extra+=(--asked)
+            if [ "$DRY_RUN" = "true" ]; then extra+=(--dry-run); fi
+          fi
+          python scripts/merge-steward/turn.py undo --pr "$PR_NUMBER" \
+            --facts "$RUNNER_TEMP/render/facts.json" --dir "$RUNNER_TEMP/turn" "${extra[@]}"
+      - name: Upload what was done
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queue-undo
+          path: ${{ runner.temp }}/turn/undo.json
+          if-no-files-found: error
+          retention-days: 30
+
+  settle:
+    name: merge-steward queue settle
+    needs: undo
+    if: "!cancelled() && needs.undo.outputs.merge != ''"
+    runs-on: gha-prox-ops-steward
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/merge-steward
+      - name: Download the facts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-render
+          path: ${{ runner.temp }}/render
+          run-id: ${{ inputs.undo_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download the look before the merge
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-decision
+          path: ${{ runner.temp }}/turn
+          run-id: ${{ inputs.undo_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Wait until the old version is healthy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVIDENCE_URL: http://merge-evidence.steward.svc.cluster.local:8080
+          MERGE: ${{ needs.undo.outputs.merge }}
+        run: >-
+          /opt/pr-agent/bin/python scripts/merge-steward/turn.py settle --merge "$MERGE"
+          --facts "$RUNNER_TEMP/render/facts.json" --dir "$RUNNER_TEMP/turn"
+      - name: Upload the result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queue-settle
+          path: ${{ runner.temp }}/turn/settle.json
+          if-no-files-found: error
+          retention-days: 30
+
   report:
     name: merge-steward queue report
-    needs: [pick, release, watch]
-    # After a merge, whatever became of the watch, and when release broke: it may have merged.
+    needs: [pick, release, watch, undo, settle]
+    # After a merge, whatever became of the watch, when release broke (it may have merged), and
+    # after an undo the owner asked for.
     # A dry run merges nothing, so it has nothing to report.
     if: >-
       always() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) &&
-      (needs.release.outputs.merge != '' || needs.release.result == 'failure' || needs.release.result == 'cancelled')
+      (inputs.undo_run || needs.release.outputs.merge != '' || needs.release.result == 'failure' || needs.release.result == 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -347,9 +495,26 @@ jobs:
         with:
           name: queue-watch
           path: ${{ runner.temp }}/turn
-      - name: Pause the queue if something is wrong
+      - name: Download what undo did
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-undo
+          path: ${{ runner.temp }}/turn
+      - name: Download how that went
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: queue-settle
+          path: ${{ runner.temp }}/turn
+      - name: Tell the owner, and pause the queue if something is wrong
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ needs.pick.outputs.pr }}
+          PR_NUMBER: ${{ inputs.undo_run && inputs.pr || needs.pick.outputs.pr }}
           MERGE: ${{ needs.release.outputs.merge }}
-        run: python scripts/merge-steward/turn.py report --pr "$PR_NUMBER" --merge "$MERGE" --dir "$RUNNER_TEMP/turn"
+          ASKED: ${{ inputs.undo_run }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ -n "$ASKED" ]; then extra=(--asked); fi
+          python scripts/merge-steward/turn.py report --pr "$PR_NUMBER" --merge "$MERGE" --dir "$RUNNER_TEMP/turn" "${extra[@]}"

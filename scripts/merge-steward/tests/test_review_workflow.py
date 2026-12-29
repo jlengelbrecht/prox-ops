@@ -90,7 +90,7 @@ def test_the_key_is_referenced_once_per_review_job_and_used_in_one_step():
 def test_the_review_environment_is_not_the_one_with_the_app_key():
     for name, job in JOBS.items():
         # The queue's watch job runs there to reach the cluster questions. It gets no secret at all.
-        want = None if name == "merge-steward-queue.yaml:watch" else "merge-steward-review"
+        want = None if name in ("merge-steward-queue.yaml:watch", "merge-steward-queue.yaml:settle") else "merge-steward-review"
         assert job.get("environment") == want and (want or "secrets." not in yaml.safe_dump(job)), name
     assert STEWARD["evaluate"]["environment"] == "merge-steward"
 

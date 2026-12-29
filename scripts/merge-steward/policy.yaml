@@ -16,6 +16,10 @@ authors: ["renovate[bot]"]
 # authors. Adding an app here lets it open PRs the steward does not judge, so name only apps
 # whose PRs a person reviews and merges.
 trusted_apps: ["homelab0-agents[bot]"]
+# The bot that opens the revert when the merge queue takes an update back. It is not trusted for
+# anything else: its PR passes only when it puts back, byte for byte, the files of one recent
+# Renovate update (undo.py).
+undo_app: "homebot-0[bot]"
 # GitHub's committer for commits made through its API or web UI. Together with a valid
 # signature, this is what shows a commit did not arrive by plain git push.
 commit_signer: web-flow

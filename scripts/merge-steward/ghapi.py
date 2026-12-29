@@ -144,7 +144,8 @@ class GitHub:
         errors = answer.get("errors")
         if errors or not answer.get("data"):
             limited = any(e.get("type") == "RATE_LIMITED" for e in errors or [])
-            raise GitHubError("a GraphQL error", "graphql", rate_limited=limited)
+            kinds = sorted({str(e.get("type") or "error")[:40] for e in errors or []})
+            raise GitHubError(f"a GraphQL error ({', '.join(kinds) or 'no data'})", "graphql", rate_limited=limited)
         return answer["data"]
 
     def patch(self, path, body):
