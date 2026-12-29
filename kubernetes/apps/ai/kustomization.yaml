@@ -52,3 +52,4 @@ resources:
   - ./hermes-hindsight/ks.yaml
   #
   - ./langfuse/ks.yaml  # Langfuse tracing and evaluation
+  - ./langfuse/backup/ks.yaml  # Daily VolSync backup of its trace history

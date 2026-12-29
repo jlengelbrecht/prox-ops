@@ -1,0 +1,63 @@
+---
+# Restore drill, NOT part of any Kustomization (Flux does not reconcile this
+# directory). It restores the newest backup into a scratch volume and starts
+# ClickHouse on it with an empty Keeper. It never touches the live volume.
+# See README.md for how to run it and what to delete afterwards.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: langfuse-clickhouse-drill
+  namespace: ai
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ceph-block
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: volsync.backube/v1alpha1
+kind: ReplicationDestination
+metadata:
+  name: langfuse-clickhouse-drill
+  namespace: ai
+spec:
+  trigger:
+    manual: restore-once
+  restic:
+    repository: langfuse-clickhouse-volsync
+    destinationPVC: langfuse-clickhouse-drill
+    copyMethod: Direct
+    cacheCapacity: 5Gi
+    cacheStorageClassName: ceph-block
+    moverSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 101
+      runAsGroup: 101
+      fsGroup: 101
+      seccompProfile:
+        type: RuntimeDefault
+    moverPodLabels:
+      volsync.homelab0.org/mover: langfuse-clickhouse
+    moverResources:
+      requests:
+        cpu: 50m
+        memory: 512Mi
+      limits:
+        memory: 2Gi
+    moverAffinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - k8s-work-1
+                    - k8s-work-5
+                    - k8s-work-7
+    moverVolumes:
+      - mountPath: repo
+        volumeSource:
+          persistentVolumeClaim:
+            claimName: langfuse-clickhouse-volsync-repo

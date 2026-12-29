@@ -1,0 +1,44 @@
+---
+# Langfuse's trace history, to the NAS once a day. The app does not depend on
+# this, so a failing backup never blocks it. The source is a snapshot of the
+# running ClickHouse volume. ../restore holds the restore drill.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: langfuse-backup
+  namespace: flux-system
+spec:
+  targetNamespace: ai
+  dependsOn:
+    - name: langfuse
+    - name: volsync
+      namespace: volsync-system
+    - name: cluster-secret-store
+      namespace: flux-system
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./kubernetes/apps/ai/langfuse/backup
+  postBuild:
+    # Inputs of kubernetes/components/volsync. The kustomization points the
+    # source at the volume, whose name the ClickHouse operator generates.
+    # The schedule is also in volsync-alerts.yaml (observability).
+    substitute:
+      APP: langfuse-clickhouse
+      APP_NS: ai
+      # ClickHouse runs as 101:101 and owns its files.
+      VOLSYNC_UID: "101"
+      VOLSYNC_GID: "101"
+      VOLSYNC_SCHEDULE: "30 3 * * *"
+      VOLSYNC_CACHE_CAPACITY: "5Gi"
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: langfuse-clickhouse-volsync
+      namespace: ai
