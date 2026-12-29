@@ -22,7 +22,7 @@ owner:
     packages: ["/openbao/", "/yubihsm/", "ghcr.io/squat/generic-device-plugin"]
     from: digest
   - reason: SPIRE, which issues workload identities
-    paths: ["kubernetes/apps/spire-server/**", "kubernetes/apps/spire-system/**"]
+    paths: ["kubernetes/apps/spire-server/**", "kubernetes/apps/spire-system/**", "kubernetes/apps/spire-test/**"]
     packages: ["/spiffe/"]
     from: digest
   - reason: the steward itself

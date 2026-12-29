@@ -20,3 +20,4 @@
 /kubernetes/apps/openbao/ @jlengelbrecht
 /kubernetes/apps/spire-server/ @jlengelbrecht
 /kubernetes/apps/spire-system/ @jlengelbrecht
+/kubernetes/apps/spire-test/ @jlengelbrecht

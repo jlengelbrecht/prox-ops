@@ -1,0 +1,21 @@
+---
+# Waits for spire, whose webhook checks these objects.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: spire-identities
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: spire
+      namespace: spire-server
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./kubernetes/apps/spire-server/identities/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false

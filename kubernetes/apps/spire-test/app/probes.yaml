@@ -1,0 +1,321 @@
+---
+# Each pod asks SPIRE for an identity once a minute and logs PASS or FAIL. Only
+# "registered" matches its ClusterSPIFFEID. Every other one differs from it in a
+# single way and must be refused.
+#   kubectl -n spire-test logs -l app.kubernetes.io/name=probe --all-containers --prefix
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: probe
+  namespace: spire-test
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: impostor
+  namespace: spire-test
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: probe
+  namespace: spire-test-other
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registered
+  namespace: spire-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: probe
+      app.kubernetes.io/component: registered
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: probe
+        app.kubernetes.io/component: registered
+    spec:
+      serviceAccountName: probe
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command: ["sh", "/scripts/probe.sh"]
+          env:
+            - name: EXPECT
+              value: identity
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: spire-agent
+              mountPath: /spire-agent
+              readOnly: true
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+        # Same pod, account and image, but another container.
+        - name: bystander
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command: ["sh", "/scripts/probe.sh"]
+          env:
+            - name: EXPECT
+              value: refused
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: spire-agent
+              mountPath: /spire-agent
+              readOnly: true
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+        # Only for its command-line client. The image has no shell.
+        - name: spire-agent
+          image:
+            reference: ghcr.io/spiffe/spire-agent@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+        - name: spiffe-workload-api
+          csi:
+            driver: csi.spiffe.io
+            readOnly: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wrong-image
+  namespace: spire-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: probe
+      app.kubernetes.io/component: wrong-image
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: probe
+        app.kubernetes.io/component: wrong-image
+    spec:
+      serviceAccountName: probe
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: docker.io/curlimages/curl@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+          command: ["sh", "/scripts/probe.sh"]
+          env:
+            - name: EXPECT
+              value: refused
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: spire-agent
+              mountPath: /spire-agent
+              readOnly: true
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+        # Only for its command-line client. The image has no shell.
+        - name: spire-agent
+          image:
+            reference: ghcr.io/spiffe/spire-agent@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+        - name: spiffe-workload-api
+          csi:
+            driver: csi.spiffe.io
+            readOnly: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wrong-account
+  namespace: spire-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: probe
+      app.kubernetes.io/component: wrong-account
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: probe
+        app.kubernetes.io/component: wrong-account
+    spec:
+      serviceAccountName: impostor
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command: ["sh", "/scripts/probe.sh"]
+          env:
+            - name: EXPECT
+              value: refused
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: spire-agent
+              mountPath: /spire-agent
+              readOnly: true
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+        # Only for its command-line client. The image has no shell.
+        - name: spire-agent
+          image:
+            reference: ghcr.io/spiffe/spire-agent@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+        - name: spiffe-workload-api
+          csi:
+            driver: csi.spiffe.io
+            readOnly: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wrong-namespace
+  namespace: spire-test-other
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: probe
+      app.kubernetes.io/component: wrong-namespace
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: probe
+        app.kubernetes.io/component: wrong-namespace
+    spec:
+      serviceAccountName: probe
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command: ["sh", "/scripts/probe.sh"]
+          env:
+            - name: EXPECT
+              value: refused
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: spire-agent
+              mountPath: /spire-agent
+              readOnly: true
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: scripts
+        # Only for its command-line client. The image has no shell.
+        - name: spire-agent
+          image:
+            reference: ghcr.io/spiffe/spire-agent@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+        - name: spiffe-workload-api
+          csi:
+            driver: csi.spiffe.io
+            readOnly: true

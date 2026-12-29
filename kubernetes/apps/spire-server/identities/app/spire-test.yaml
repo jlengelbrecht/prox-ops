@@ -1,0 +1,107 @@
+---
+# Every workload that may have a SPIFFE identity, one ClusterSPIFFEID each. A
+# pod gets the identity only if its namespace, service account, container name
+# and image digest all match. Change the digest here and in the workload in the
+# same PR, or the new pod gets no identity.
+#
+# These are the stand-ins in kubernetes/apps/spire-test. Their certificates
+# last 10 minutes instead of 4 hours, so renewal is easy to watch.
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: spire-test-client
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/spire-test/sa/client"
+  ttl: 10m
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: spire-test
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: client
+  workloadSelectorTemplates:
+    - "k8s:ns:spire-test"
+    - "k8s:sa:client"
+    - "k8s:container-name:envoy"
+    - "k8s:container-image:docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+---
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: spire-test-gate
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/spire-test/sa/gate"
+  ttl: 10m
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: spire-test
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gate
+  workloadSelectorTemplates:
+    - "k8s:ns:spire-test"
+    - "k8s:sa:gate"
+    - "k8s:container-name:envoy"
+    - "k8s:container-image:docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+---
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: spire-test-service
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/spire-test/sa/service"
+  ttl: 10m
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: spire-test
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: service
+  workloadSelectorTemplates:
+    - "k8s:ns:spire-test"
+    - "k8s:sa:service"
+    - "k8s:container-name:envoy"
+    - "k8s:container-image:docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+---
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: spire-test-outsider
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/spire-test/sa/outsider"
+  ttl: 10m
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: spire-test
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: outsider
+  workloadSelectorTemplates:
+    - "k8s:ns:spire-test"
+    - "k8s:sa:outsider"
+    - "k8s:container-name:envoy"
+    - "k8s:container-image:docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+---
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: spire-test-probe
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/spire-test/sa/probe"
+  ttl: 10m
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: spire-test
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: probe
+  workloadSelectorTemplates:
+    - "k8s:ns:spire-test"
+    - "k8s:sa:probe"
+    - "k8s:container-name:probe"
+    - "k8s:container-image:docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"

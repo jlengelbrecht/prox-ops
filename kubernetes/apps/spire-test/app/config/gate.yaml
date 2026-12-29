@@ -1,0 +1,143 @@
+# Accepts only the client's identity, and calls the service with its own.
+node:
+  id: gate
+  cluster: spire-test
+static_resources:
+  listeners:
+    - name: main
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 8443
+      # One line per finished connection. A refused one says why.
+      access_log:
+        - name: envoy.access_loggers.stdout
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+            log_format:
+              text_format_source:
+                inline_string: "%START_TIME% from=%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% peer=%DOWNSTREAM_PEER_URI_SAN% lasted=%DURATION%ms tls=%DOWNSTREAM_TRANSPORT_FAILURE_REASON%\n"
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: main
+                # TLS checks a certificate only when a connection opens, so an
+                # open one would outlive the certificate. Make callers reconnect.
+                common_http_protocol_options:
+                  max_connection_duration: 120s
+                route_config:
+                  virtual_hosts:
+                    - name: main
+                      domains: ["*"]
+                      response_headers_to_add:
+                        - header:
+                            key: x-gate-sees-client
+                            value: "%DOWNSTREAM_PEER_URI_SAN%"
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - header:
+                            key: x-gate-sees-service
+                            value: "%UPSTREAM_PEER_URI_SAN%"
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - header:
+                            key: x-gate-connection
+                            value: "%CONNECTION_ID%"
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - header:
+                            key: x-gate-client-cert-until
+                            value: "%DOWNSTREAM_PEER_CERT_V_END%"
+                          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                      routes:
+                        - match:
+                            prefix: /
+                          route:
+                            cluster: service
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: true
+              common_tls_context:
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_3
+                  tls_maximum_protocol_version: TLSv1_3
+                tls_certificate_sds_secret_configs:
+                  - name: default
+                    sds_config: &spire
+                      resource_api_version: V3
+                      api_config_source:
+                        api_type: GRPC
+                        transport_api_version: V3
+                        grpc_services:
+                          - envoy_grpc:
+                              cluster_name: spire_agent
+                combined_validation_context:
+                  default_validation_context:
+                    match_typed_subject_alt_names:
+                      - san_type: URI
+                        matcher:
+                          exact: spiffe://homelab0.org/ns/spire-test/sa/client
+                  validation_context_sds_secret_config:
+                    name: spiffe://homelab0.org
+                    sds_config: *spire
+  clusters:
+    # SPIRE's agent, through the socket the CSI driver mounts.
+    - name: spire_agent
+      connect_timeout: 1s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: spire_agent
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    pipe:
+                      path: /spiffe-workload-api/spire-agent.sock
+    - name: service
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: service.spire-test.svc.cluster.local
+                      port_value: 8443
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          common_tls_context:
+            tls_params:
+              tls_minimum_protocol_version: TLSv1_3
+              tls_maximum_protocol_version: TLSv1_3
+            tls_certificate_sds_secret_configs:
+              - name: default
+                sds_config: &spire
+                  resource_api_version: V3
+                  api_config_source:
+                    api_type: GRPC
+                    transport_api_version: V3
+                    grpc_services:
+                      - envoy_grpc:
+                          cluster_name: spire_agent
+            combined_validation_context:
+              default_validation_context:
+                match_typed_subject_alt_names:
+                  - san_type: URI
+                    matcher:
+                      exact: spiffe://homelab0.org/ns/spire-test/sa/service
+              validation_context_sds_secret_config:
+                name: spiffe://homelab0.org
+                sds_config: *spire
