@@ -51,6 +51,11 @@ spec:
         replicas: 1
         service:
           port: 3000
+        # The web pod runs migrations at start and can take about a minute to
+        # answer its first request. Without this, the liveness probe restarts
+        # it before it is up.
+        startupProbe:
+          enabled: true
         resources:
           requests:
             cpu: 250m
