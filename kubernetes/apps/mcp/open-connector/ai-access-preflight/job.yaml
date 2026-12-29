@@ -2,7 +2,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: open-connector-pull-82e9a0a0
+  name: open-connector-pull-873a2513
 spec:
   backoffLimit: 1
   template:
@@ -16,7 +16,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: verify-image
-          image: ghcr.io/jlengelbrecht/open-connector-n8n-approval@sha256:82e9a0a01c615dc749814c5ab9f03fa68bb84b8f11dba5ea69c7e86da3e93413
+          image: ghcr.io/jlengelbrecht/open-connector-n8n-approval@sha256:873a2513274685dc4494146d32dca1f82723506ca6c27fa67888fa6d1980bf72
           imagePullPolicy: Always
           command:
             - node
