@@ -1,0 +1,49 @@
+---
+apiVersion: core.k8sgpt.ai/v1alpha1
+kind: K8sGPT
+metadata:
+  name: k8sgpt-scan
+spec:
+  repository: ghcr.io/k8sgpt-ai/k8sgpt
+  # renovate: datasource=docker depName=ghcr.io/k8sgpt-ai/k8sgpt
+  version: v0.4.41@sha256:1bc581442ac9c3a9e2f9a2f818c2bd84ba476b445d46fcb168073799caa58640
+  # The scanner exits without a named AI backend, so there has to be one, but it
+  # is off and there is no model behind it.
+  ai:
+    enabled: false
+    backend: localai
+    model: none
+    autoRemediation:
+      enabled: false
+  analysis:
+    interval: 30m
+  # Left out on purpose:
+  #   Ingress, DaemonSet  report Secrets as missing when they may not read them
+  #   HTTPRoute           looks for every backend in the route's own namespace and
+  #                       only knows Services, so our Authentik outpost and
+  #                       Backend routes would always look broken
+  #   ConfigMap, Security far too many findings that need no action
+  #   Log                 would copy log lines into the findings
+  filters:
+    - Pod
+    - Deployment
+    - ReplicaSet
+    - StatefulSet
+    - PersistentVolumeClaim
+    - Service
+    - Job
+    - CronJob
+    - Node
+    - ValidatingWebhookConfiguration
+    - MutatingWebhookConfiguration
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]

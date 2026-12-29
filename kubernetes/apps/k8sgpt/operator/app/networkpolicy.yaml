@@ -1,0 +1,29 @@
+---
+# The operator, on top of the namespace's default-deny.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: k8sgpt-operator
+spec:
+  endpointSelector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/instance: k8sgpt-operator
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]
+  egress:
+    # No toPorts: Cilium sees the port of the control plane's real listener.
+    - toEntities: [kube-apiserver]
+    - toEndpoints:
+        - matchLabels:
+            app: k8sgpt-scan
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]

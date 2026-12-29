@@ -1,0 +1,24 @@
+---
+# The scanner, on top of the namespace's default-deny. Its API has no login, so
+# only the operator may call it. Without this fence its AI client would fall
+# back to the public OpenAI API.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: k8sgpt-scan
+spec:
+  endpointSelector:
+    matchLabels:
+      app: k8sgpt-scan
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            control-plane: controller-manager
+            app.kubernetes.io/instance: k8sgpt-operator
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]

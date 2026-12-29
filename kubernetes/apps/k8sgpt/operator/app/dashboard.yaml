@@ -1,0 +1,441 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-k8sgpt
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: "Observability"
+data:
+  k8sgpt-findings.json: |-
+    {
+      "uid": "k8sgpt-findings",
+      "title": "Cluster problems (k8sgpt)",
+      "description": "What the scanner found in the last scan. It scans every 30 minutes and never sends alerts.",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "5m",
+      "time": {
+        "from": "now-7d",
+        "to": "now"
+      },
+      "tags": [
+        "k8sgpt"
+      ],
+      "panels": [
+        {
+          "id": 1,
+          "title": "Problems now",
+          "description": "Findings in the last scan. Unknown means no scan has finished in the last 40 minutes.",
+          "type": "stat",
+          "datasource": "Loki",
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(last_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `AnalysisStep response` | regexp `\"count\": (?P<count>[0-9]+)` | unwrap count [40m]))",
+              "queryType": "instant",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "Unknown",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "none"
+          }
+        },
+        {
+          "id": 2,
+          "title": "k8sgpt running",
+          "description": "1 when the operator answers Prometheus. It does not say whether a scan worked.",
+          "type": "stat",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 6,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "up{namespace=\"k8sgpt\"}",
+              "queryType": "instant",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "Unknown",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "none"
+          }
+        },
+        {
+          "id": 3,
+          "title": "Problems over time",
+          "description": "By kind of object.",
+          "type": "timeseries",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count by (kind) (k8sgpt_number_of_results_by_type)",
+              "legendFormat": "{{kind}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "decimals": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 2,
+                "fillOpacity": 10,
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          }
+        },
+        {
+          "id": 4,
+          "title": "How to read this",
+          "type": "text",
+          "gridPos": {
+            "x": 0,
+            "y": 4,
+            "w": 12,
+            "h": 4
+          },
+          "options": {
+            "mode": "markdown",
+            "content": "The first table is the last scan. The second is every problem in the chosen time range, longest lasting first. A broken app often shows twice: once for the app and once for its pod."
+          }
+        },
+        {
+          "id": 5,
+          "title": "Broken now",
+          "description": "Findings from the last 35 minutes, so a fixed problem can stay for one more scan.",
+          "type": "table",
+          "datasource": "Loki",
+          "gridPos": {
+            "x": 0,
+            "y": 8,
+            "w": 24,
+            "h": 12
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (Kind, Name, Error) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json | label_format Error=`{{ regexReplaceAll \"^Error \\\\[\\\\{|\\\\s\\\\[(\\\\{[^{}]*\\\\}\\\\s?)*\\\\]\\\\}\\\\]?\" .Error \"\" | replace \" {\" \" · \" }}` [35m]))",
+              "queryType": "instant",
+              "instant": true
+            }
+          ],
+          "transformations": [
+            {
+              "id": "labelsToFields",
+              "options": {
+                "mode": "columns"
+              }
+            },
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                },
+                "indexByName": {
+                  "Kind": 0,
+                  "Name": 1,
+                  "Error": 2,
+                  "Value #A": 3
+                },
+                "renameByName": {
+                  "Name": "Where",
+                  "Error": "What is wrong",
+                  "Value #A": "Scans",
+                  "Value": "Scans"
+                }
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "left",
+                "filterable": true
+              },
+              "noValue": "Nothing found"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Kind"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 250
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Where"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 360
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Scans"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 130
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "What is wrong"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "sortBy": [
+              {
+                "displayName": "Scans",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": 6,
+          "title": "Seen in this time range",
+          "description": "How many scans saw each problem: 48 is a full day.",
+          "type": "table",
+          "datasource": "Loki",
+          "gridPos": {
+            "x": 0,
+            "y": 20,
+            "w": 24,
+            "h": 14
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (Kind, Name) (count_over_time({namespace=\"k8sgpt\", container=\"manager\"} |= `k8sgpt-controller.analysis` |= `\"Kind\":` | pattern `<_>\t<_>\t<_>\t<finding>` | line_format `{{.finding}}` | json [$__range]))",
+              "queryType": "instant",
+              "instant": true
+            }
+          ],
+          "transformations": [
+            {
+              "id": "labelsToFields",
+              "options": {
+                "mode": "columns"
+              }
+            },
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                },
+                "indexByName": {
+                  "Kind": 0,
+                  "Name": 1,
+                  "Error": 2,
+                  "Value #A": 3
+                },
+                "renameByName": {
+                  "Name": "Where",
+                  "Error": "What is wrong",
+                  "Value #A": "Scans",
+                  "Value": "Scans"
+                }
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "left",
+                "filterable": true
+              },
+              "noValue": "Nothing found"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Kind"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 250
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Where"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 360
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Scans"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 130
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "What is wrong"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "sortBy": [
+              {
+                "displayName": "Scans",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
+    }

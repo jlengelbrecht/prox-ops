@@ -1,0 +1,13 @@
+---
+# k8sgpt looks for broken things in the cluster and lists them in Grafana. It
+# only looks: it cannot change other namespaces, read Secrets, or reach the
+# internet, and no AI is involved.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: k8sgpt
+  labels:
+    kubernetes.io/metadata.name: k8sgpt
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
