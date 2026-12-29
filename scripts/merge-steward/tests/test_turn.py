@@ -357,6 +357,9 @@ def test_nothing_is_blamed_on_the_update_while_something_else_broke_too():
         after = with_ready("kustomizations", reason)
         after["media"]["deployments"][0].update(ready=0, available=0)
         assert blamed(after) == [], reason
+    after = with_ready("helm_releases", "UpgradeFailed")
+    after["media"]["kustomizations"][0]["applied"] = f"main@sha1:{BASE}"
+    assert blamed(after) == [], "Helm failed before Flux applied the merge"
     after = seen("x/y:1.2.4", applied=MERGE, ready=0)
     del after["media"]["deployments"][1]
     assert blamed(after) == [], "another app is gone"

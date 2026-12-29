@@ -219,8 +219,8 @@ def unwatchable(found, seen):
 def problems(found, before, now, contains):
     """What is wrong now and was not before. contains(commit) says whether it includes the merge.
 
-    A failure of the new version is an Own, a problem with something else an Elsewhere. The rest,
-    such as a merge that Flux has not applied, can be either and proves nothing.
+    A failure of the new version is an Own. An Elsewhere has another cause: something else, or a
+    Flux that has not applied the merge. The rest can be either and proves nothing.
     """
     wrong, folders = [], _folders(found)
     for namespace, was in before.items():
@@ -247,7 +247,7 @@ def problems(found, before, now, contains):
                     sort = Elsewhere if not mine else Own if section == "helm_releases" and reason in FAILED else str if reason in WAITS else Elsewhere
                     wrong.append(sort(f"{title} {namespace}/{name} is not ready"))
                 elif old.get("source") == SOURCE and not (applied and contains(applied.group(1))):
-                    wrong.append(f"{title} {namespace}/{name} has not applied the merge")
+                    wrong.append(Elsewhere(f"{title} {namespace}/{name} has not applied the merge"))
         for kind, section in KINDS.items():
             if was.get(section) and sections.get(section) is None:
                 wrong.append(Elsewhere(f"{namespace}: the {section} cannot be read"))
