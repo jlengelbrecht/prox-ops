@@ -93,6 +93,27 @@ class Release(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT outcome FROM decisions").fetchone(), ("reserved",))
         self.assertFalse(self.out.exists())
 
+    def test_manual_retirement_never_reissues(self):
+        with patch.object(a, "emit", side_effect=OSError), self.assertRaises(OSError):
+            self.result()
+        expected = self.db.execute("SELECT attempt,job,digest,proof FROM decisions").fetchone()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            updated = self.db.execute("UPDATE decisions SET outcome='retired' WHERE attempt=? "
+                                      "AND job=? AND digest=? AND proof=? AND outcome='reserved'", expected)
+            self.assertEqual(updated.rowcount, 1)
+        self.assertEqual(self.result(), [("retired", None)])
+        self.assertFalse(self.out.exists())
+        other = "b" * 32 + self.job[32:]
+        (self.src.parent / other).write_bytes(self.data)
+        for v in ("requests", "reports", "av"):
+            record = json.loads((a.ROOT / v / self.job).read_bytes())
+            record["job"] = other
+            (a.ROOT / v / other).write_text(json.dumps(record))
+        self.assertCountEqual(self.result(), [("retired", None), ("issued", None)])
+        self.assertFalse(self.out.exists())
+        self.assertTrue((self.out.parent / other).is_file())
+
     def test_collision(self):
         self.out.write_bytes(b"existing")
         with self.assertRaises(FileExistsError):
