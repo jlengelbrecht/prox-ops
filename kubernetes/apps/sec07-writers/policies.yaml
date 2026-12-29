@@ -1,0 +1,76 @@
+---
+# Temporary SEC-07 test. Match only the isolated qbittorrent fixture.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: sec07-qbittorrent-deny
+  namespace: sec07-writers
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: k8s-work-2
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sec07-qbittorrent
+      app.kubernetes.io/instance: sec07-qbittorrent
+      app.kubernetes.io/controller: sec07-qbittorrent
+  containerSelector:
+    matchLabels:
+      name: app
+  options:
+    - name: policy-mode
+      value: enforce
+    - name: disable-kprobe-multi
+      value: "true"
+  kprobes:
+    - call: security_bprm_check
+      syscall: false
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Prefix
+              values: ["/data/"]
+          matchActions:
+            - action: Override
+              argError: -13
+---
+# Temporary SEC-07 test. Match only the isolated sabnzbd fixture.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: sec07-sabnzbd-deny
+  namespace: sec07-writers
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: k8s-work-3
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sec07-sabnzbd
+      app.kubernetes.io/instance: sec07-sabnzbd
+      app.kubernetes.io/controller: sec07-sabnzbd
+  containerSelector:
+    matchLabels:
+      name: app
+  options:
+    - name: policy-mode
+      value: enforce
+    - name: disable-kprobe-multi
+      value: "true"
+  kprobes:
+    - call: security_bprm_check
+      syscall: false
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Prefix
+              values: ["/data/"]
+          matchActions:
+            - action: Override
+              argError: -13
