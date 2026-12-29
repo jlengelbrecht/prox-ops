@@ -16,7 +16,7 @@ import zipfile
 VERSION = 'v1.25.0'
 ARCHIVE = 'd41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8'
 CORE = "9c94e3ef2c8308a09574737f51d1a8bb372d52424cb8b9f34a97f57a02b6b72c"
-PACK = "40cbf504dfb393c7269a592ef2a9e7ae44c055909af24cca90a84400e45b2267"
+PACK = "c340a8a0b7593f6a3cc88d70c2402b63df42d8394d18c0b7ffe650800da547fb"
 SOURCES = {
     ARCHIVE: f"VirusTotal/yara-x/releases/download/{VERSION}/yara-x-{VERSION}-x86_64-unknown-linux-gnu.tar.gz",
     CORE: "YARAHQ/yara-forge/releases/download/20261227/yara-forge-rules-core.zip",

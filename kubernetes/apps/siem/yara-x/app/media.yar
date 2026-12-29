@@ -31,7 +31,7 @@ rule Media_Unexpected_Archive {
     condition:
         $rar at 0 or $seven at 0 or uint32be(0) == 0x504b0304 or
         uint32be(0) == 0x504b0506 or uint32be(0) == 0x504b0708 or
-        uint32be(0) == 0x1f8b0800
+        (uint16be(0) == 0x1f8b and uint8(2) == 8)
 }
 rule Media_Unexpected_Document {
     strings:
@@ -53,6 +53,9 @@ rule Media_Unexpected_Zip_Trailer {
         $central = { 50 4B 01 02 }
         $end = { 50 4B 05 06 }
     condition:
-        filesize >= 65557 and uint32be(0) != 0x504b0304 and
-        $local and $central and $end in (filesize-65557 .. filesize-22)
+        filesize >= 22 and uint32be(0) != 0x504b0304 and
+        $local and $central and (
+            (filesize <= 65557 and $end in (0 .. filesize-22)) or
+            (filesize > 65557 and $end in (filesize-65557 .. filesize-22))
+        )
 }

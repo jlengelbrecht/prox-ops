@@ -1,4 +1,5 @@
 """Advisory scanner for one synthetic media stream. Never authorizes a release."""
+import gzip
 import hashlib
 import io
 import json
@@ -6,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 MAX_BYTES = 3 * 1024**3
 
@@ -47,8 +49,19 @@ def inspect(stream, expected):
 
 
 def self_test():
-    for data, expected in [(b"synthetic media control" * 4, []),
-                           (b"%PDF-" + bytes(64), ["Media_Unexpected_Document"])]:
+    named = io.BytesIO()
+    with gzip.GzipFile(filename="control.txt", fileobj=named, mode="wb", mtime=0) as gz:
+        gz.write(b"synthetic")
+    trailer = io.BytesIO()
+    trailer.write(b"synthetic prefix")
+    with zipfile.ZipFile(trailer, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("control.txt"), b"synthetic")
+    for data, expected in [
+        (b"synthetic media control" * 4, []),
+        (b"%PDF-" + bytes(64), ["Media_Unexpected_Document"]),
+        (named.getvalue(), ["Media_Unexpected_Archive"]),
+        (trailer.getvalue(), ["Media_Unexpected_Zip_Trailer"]),
+    ]:
         if inspect(io.BytesIO(data), hashlib.sha256(data).hexdigest()) != expected:
             raise RuntimeError("control")
 
