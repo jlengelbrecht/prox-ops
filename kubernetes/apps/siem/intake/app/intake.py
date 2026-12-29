@@ -35,7 +35,7 @@ def decode(raw, source, attempt):
     require(type(h["count"]) is int and h["count"] == 1)
     require(type(h["size"]) is int and h["size"] == len(payload))
     now = int(time.time())
-    require(type(h["at"]) is int and now - 900 < h["at"] <= now)
+    require(type(h["at"]) is int and now - 900 < h["at"] <= now + 5)
     require(h["kind"] in ("mp4", "bin") and h["digest"] == sha(payload))
     return attempt + "-" + h["digest"] + "." + h["kind"], payload
 

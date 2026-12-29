@@ -165,6 +165,20 @@ class TestIntake(unittest.TestCase):
         new, = self.cycle()
         self.assertEqual(self.cycle(), [new])
 
+    def test_intake_clock_boundaries(self):
+        key = self.torrent()
+        header, data = (self.root / "q" / key).read_bytes().split(b"\n", 1)
+        with patch("time.time", return_value=10000):
+            for offset in (-900, -899, 0, 5, 6):
+                raw = json.dumps(json.loads(header) | {"at": 10000 + offset}, sort_keys=True).encode()
+                with self.subTest(offset=offset):
+                    envelope = raw + b"\n" + data
+                    if offset in (-900, 6):
+                        with self.assertRaises(ValueError):
+                            intake.decode(envelope, "q", key)
+                    else:
+                        self.assertEqual(intake.decode(envelope, "q", key)[1], data)
+
     def test_invalid_fields(self):
         job = self.torrent()
         header, data = (self.root / "q" / job).read_bytes().split(b"\n", 1)
