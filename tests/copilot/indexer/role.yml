@@ -1,0 +1,8 @@
+copilot_overview:
+  cluster_permissions:
+    - cluster:monitor/health
+    - cluster:monitor/state
+    - cluster:monitor/nodes/stats
+  index_permissions:
+    - index_patterns: ["wazuh-alerts-4.x-2026.01.01"]
+      allowed_actions: ["indices:monitor/stats", "indices:monitor/settings/get"]

@@ -1,0 +1,16 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: indexer-monitor-prepare
+  namespace: flux-system
+spec:
+  dependsOn:
+    - {name: indexer-monitor-pki}
+    - {name: external-secrets-operator}
+  sourceRef: {kind: GitRepository, name: flux-system}
+  interval: 10m
+  timeout: 5m
+  path: ./kubernetes/apps/siem/indexer-monitor/prepare
+  prune: true
+  wait: true
