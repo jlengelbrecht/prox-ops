@@ -84,24 +84,28 @@ def settled(record, pr, files, now):
 
 # the owner's approval
 
-_REVIEWS = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
-  pullRequests(states: OPEN, last: 100) { nodes { number latestOpinionatedReviews(last: 20, writersOnly: true) {
+_REVIEWS = """query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { number latestOpinionatedReviews(last: 20, writersOnly: true) {
     nodes { state submittedAt author { __typename login } commit { oid } } } } } } }"""
 
 
 def reviews(gh):
     """{number: [(login, commit, when)]}: who approves which commit now, for every open PR."""
     owner, name = gh.repo.split("/")
-    found = {}
-    for pr in gh.graphql(_REVIEWS, owner=owner, name=name)["repository"]["pullRequests"]["nodes"]:
-        found[pr["number"]] = [(r["author"]["login"], (r.get("commit") or {}).get("oid"), r["submittedAt"]) for r in pr["latestOpinionatedReviews"]["nodes"]
-                               if r["state"] == "APPROVED" and (r.get("author") or {}).get("__typename") == "User"]
-    return found
+    found, after = {}, None
+    while True:
+        page = gh.graphql(_REVIEWS, owner=owner, name=name, after=after)["repository"]["pullRequests"]
+        for pr in page["nodes"]:
+            found[pr["number"]] = [(r["author"]["login"], (r.get("commit") or {}).get("oid"), r["submittedAt"]) for r in pr["latestOpinionatedReviews"]["nodes"]
+                                   if r["state"] == "APPROVED" and (r.get("author") or {}).get("__typename") == "User"]
+        if not page["pageInfo"]["hasNextPage"]:
+            return found
+        after = page["pageInfo"]["endCursor"]
 
 
 def reviewed(gh, pr, given):
-    """(login, when) of an admin's approving review of this very commit, or None."""
-    for login, commit, when in given.get(pr["number"], []):
+    """(login, when) of the newest approving review of this very commit by an admin, or None."""
+    for login, commit, when in sorted(given.get(pr["number"], []), key=lambda review: review[2], reverse=True):
         if commit == pr["head"]["sha"] and not publish.labeller_problem(gh, login):
             return login, when
     return None
@@ -165,13 +169,17 @@ def pick(gh, policy, rules, now, only=None, sleep=time.sleep):
     # Who may have the owner's approval; it is checked below, once the PR is read in full.
     claims = {pr["number"] for pr in waiting if policy["override_label"] in {label["name"] for label in pr["labels"]}
               or any(commit == pr["head"]["sha"] for _, commit, _ in given.get(pr["number"], []))}
-    for listed in sorted(waiting, key=lambda pr: (pr["number"] not in claims, _size(pr), pr["number"])):
+    waiting.sort(key=lambda pr: (_size(pr), pr["number"]))
+    # First what the owner approved, then everybody in turn.
+    for listed, first in [(pr, True) for pr in waiting if pr["number"] in claims] + [(pr, False) for pr in waiting]:
         number = listed["number"]
         record = None if only else remembered(gh, number, policy)[1]
         if number not in claims and record and record["head"] == listed["head"]["sha"] and record["outcome"] != "retry":
             continue
         pr, files = mergeable(gh, number, sleep), gh.paginate(f"pulls/{number}/files")
         yes = approved(gh, pr, files, policy, given) if number in claims else None
+        if first and not yes:
+            continue
         if settled(record, pr, files, now) and not (yes and yes[1] > record["at"]):  # an approval reopens an older answer
             continue
         if not yes and lanes.owner_reason(lanes.diff_facts(files), classify.parse_packages(pr.get("body")), rules):

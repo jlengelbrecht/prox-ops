@@ -91,8 +91,9 @@ class GH:
 
     def graphql(self, query, **variables):
         if "latestOpinionatedReviews" in query:
-            nodes = [{"number": n, "latestOpinionatedReviews": {"nodes": list(self.reviews)}} for n in self.prs]
-            return {"repository": {"pullRequests": {"nodes": nodes}}}
+            numbers, at = list(self.prs), variables["after"] or 0  # one PR per page
+            nodes = [{"number": n, "latestOpinionatedReviews": {"nodes": [r for r in self.reviews if r.get("on", n) == n]}} for n in numbers[at:at + 1]]
+            return {"repository": {"pullRequests": {"nodes": nodes, "pageInfo": {"hasNextPage": at + 1 < len(numbers), "endCursor": at + 1}}}}
         events = [{"id": "LE_1", "createdAt": self.labelled, "label": {"name": LABEL}, "actor": {"__typename": "User", "login": "owner"}}] if self.labelled else []
         return {"repository": {"pullRequest": {"timelineItems": {"filteredCount": len(events), "nodes": events}}}}
 
@@ -212,6 +213,13 @@ def test_what_the_owner_approved_goes_first():
     small, labelled = pull(5), pull(9, labels=[{"name": "update/major"}, {"name": LABEL}])
     assert chosen(by_label(small, labelled)) == (9, "approved by owner")
     assert chosen(GH(small))[0] == 5
+    reviews = [{**review(login="guest"), "on": 5}, {**review(), "on": 9}]
+    assert chosen(GH(small, pull(9, labels=[{"name": "update/major"}]), reviews=reviews))[0] == 9, "a guest's approval gives no priority"
+
+
+def test_the_newest_approval_counts():
+    both = [review(at=NOW - 120), review(login="second", at=NOW)]
+    assert chosen(GH(pull(), reviews=both, admins=("owner", "second"), comments=[note("unsafe", at=NOW - 60)])) == (7, "approved by second")
 
 
 @pytest.mark.parametrize("approved", [lambda **kw: by_label(**kw), lambda **kw: GH(pull(), reviews=[review(at=kw.pop("at", NOW))], **kw)])
