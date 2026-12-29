@@ -26,20 +26,27 @@
 # web UI's user menu after an OIDC login).
 #
 # Run it yourself, signed in to 1Password as yourself, with kubectl access.
+# --spire needs neither: it talks to https://bao.homelab0.org with a local bao
+# and an admin token from the web UI, and touches nothing but SPIRE's setup:
+#   mise x github:openbao/openbao@2.7.2 -- scripts/openbao-configure.sh --spire --check
 #
 # Usage:
 #   scripts/openbao-configure.sh                 configure (root token from 1Password)
 #   scripts/openbao-configure.sh --token-stdin   configure with a token read from stdin
 #   scripts/openbao-configure.sh --revoke-root   revoke the initial root token, once an
 #                                                admin has logged in through OIDC
+#   scripts/openbao-configure.sh --spire         only the SPIRE root CA, policy and login,
+#                                                over HTTPS; always reads the token from stdin
 #   scripts/openbao-configure.sh --check         show the policy diff and run the agent PAM
 #                                                guard, then stop; can follow --token-stdin
+#                                                or --spire
 set -euo pipefail
 umask 077
 
 NS=openbao
 POD=openbao-0
 CONTAINER=openbao
+BAO_URL=https://bao.homelab0.org
 ROOT_REF=op://Private/openbao-init/root-token
 OIDC_REF=op://Automation/openbao-oidc/oidc-client-secret
 DB_REF=op://Automation/postgres-cluster/OPENBAO_PASSWORD
@@ -59,12 +66,14 @@ AGENT_DISCOVERY_URL=$AUTHENTIK/application/o/warpgate-agents/
 PAM_HARNESSES=(claude)
 
 mode=configure
+scope=all
 token_source=root
 for arg in "$@"; do
   case "$arg" in
     --token-stdin) token_source=stdin ;;
     --revoke-root) mode=revoke ;;
     --check) mode=check ;;
+    --spire) scope=spire token_source=stdin ;;
     -h | --help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -74,7 +83,23 @@ log() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 unset OP_SERVICE_ACCOUNT_TOKEN OP_CONNECT_HOST OP_CONNECT_TOKEN
-for tool in op kubectl jq shred python3 git timeout; do
+tools=(jq shred python3 git timeout)
+target="the cluster pod $NS/$POD"
+if [[ $scope == spire ]]; then
+  [[ $mode != revoke ]] || die "--spire and --revoke-root can't be combined"
+  POLICIES=(openbao-spire)
+  target="OpenBao at $BAO_URL"
+  tools+=(bao)
+  # Nothing from the caller's environment may point bao somewhere else or turn
+  # off certificate checks: an admin token goes to this address.
+  for name in $(compgen -e); do
+    case $name in BAO_* | VAULT_*) unset "$name" ;; esac
+  done
+  export BAO_ADDR=$BAO_URL
+else
+  tools+=(op kubectl)
+fi
+for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || die "$tool not found"
 done
 
@@ -89,10 +114,15 @@ git -C "$REPO_DIR" merge-base --is-ancestor refs/remotes/origin/main HEAD >/dev/
   die "this checkout is behind origin/main; update it before configuring"
 
 cluster_reachable() {
+  if [[ $scope == spire ]]; then
+    # shellcheck disable=SC2033 # timeout runs the bao binary, not the function below
+    timeout --kill-after=2s 20s bao status >/dev/null 2>&1
+    return
+  fi
   timeout --kill-after=2s 20s kubectl --request-timeout=15s -n "$NS" \
     exec "$POD" -c "$CONTAINER" -- true >/dev/null 2>&1
 }
-cluster_reachable || die "can't reach the cluster pod $NS/$POD; nothing was changed"
+cluster_reachable || die "can't reach $target; nothing was changed"
 
 work=$(mktemp -d -p "${XDG_RUNTIME_DIR:-/dev/shm}")
 cleanup() {
@@ -108,9 +138,15 @@ esac
 
 # bao inside the pod. The token goes in as the first line of stdin, never on a
 # command line; after it comes the file named by $payload, if set (a JSON body
-# or policy for a trailing "-").
+# or policy for a trailing "-"). With --spire, bao runs here instead and gets
+# the token through its environment.
 payload=""
 bao() { # <args...>
+  if [[ $scope == spire ]]; then
+    # shellcheck disable=SC2033 # the bao binary again
+    BAO_TOKEN=$(<"$work/token") timeout --kill-after=2s 20s bao "$@" <"${payload:-/dev/null}"
+    return
+  fi
   {
     cat "$work/token"
     printf '\n'
@@ -124,10 +160,12 @@ bao_write_json() { # <path> <json-file>
   payload=$2 bao write "$1" - >/dev/null
 }
 
-# Every path below reads from 1Password, so fail here, not halfway through.
-op whoami --format json >"$work/whoami" 2>/dev/null || die "sign in to 1Password first: eval \"\$(op signin)\""
-[[ $(jq -r '.user_type // empty' "$work/whoami") != SERVICE_ACCOUNT ]] ||
-  die "1Password is signed in as a service account; sign in as yourself"
+# A full run reads from 1Password, so fail here, not halfway through.
+if [[ $scope == all ]]; then
+  op whoami --format json >"$work/whoami" 2>/dev/null || die "sign in to 1Password first: eval \"\$(op signin)\""
+  [[ $(jq -r '.user_type // empty' "$work/whoami") != SERVICE_ACCOUNT ]] ||
+    die "1Password is signed in as a service account; sign in as yourself"
+fi
 
 if [[ $token_source == stdin ]]; then
   log "Reading the token from stdin"
@@ -146,7 +184,7 @@ else
 fi
 
 if ! bao_json token lookup >"$work/self" 2>"$work/token-error"; then
-  cluster_reachable || die "can't reach the cluster pod $NS/$POD; token lookup did not complete"
+  cluster_reachable || die "can't reach $target; token lookup did not complete"
   # Only the API status and its error messages are shown. The CLI's full stderr
   # can include request details; keep it in tmpfs and redact the token itself.
   python3 -I - "$work/token-error" "$work/token" <<'PY' >&2
@@ -268,11 +306,79 @@ if [[ $mode == check ]]; then
   exit 0
 fi
 
+mount_type() { # <auth|secrets> <path/>
+  bao_json "$1" list | jq -r --arg p "$2" '.[$p].type // empty'
+}
+
+# --- SPIRE root CA ----------------------------------------------------------
+# The root every SPIRE identity in homelab0.org chains to. Its key is generated
+# here and never leaves OpenBao except inside Raft snapshots. Replacing it
+# means restarting every workload that has an identity, so it is created once
+# and a later run leaves it alone.
+configure_spire_root() {
+  case $(mount_type secrets pki-spire/) in
+    "")
+      log "Enabling the PKI secrets engine at pki-spire/"
+      bao secrets enable -path=pki-spire -description="root CA for SPIRE (homelab0.org)" pki >/dev/null ;;
+    pki) ;;
+    *) die "pki-spire/ is mounted, but it is not a PKI secrets engine" ;;
+  esac
+  bao_list pki-spire/issuers "$work/spire-issuers.json"
+  if [[ $(jq length "$work/spire-issuers.json") == 0 ]]; then
+    log "Generating the SPIRE root CA (10 years)"
+    # The mount's limit applies to the root too, so raise it for this one call.
+    jq -n '{max_lease_ttl: "87600h"}' >"$work/spire-tune.json"
+    bao_write_json sys/mounts/pki-spire/tune "$work/spire-tune.json"
+    jq -n '{
+        common_name: "homelab0.org SPIRE root",
+        organization: "homelab0",
+        country: "US",
+        issuer_name: "spire-root",
+        key_type: "ec",
+        key_bits: 384,
+        ttl: "87600h"}' >"$work/spire-root.json"
+    bao_write_json pki-spire/root/generate/internal "$work/spire-root.json"
+  else
+    log "The SPIRE root CA exists; leaving it alone"
+  fi
+  # On every run, in case an earlier one stopped with the limit still raised.
+  log "Capping what pki-spire/ signs at 7 days"
+  jq -n '{default_lease_ttl: "168h", max_lease_ttl: "168h"}' >"$work/spire-tune.json"
+  bao_write_json sys/mounts/pki-spire/tune "$work/spire-tune.json"
+}
+
+# The SPIRE server: its service account only. A batch token can't be renewed,
+# so SPIRE logs in again each time it needs a new CA, every few days.
+write_spire_role() {
+  log "Writing the Kubernetes auth role spire-server"
+  jq -n '{
+      bound_service_account_names: ["spire-server"],
+      bound_service_account_namespaces: ["spire-server"],
+      audience: "openbao",
+      token_type: "batch",
+      token_policies: ["openbao-spire"],
+      token_ttl: "10m",
+      token_max_ttl: "10m",
+      token_no_default_policy: true}' >"$work/spire-role.json"
+  bao_write_json auth/kubernetes/role/spire-server "$work/spire-role.json"
+}
+
+if [[ $scope == spire && $(mount_type auth kubernetes/) != kubernetes ]]; then
+  die "Kubernetes auth isn't set up at kubernetes/; run this script without --spire first"
+fi
+
 # --- policies -------------------------------------------------------------
 for p in "${POLICIES[@]}"; do
   log "Writing policy $p"
   payload=$POLICY_DIR/$p.hcl bao policy write "$p" - >/dev/null
 done
+
+if [[ $scope == spire ]]; then
+  configure_spire_root
+  write_spire_role
+  log "Done. The SPIRE root CA is at $BAO_URL/v1/pki-spire/ca/pem"
+  exit 0
+fi
 
 # --- OIDC login through authentik ------------------------------------------
 if [[ -z $(oidc_accessor) ]]; then
@@ -342,9 +448,6 @@ fi
 # agent identity must never exist without its role, and pam-oidc gets its role
 # only after the pam-approvers group and alias exist. A run that stops before
 # the role leaves nothing anyone can log in with, and the next run finishes it.
-mount_type() { # <auth|secrets> <path/>
-  bao_json "$1" list | jq -r --arg p "$2" '.[$p].type // empty'
-}
 accessor_of() { # <path/>
   bao_json auth list | jq -r --arg p "$1" '.[$p].accessor // empty'
 }
@@ -440,40 +543,7 @@ if ! bao read -format=json kv/metadata/pam/live/poc-canary >/dev/null 2>&1; then
   bao_write_json kv/data/pam/live/poc-canary "$work/canary.json" || die "could not create kv/pam/live/poc-canary"
 fi
 
-# --- SPIRE root CA ----------------------------------------------------------
-# The root every SPIRE identity in homelab0.org chains to. Its key is generated
-# here and never leaves OpenBao except inside Raft snapshots. Replacing it
-# means restarting every workload that has an identity, so it is created once
-# and a later run leaves it alone.
-case $(mount_type secrets pki-spire/) in
-  "")
-    log "Enabling the PKI secrets engine at pki-spire/"
-    bao secrets enable -path=pki-spire -description="root CA for SPIRE (homelab0.org)" pki >/dev/null ;;
-  pki) ;;
-  *) die "pki-spire/ is mounted, but it is not a PKI secrets engine" ;;
-esac
-bao_list pki-spire/issuers "$work/spire-issuers.json"
-if [[ $(jq length "$work/spire-issuers.json") == 0 ]]; then
-  log "Generating the SPIRE root CA (10 years)"
-  # The mount's limit applies to the root too, so raise it for this one call.
-  jq -n '{max_lease_ttl: "87600h"}' >"$work/spire-tune.json"
-  bao_write_json sys/mounts/pki-spire/tune "$work/spire-tune.json"
-  jq -n '{
-      common_name: "homelab0.org SPIRE root",
-      organization: "homelab0",
-      country: "US",
-      issuer_name: "spire-root",
-      key_type: "ec",
-      key_bits: 384,
-      ttl: "87600h"}' >"$work/spire-root.json"
-  bao_write_json pki-spire/root/generate/internal "$work/spire-root.json"
-else
-  log "The SPIRE root CA exists; leaving it alone"
-fi
-# On every run, in case an earlier one stopped with the limit still raised.
-log "Capping what pki-spire/ signs at 7 days"
-jq -n '{default_lease_ttl: "168h", max_lease_ttl: "168h"}' >"$work/spire-tune.json"
-bao_write_json sys/mounts/pki-spire/tune "$work/spire-tune.json"
+configure_spire_root
 
 # --- Kubernetes auth --------------------------------------------------------
 # Roles are added with the workloads that use them. OpenBao reviews tokens
@@ -552,19 +622,7 @@ jq -n '{
     token_no_default_policy: true}' >"$work/warpgate-tokens-role.json"
 bao_write_json auth/kubernetes/role/warpgate-tokens "$work/warpgate-tokens-role.json"
 
-# The SPIRE server: its service account only. A batch token can't be renewed,
-# so SPIRE logs in again each time it needs a new CA, every few days.
-log "Writing the Kubernetes auth role spire-server"
-jq -n '{
-    bound_service_account_names: ["spire-server"],
-    bound_service_account_namespaces: ["spire-server"],
-    audience: "openbao",
-    token_type: "batch",
-    token_policies: ["openbao-spire"],
-    token_ttl: "10m",
-    token_max_ttl: "10m",
-    token_no_default_policy: true}' >"$work/spire-role.json"
-bao_write_json auth/kubernetes/role/spire-server "$work/spire-role.json"
+write_spire_role
 
 
 # --- Kubernetes secrets engine ----------------------------------------------

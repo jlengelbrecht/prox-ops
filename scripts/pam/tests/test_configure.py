@@ -287,6 +287,89 @@ class FullRun(unittest.TestCase):
         self.assertIn("SPIRE root", self.spire_root()[1].subject.rfc4514_string())
 
 
+class SpireOnly(unittest.TestCase):
+    """--spire: over HTTP to the lab, with kubectl and op failing if anything calls them."""
+
+    def setUp(self):
+        self.bao = lab.Bao()
+        self.addCleanup(self.bao.close)
+        self.tree = tempfile.mkdtemp(prefix="spire-only-")
+        self.addCleanup(shutil.rmtree, self.tree)
+        shims = pathlib.Path(self.tree, "shims")
+        shims.mkdir()
+        refuse = '#!/bin/sh\necho "${0##*/}" >> "$FORBIDDEN_LOG"\nexit 1\n'
+        for name, text in (("kubectl", refuse), ("op", refuse), ("git", GIT)):
+            (shims / name).write_text(text)
+            (shims / name).chmod(stat.S_IRWXU)
+        os.symlink(os.environ["BAO_BIN"], shims / "bao")
+        shutil.copytree(lab.CONFIG, pathlib.Path(self.tree, "kubernetes/apps/openbao/openbao/config"))
+        shutil.copytree(lab.ROOT / "scripts/pam", pathlib.Path(self.tree, "scripts/pam"), ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        text = (lab.ROOT / "scripts/openbao-configure.sh").read_text()
+        self.assertIn("BAO_URL=https://bao.homelab0.org\n", text)
+        self.script = pathlib.Path(self.tree, "scripts/openbao-configure.sh")
+        self.script.write_text(text.replace("BAO_URL=https://bao.homelab0.org\n", f"BAO_URL={self.bao.addr}\n", 1))
+        self.script.chmod(stat.S_IRWXU)
+        # The caller's own settings must not send an admin token elsewhere.
+        self.env = {"PATH": f"{shims}:{os.environ['PATH']}", "HOME": self.tree, "XDG_RUNTIME_DIR": RUNTIME_DIR,
+                    "BAO_ADDR": "http://127.0.0.1:1", "VAULT_ADDR": "http://127.0.0.1:1", "BAO_NAMESPACE": "elsewhere",
+                    "BAO_TOKEN": "ignored", "BAO_SKIP_VERIFY": "true",
+                    "GIT_LOG": f"{self.tree}/git.log", "GIT_FETCH_DONE": f"{self.tree}/git-fetched",
+                    "GIT_FETCH_FAIL": "0", "GIT_MAIN_MISSING": "0", "GIT_BEHIND": "0",
+                    "FORBIDDEN_LOG": f"{self.tree}/forbidden.log"}
+
+    def run_spire(self, *args, token=None):
+        result = subprocess.run([str(self.script), "--spire", *args], env=self.env, capture_output=True, text=True,
+                                input=token or self.bao.root, timeout=120)
+        self.assertFalse(os.path.exists(self.env["FORBIDDEN_LOG"]), "kubectl or op was called")
+        self.assertNotIn(self.bao.root, result.stdout + result.stderr)
+        return result
+
+    def state(self):
+        policies = self.bao.ok("LIST", "sys/policies/acl")["data"]["keys"]
+        return {"policies": {p: self.bao.ok("GET", f"sys/policies/acl/{p}")["data"].get("policy") for p in policies if p != "root"},
+                "auth": self.bao.ok("GET", "sys/auth")["data"], "mounts": self.bao.ok("GET", "sys/mounts")["data"],
+                "groups": self.bao.api("LIST", "identity/group/name")[0], "quotas": self.bao.api("LIST", "sys/quotas/rate-limit")[0]}
+
+    def test_it_sets_up_spire_and_nothing_else(self):
+        self.bao.ok("POST", "sys/auth/kubernetes", {"type": "kubernetes"})
+        before = self.state()
+        check = self.run_spire("--check")
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertEqual(self.state(), before)
+        self.assertEqual([line for line in check.stdout.splitlines() if "Policy diff" in line],
+                         ["==> Policy diff for openbao-spire (live, then repo)"])
+        result = self.run_spire()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.state()
+        self.assertEqual(after["policies"].pop("openbao-spire"), (lab.CONFIG / "openbao-spire.hcl").read_text())
+        self.assertEqual(after["mounts"].pop("pki-spire/")["config"]["max_lease_ttl"], 604800)
+        self.assertEqual(after, before)
+        role = self.bao.ok("GET", "auth/kubernetes/role/spire-server")["data"]
+        self.assertEqual((role["bound_service_account_names"], role["bound_service_account_namespaces"], role["audience"],
+                          role["token_policies"], role["token_type"], role["token_no_default_policy"], role["token_max_ttl"]),
+                         (["spire-server"], ["spire-server"], "openbao", ["openbao-spire"], "batch", True, 600))
+        root = self.bao.ok("GET", "pki-spire/cert/ca")
+        self.assertIn("leaving it alone", self.run_spire().stdout)
+        self.assertEqual(self.bao.ok("GET", "pki-spire/cert/ca")["data"], root["data"])
+
+    def test_it_writes_nothing_without_kubernetes_auth(self):
+        before = self.state()
+        result = self.run_spire()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Kubernetes auth isn't set up", result.stderr)
+        self.assertEqual(self.state(), before)
+
+    def test_a_rejected_token_and_a_server_that_is_down(self):
+        result = self.run_spire(token="not-a-token")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("permission denied", result.stderr)
+        self.bao.close()
+        self.assertIn("can't reach OpenBao at", self.run_spire().stderr)
+
+    def test_it_cant_be_combined_with_revoke_root(self):
+        self.assertIn("can't be combined", self.run_spire("--revoke-root").stderr)
+
+
 class NoLivePreflight(unittest.TestCase):
     """Early failure paths use only executable shims, with no server or cluster socket."""
 
