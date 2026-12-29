@@ -47,6 +47,9 @@ spec:
             - -IBc
             - |
               import os, shutil, subprocess
+              from pathlib import Path
+              # An init retry keeps the previous read-only copy in this private emptyDir.
+              Path("/tools/ffprobe").unlink(missing_ok=True)
               shutil.copyfile("/artifact/ffprobe", "/tools/ffprobe")
               os.chmod("/tools/ffprobe", 0o500)
               subprocess.run(["/tools/ffprobe", "-version"], check=True, timeout=10, capture_output=True)
