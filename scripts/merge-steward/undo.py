@@ -30,7 +30,16 @@ _BRANCH = re.compile(r"revert-(\d{1,6})-")
 
 
 class Own(str):
-    """A problem with what the update itself changed. Any other may have another cause."""
+    """A problem with what the update itself changed."""
+
+
+class Elsewhere(str):
+    """A problem the update may have nothing to do with. Next to one, nothing is blamed on the update."""
+
+
+def blamed(wrong):
+    """The problems that speak for taking the update back."""
+    return [] if any(isinstance(w, Elsewhere) for w in wrong) else [w for w in wrong if isinstance(w, Own)]
 
 
 def _age_days(pr, now):

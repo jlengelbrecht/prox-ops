@@ -317,31 +317,45 @@ def test_healthy_means_applied_new_and_up():
     assert wrong({"media": {}}) and wrong({})
 
 
-def test_only_what_the_update_changed_counts_as_its_own_problem():
-    def own(now, facts=None, before=None):
-        return [str(w) for w in wrong(now, facts, before) if isinstance(w, undo.Own)]
-    assert own(seen("x/y:1.2.4", applied=MERGE, ready=0)) == ["Deployment media/app is not up on the new version"]
-    assert own(seen("x/y:1.2.4", applied=MERGE, flux="False")) == ["Flux Kustomization media/app is not ready"]
+def blamed(now, facts=None, before=None):
+    return [str(w) for w in undo.blamed(wrong(now, facts, before))]
+
+
+def with_ready(section, reason, status="False", name="app"):
     after = seen("x/y:1.2.4", applied=MERGE)
-    after["media"]["helm_releases"][0]["ready"] = {"status": "False"}
-    assert own(after) == ["Helm release media/app is not ready"]
-    after["media"]["helm_releases"].append({"name": "other", "ready": {"status": "False"}})
-    before = seen()
-    before["media"]["helm_releases"].append({"name": "other", "ready": {"status": "True"}})
-    assert own(after, before=before) == ["Helm release media/app is not ready"]
-    # Flux is slow, another app went down, or a namespace cannot be read: the update may be fine.
-    assert own(seen("x/y:1.2.3", applied=BASE)) == []
-    after = seen("x/y:1.2.4", applied=MERGE)
-    after["media"]["deployments"][1]["ready"] = 0
-    assert wrong(after) and own(after) == []
-    after["media"]["kustomizations"] = None
-    assert own(after) == []
-    # Not being able to look is not the same as an app that is gone.
-    for blind in ({}, {"media": {}}, {"media": {**seen("x/y:1.2.4", applied=MERGE)["media"], "deployments": None}}):
-        assert "Deployment media/app cannot be read" in wrong(blind) and own(blind) == []
+    after["media"][section][0]["ready"] = {"status": status, "reason": reason}
+    return after
+
+
+def test_only_a_failure_of_what_the_update_changed_is_blamed_on_it():
+    assert blamed(seen("x/y:1.2.4", applied=MERGE, ready=0)) == ["Deployment media/app is not up on the new version"]
+    assert blamed(with_ready("kustomizations", "HealthCheckFailed")) == ["Flux Kustomization media/app is not ready"]
+    for reason in ("UpgradeFailed", "RollbackSucceeded"):
+        assert blamed(with_ready("helm_releases", reason)) == ["Helm release media/app is not ready"]
     gone = seen("x/y:1.2.4", applied=MERGE)
     del gone["media"]["deployments"][0]
-    assert own(gone) == ["Deployment media/app is not there"]
+    assert blamed(gone) == ["Deployment media/app is not there"]
+
+
+@pytest.mark.parametrize("now", [
+    seen("x/y:1.2.3", applied=BASE),                                                     # Flux is slow
+    *(with_ready("kustomizations", r) for r in ("DependencyNotReady", "ArtifactFailed", "ReconciliationFailed", "Progressing", None)),
+    *(with_ready("helm_releases", r) for r in ("ArtifactFailed", "SourceNotReady", "DependencyNotReady", None)),
+    {}, {"media": {}}, {"media": {**seen("x/y:1.2.4", applied=MERGE)["media"], "deployments": None}},  # nobody could look
+])
+def test_a_flux_that_cannot_work_or_a_cluster_nobody_can_read_is_not(now):
+    assert wrong(now) and blamed(now) == []
+
+
+def test_nothing_is_blamed_on_the_update_while_something_else_broke_too():
+    crash = seen("x/y:1.2.4", applied=MERGE, ready=0)
+    assert blamed(crash)
+    crash["media"]["deployments"][1]["ready"] = 0
+    assert blamed(crash) == [], "another app went down as well"
+    before, after = seen(), seen("x/y:1.2.4", applied=MERGE, ready=0)
+    before["media"]["helm_releases"].append({"name": "other", "ready": {"status": "True"}})
+    after["media"]["helm_releases"].append({"name": "other", "ready": {"status": "False", "reason": "UpgradeFailed"}})
+    assert blamed(after, before=before) == []
 
 
 DB = "Cluster/media/db"

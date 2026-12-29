@@ -39,7 +39,7 @@ import undo
 from classify import HOLD, NEEDS, PASS, Stage
 from ghapi import GitHub, GitHubError, SplitGitHub
 from queue_record import MARKER, RELEASED, RETRY_HOURS, answered, remembered, stamp
-from undo import Own
+from undo import Elsewhere, Own
 
 HERE = Path(__file__).resolve().parent
 PAUSED = "steward/paused"      # on the issue that stops the queue
@@ -54,6 +54,9 @@ _APPLIED = re.compile(r"@sha1:([0-9a-f]{40})$")
 NO_ACCESS = "there is no read access"  # what the evidence service says about a closed namespace
 _NO_ANSWER = re.compile(r"did not answer|is not available|answered (?:429|5\d\d)")
 ERRORS = (GitHubError, OSError, ValueError)  # one failed call to GitHub
+# What Flux says when it tried this very change and it failed. A source or a dependency that is
+# not ready is not the update's fault, and neither is a cluster that refuses every change.
+FAILED = {"kustomizations": {"HealthCheckFailed"}, "helm_releases": {"UpgradeFailed", "RollbackSucceeded", "RollbackFailed", "TestFailed"}}
 KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets", "DaemonSet": "daemonsets"}
 
 
@@ -214,15 +217,15 @@ def unwatchable(found, seen):
 def problems(found, before, now, contains):
     """What is wrong now and was not before. contains(commit) says whether it includes the merge.
 
-    What only this update can have caused is an Own. A Flux that is slow, or another app that went
-    down in the meantime, is not: taking the update back might not help there.
+    A problem in what the update changed is an Own, one in something else an Elsewhere. The rest,
+    such as a merge that Flux has not applied, can be either.
     """
     wrong, folders = [], _folders(found)
     for namespace, was in before.items():
         sections = now.get(namespace) or {}
         for section, title in (("kustomizations", "Flux Kustomization"), ("helm_releases", "Helm release")):
             if was.get(section) and sections.get(section) is None:
-                wrong.append(f"{namespace}: the {title}s cannot be read")
+                wrong.append(Elsewhere(f"{namespace}: the {title}s cannot be read"))
                 continue
             rows = _by_name(sections, section)
             for name, old in _by_name(was, section).items():
@@ -238,23 +241,24 @@ def problems(found, before, now, contains):
                 applied = _APPLIED.search(row.get("applied") or "")
                 if not _is_ready(row):
                     mine = f"{namespace}/{name}" in found["kustomizations"] if section == "kustomizations" else name in folders
-                    wrong.append((Own if mine else str)(f"{title} {namespace}/{name} is not ready"))
+                    failed = row["ready"].get("reason") in FAILED[section] if row.get("ready") else False
+                    wrong.append((Elsewhere if not mine else Own if failed else str)(f"{title} {namespace}/{name} is not ready"))
                 elif old.get("source") == SOURCE and not (applied and contains(applied.group(1))):
                     wrong.append(f"{title} {namespace}/{name} has not applied the merge")
         for kind, section in KINDS.items():
             if was.get(section) and sections.get(section) is None:
-                wrong.append(f"{namespace}: the {section} cannot be read")
+                wrong.append(Elsewhere(f"{namespace}: the {section} cannot be read"))
                 continue
             rows = _by_name(sections, section)
             for name, old in _by_name(was, section).items():
                 if f"{kind}/{namespace}/{name}" not in found["expected"] and _is_up(old) and name in rows and not _is_up(rows[name]):
-                    wrong.append(f"{kind} {namespace}/{name} was up before and is not now")
+                    wrong.append(Elsewhere(f"{kind} {namespace}/{name} was up before and is not now"))
     for key, images in found["expected"].items():
         kind, namespace, name = key.split("/")
         section = KINDS.get(kind, "postgres")
         row = _by_name(now.get(namespace), section).get(name)
         if (now.get(namespace) or {}).get(section) is None:
-            wrong.append(f"{kind} {namespace}/{name} cannot be read")  # says nothing about the app
+            wrong.append(Elsewhere(f"{kind} {namespace}/{name} cannot be read"))
         elif row is None:
             wrong.append(Own(f"{kind} {namespace}/{name} is not there"))
         elif kind == "Cluster":
@@ -622,7 +626,7 @@ def main(argv=None):
         output(outcome=outcome, merge=merge or "")
     elif args.step == "watch":
         wrong = watch(agent.Cluster(os.environ["EVIDENCE_URL"]), found, _read(args.dir / "baseline.json", {}), includes(gh, args.merge))
-        (args.dir / "watch.json").write_text(json.dumps({"wrong": wrong, "own": [w for w in wrong if isinstance(w, Own)]}))
+        (args.dir / "watch.json").write_text(json.dumps({"wrong": wrong, "own": undo.blamed(wrong)}))
         output(healthy="false" if wrong else "true")
         print("healthy" if not wrong else "\n".join(wrong))
     elif args.step == "undo":
