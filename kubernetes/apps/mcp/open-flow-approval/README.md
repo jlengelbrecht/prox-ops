@@ -105,8 +105,7 @@ cannot authorize another read.
    Resync the existing `approval_relay` catalog against the same default
    connection. Verify it contains `request_timed_access`,
    `timed_access_status`, and `read_approved_vault_metadata`. The legacy
-   `request_approval` and `approval_status` actions should be absent. The
-   vault actions appear once their respective credentials are configured.
+   `request_approval` and `approval_status` actions should be absent.
 4. On Omarchy, use its existing Open Connector connection to call
    `request_timed_access` with scope `homelab_vault_metadata` and a fresh
    UUIDv4. Keep the receipt in the harness. Verify the relay read is denied
@@ -165,72 +164,13 @@ For rollback, restore the former Service selectors and network policies as a
 single GitOps change and resync the three catalogs to their original shapes.
 The n8n workflow still supports the original vault-name request.
 
-## AI-Access vault access through n8n and Discord
+## AI-Access vault access
 
-The two actions use the existing n8n workflow and designated Discord voter.
-Each approval lasts five minutes from the verified vote and covers the entire
-AI-Access vault. Requests and receipts are bound to one action.
+Open Connector handles vault approvals itself. Agents call
+`one_password.request_vault_access` and `one_password.vault_access_status` on
+the `homelab-ai-access` connection. See
+[AI-Access approvals inside Open Connector](../open-connector/ai-access-approval/README.md).
 
-| Action | Permission in AI-Access |
-| --- | --- |
-| `approval_relay.ai_access_read` | List items, read any item, and fetch attachments |
-| `approval_relay.ai_access_read_write` | All read operations, plus creating and replacing items |
-
-The relay supplies the pinned vault ID. Callers can select item and file IDs.
-A single provider response is limited to 1 MiB. The Connect filter denies
-deletion.
-
-1. In Automation, provision `ai-access-discord-read` with the exact AI-Access
-   `VAULT_ID` and a dedicated read-only 1Password Connect `CONNECT_TOKEN`
-   restricted to that vault. Provision a distinct AI-Access read/write Connect
-   token in `ai-access-discord-read-write` under `CONNECT_TOKEN`. Both tokens
-   belong to the existing Homelab 1Password Connect server. Read and Read/Write
-   use separate optional ExternalSecrets. Both use the same pinned vault ID.
-2. Update **Build fixed approval poll** in the deployed n8n approval flow
-   from the checked-in template, and publish it. Keep the workflow ID,
-   webhook authentication, channel, and bot credentials. Wait for the
-   GitOps deployment and the optional ExternalSecret to be ready.
-3. Before resyncing the existing `approval_relay` registration, check other
-   runtime policies for wildcard or unrestricted grants that could admit
-   the new action. Keep those runtimes outside the new action. After sync,
-   grant the two exact action names to the intended Omarchy runtime. Preserve
-   the direct AI-Access denial and the other grants.
-4. Use `phase: request` with a fresh `idempotency_token` UUID and an ephemeral
-   public PEM encryption certificate in `recipient_certificate`. Poll
-   `phase: status` using the returned `request_id` and `receipt_token`.
-   After the Discord vote, use those receipt fields and the original certificate
-   with `phase: list_items`, `phase: get_item` plus an `item_id`, or
-   `phase: get_file` plus an `item_id` and `file_id`. Decrypt the CMS result in
-   `vault_read_secret.cms_base64` in the local client process. Open Connector can
-   serialize the ciphertext as text. Keep the private key and plaintext in
-   memory and out of stdout, logs, prompts, and command arguments.
-5. Test that reads work on different items under the same approved lease.
-   Open a separate Read/Write request. Confirm the Read receipt cannot call
-   the Read/Write action and that neither request enables access before its
-   own vote. Verify rejection and expiry using a read operation.
-
-### Submitting a write after Read/Write approval
-
-The approved Read/Write status response includes the relay's ephemeral PEM
-certificate as `write_recipient_certificate`. In the client process, prepare a
-JSON object with `phase` (`create_item` or `replace_item`), `request_id`, a
-fresh UUIDv4 `mutation_id`, and `item` containing the Connect Item body. For
-`replace_item`, also include `item_id` and provide the full fields to retain.
-The relay supplies the `vault` and target item ID. Encrypt the JSON to the
-relay certificate with OpenSSL CMS AuthEnvelopedData using AES-256-GCM and DER
-output. Base64-encode that envelope as `write_secret`.
-
-Call the Read/Write action with the phase, request ID, receipt token, original
-recipient certificate, mutation ID, ciphertext, and the item ID for replacement.
-The MCP request is capped at 192 KiB. The relay encrypts the provider result
-to the original client certificate. A relay restart rotates the write
-certificate. Fetch it again before encrypting a new request. The relay admits
-a mutation ID at most once per approval. If the result is ambiguous, use an
-approved read to check what happened before deciding whether to submit another
-write.
-
-To disable the tool, revoke its action grant and the dedicated Connect
-credential, and remove the optional Secret configuration. Roll the relay
-Deployment through GitOps so the replacement pod starts without those
-environment variables. Confirm the relay catalog omits the action before
-resyncing the Open Connector registration.
+The relay still contains the earlier `ai_access_read` and
+`ai_access_read_write` actions. They stay off because the relay has no vault
+credentials. Don't provision any for it.

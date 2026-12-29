@@ -111,6 +111,6 @@ the write body. Encrypt a JSON object containing `request_id`, a fresh
 vault before retrying a write with an ambiguous result.
 
 For rollback, remove the runtime's direct connection grant before reverting
-the image, then verify direct AI-Access remains denied. Retire the old AI-Access
-relay actions and their optional credential syncs after the gateway path has
-passed both approval checks. The relay's other MCP gates have their own rollout.
+the image, then verify direct AI-Access remains denied. The relay's older
+AI-Access actions have no credentials and are not a fallback. The relay's other
+MCP gates have their own rollout.
