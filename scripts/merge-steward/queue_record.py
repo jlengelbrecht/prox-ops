@@ -12,6 +12,7 @@ RECORD = re.compile(r"^<!-- merge-steward-turn head=(?P<head>[0-9a-f]{40}) fp=(?
 RETRY_HOURS = 6
 # The title of the green check the queue publishes. It stands for the few seconds GitHub needs to merge.
 RELEASED = "the AI found this safe and every rule agrees"
+APPROVED = "approved by the owner, and this is its turn"
 
 
 def stamp(now):

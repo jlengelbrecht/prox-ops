@@ -14,11 +14,15 @@ says cannot get an update past the owner's list, a failing check, a change Kuber
 one-way change of stored data, or an app nobody can watch. Letting an update through means one
 thing: the merge-steward check on that commit turns green, and GitHub's auto-merge does the rest.
 
+The owner's approval, by label or by an approving review, gets an update past all of that and to the
+front of the line. It still waits for its turn, is watched, and is taken back when it does not come up.
+
 One run of merge-steward-queue.yaml is one turn, and runs never overlap, so a broken app always
 points at one merge. While the pause issue is open, nothing is picked.
 """
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -38,7 +42,7 @@ import steward
 import undo
 from classify import HOLD, NEEDS, PASS, Stage
 from ghapi import GitHub, GitHubError, SplitGitHub
-from queue_record import MARKER, RELEASED, RETRY_HOURS, answered, remembered, stamp
+from queue_record import APPROVED, MARKER, RELEASED, RETRY_HOURS, answered, remembered, stamp
 from undo import Elsewhere, Own
 
 HERE = Path(__file__).resolve().parent
@@ -78,6 +82,58 @@ def settled(record, pr, files, now):
     return answered(record, pr["head"]["sha"], steward.diff_fingerprint(pr, files))
 
 
+# the owner's approval
+
+_REVIEWS = """query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { number latestOpinionatedReviews(last: 20, writersOnly: true) {
+    nodes { state submittedAt author { __typename login } commit { oid } } } } } } }"""
+
+
+def reviews(gh):
+    """{number: [(login, commit, when)]}: who approves which commit now, for every open PR."""
+    owner, name = gh.repo.split("/")
+    found, after = {}, None
+    while True:
+        page = gh.graphql(_REVIEWS, owner=owner, name=name, after=after)["repository"]["pullRequests"]
+        for pr in page["nodes"]:
+            found[pr["number"]] = [(r["author"]["login"], (r.get("commit") or {}).get("oid"), r["submittedAt"]) for r in pr["latestOpinionatedReviews"]["nodes"]
+                                   if r["state"] == "APPROVED" and (r.get("author") or {}).get("__typename") == "User"]
+        if not page["pageInfo"]["hasNextPage"]:
+            return found
+        after = page["pageInfo"]["endCursor"]
+
+
+def reviewed(gh, pr, given):
+    """(login, when) of the newest approving review of this very commit by an admin, or None."""
+    for login, commit, when in sorted(given.get(pr["number"], []), key=lambda review: review[2], reverse=True):
+        if commit == pr["head"]["sha"] and not publish.labeller_problem(gh, login):
+            return login, when
+    return None
+
+
+def labelled(gh, pr, files, policy):
+    """(login, when) of the approval by label that steward.py checked and recorded for this change, or None."""
+    number, label = pr["number"], policy["override_label"]
+    if label not in {each["name"] for each in pr["labels"]}:
+        return None
+    login = steward.check_override(gh, pr, files, publish.find_comments(gh, number, policy)[0], policy, None, dry_run=True)[0]
+    return (login, publish.newest_label_event(gh, number, label)["created_at"]) if login else None
+
+
+def approved(gh, pr, files, policy, given):
+    """(login, when) of the newest approval of this change by the owner, or None."""
+    return max(filter(None, (labelled(gh, pr, files, policy), reviewed(gh, pr, given))), key=lambda yes: yes[1], default=None)
+
+
+def owned(gh, files, policy):
+    """The first changed file GitHub only lets in with the owner's review, or None. A label does not count there."""
+    raw = gh.get(f"contents/.github/CODEOWNERS?ref={policy['base_branch']}")
+    lines = [line.split() for line in base64.b64decode(raw["content"]).decode().splitlines() if line.strip() and not line.startswith("#")]
+    paths = [path.lstrip("/") for path, *_ in lines]  # each one a file, or a directory with a / at its end; a test keeps it so
+    changed = [name for f in files for name in (f["filename"], f.get("previous_filename")) if name]
+    return next((name for name in changed for path in paths if name == path or (path.endswith("/") and name.startswith(path))), None)
+
+
 # pick
 
 def _size(pr):
@@ -86,11 +142,11 @@ def _size(pr):
 
 
 def ready_checks(gh, pr, policy):
-    """The checks stage for this head: PASS only when everything but the steward itself is green."""
+    """(stage, what still runs) for this head: PASS only when everything but the steward itself is green."""
     sha = pr["head"]["sha"]
     runs = gh.paginate(f"commits/{sha}/check-runs?filter=latest", key="check_runs")
     statuses = gh.paginate(f"commits/{sha}/status", key="statuses")
-    return checks.evaluate(runs, statuses, policy)[0]
+    return checks.evaluate(runs, statuses, policy)
 
 
 def mergeable(gh, number, sleep):
@@ -108,21 +164,32 @@ def pick(gh, policy, rules, now, only=None, sleep=time.sleep):
         return None, "the queue is paused by an open issue"
     waiting = [pr for pr in gh.paginate("pulls?state=open")
                if review.mode(pr, policy) == review.VERDICT and pr.get("auto_merge") and not pr.get("draft")
-               and policy["override_label"] not in {label["name"] for label in pr["labels"]}
                and only in (None, pr["number"])]
-    for listed in sorted(waiting, key=lambda pr: (_size(pr), pr["number"])):
+    given = reviews(gh) if waiting else {}
+    # Who may have the owner's approval; it is checked below, once the PR is read in full.
+    claims = {pr["number"] for pr in waiting if policy["override_label"] in {label["name"] for label in pr["labels"]}
+              or any(commit == pr["head"]["sha"] for _, commit, _ in given.get(pr["number"], []))}
+    waiting.sort(key=lambda pr: (_size(pr), pr["number"]))
+    # First what the owner approved, then everybody in turn.
+    for listed, first in [(pr, True) for pr in waiting if pr["number"] in claims] + [(pr, False) for pr in waiting]:
         number = listed["number"]
         record = None if only else remembered(gh, number, policy)[1]
-        if record and record["head"] == listed["head"]["sha"] and record["outcome"] != "retry":
+        if number not in claims and record and record["head"] == listed["head"]["sha"] and record["outcome"] != "retry":
             continue
         pr, files = mergeable(gh, number, sleep), gh.paginate(f"pulls/{number}/files")
-        if settled(record, pr, files, now):
+        yes = approved(gh, pr, files, policy, given) if number in claims else None
+        if first and not yes:
             continue
-        if lanes.owner_reason(lanes.diff_facts(files), classify.parse_packages(pr.get("body")), rules):
+        if settled(record, pr, files, now) and not (yes and yes[1] > record["at"]):  # an approval reopens an older answer
             continue
-        if pr.get("mergeable") is not True or ready_checks(gh, pr, policy).verdict != PASS:
+        if not yes and lanes.owner_reason(lanes.diff_facts(files), classify.parse_packages(pr.get("body")), rules):
             continue
-        return pr, "next in line"
+        if pr.get("mergeable") is not True:
+            continue
+        stage, running = ready_checks(gh, pr, policy)
+        if running if yes else stage.verdict != PASS:
+            continue
+        return pr, f"approved by {yes[0]}" if yes else "next in line"
     return None, f"none of {len(waiting)} updates is ready for a turn"
 
 
@@ -214,6 +281,16 @@ def unwatchable(found, seen):
         if not row or row.get("surge"):
             missing.append(key)
     return missing
+
+
+def visible(found, before):
+    """The facts without the workloads nobody can watch. Only an update the owner approved gets here with one."""
+    def seen(key):
+        kind, namespace, name = key.split("/")
+        section = KINDS.get(kind, "postgres")
+        rows = _by_name(before.get(namespace), section)
+        return (before.get(namespace) or {}).get(section) is not None and not (rows.get(name) or {}).get("surge")
+    return found | {"expected": {key: images for key, images in found["expected"].items() if seen(key)}}
 
 
 def problems(found, before, now, contains):
@@ -383,7 +460,7 @@ def watch(ask, found, before, contains, clock=time.monotonic, sleep=time.sleep):
 # release
 
 def judge(gh, pr, files, policy, rules, head, found, decision, seen):
-    """(outcome, reason): merge, owner, unsafe, question, retry (later) or again (at once, without a note).
+    """(outcome, reason): merge, approved (merge, because the owner says so), owner, unsafe, question, retry (later) or again (at once, without a note).
 
     Every rule is read again here, from the PR as it is now.
     """
@@ -394,6 +471,10 @@ def judge(gh, pr, files, policy, rules, head, found, decision, seen):
         return "again", "the pull request changed during its turn"
     if found.get("head_sha") != sha:
         return "retry", "its turn broke before it was rendered"
+    given = reviews(gh)
+    yes, locked = approved(gh, pr, files, policy, given), None if reviewed(gh, pr, given) else owned(gh, files, policy)
+    if yes:
+        return approved_turn(gh, pr, files, policy, found, seen, yes, locked)
     owner = lanes.owner_reason(lanes.diff_facts(files), packages, rules)
     lane, why = (lanes.OWNER, [owner]) if owner else lanes.choose(found, packages, [], rules)
     if lane == lanes.OWNER:
@@ -427,31 +508,49 @@ def judge(gh, pr, files, policy, rules, head, found, decision, seen):
         return "retry", f"not healthy before the update: {', '.join(down[:3])}"
     commits = gh.paginate(f"pulls/{pr['number']}/commits")
     for stage in (classify.identity(pr, commits, policy),
-                  steward.commit_stage(gh, pr, files, policy, steward.head_age_minutes(commits, pr)), ready_checks(gh, pr, policy)):
+                  steward.commit_stage(gh, pr, files, policy, steward.head_age_minutes(commits, pr)), ready_checks(gh, pr, policy)[0]):
         if stage.verdict != PASS:
             return "retry", f"{stage.name}: {stage.reason}"
     if drifted(gh, found.get("base_sha"), pr["base"]["ref"], files):
         return "again", "main changed near this update after it was rendered"
+    if locked:
+        return "question", f"The AI found it safe, but it changes {locked}, and GitHub lets nothing in there without your review. Merge it?"
     return "merge", decision["summary"]
+
+
+def approved_turn(gh, pr, files, policy, found, seen, yes, locked):
+    """judge for an update the owner approved: only what GitHub or the watch needs still counts."""
+    if locked:
+        return "question", f"You approved it with the label, but it changes {locked}, and GitHub lets nothing in there without your review."
+    if found["rendered"] and watched(found) and not seen:
+        return "retry", "you approved it, but nobody could look at the apps before the merge"
+    running = ready_checks(gh, pr, policy)[1]
+    if running:
+        return "retry", f"you approved it, but a check still runs: {', '.join(running[:3])}"
+    if drifted(gh, found.get("base_sha"), pr["base"]["ref"], files):
+        return "again", "main changed near this update after it was rendered"
+    blind = not found["rendered"] or unwatchable(found, seen) or unseen(found, seen) or unapplied(found, seen)
+    return "approved", f"Approved by {yes[0]}." + (" The queue cannot see everything it changes, so have a look at the app yourself." if blind else "")
 
 
 HEAD = {"merged": "Merged by the queue", "owner": "Left to you", "unsafe": "Not merged: this would break something",
         "question": "One question for you", "retry": "Not merged yet"}
 
 
-def comment(pr, files, outcome, reason, decision, now, label):
+def comment(pr, files, outcome, reason, decision, now):
     """The turn comment. The model's text was scrubbed in agent.py and is cleaned again here."""
     fp = steward.diff_fingerprint(pr, files) or "-"
     lines = [f"{MARKER} head={pr['head']['sha']} fp={fp} at={stamp(now)} outcome={outcome} -->",
              f"### {HEAD[outcome]}", "", fold.clean(reason, 900), ""]
     if decision.get("available"):
-        if outcome != "merged" and decision["summary"] != reason:
+        if decision["summary"] != reason:
             lines += [f"**What the AI found:** {fold.clean(decision['summary'], 900)}", ""]
         lines += [f"**If reverted:** {fold.clean(decision['revert'], 400)}", ""]
     if outcome == "merged" and os.environ.get("GITHUB_RUN_ID"):
         lines.append(f"To take it back later, run the workflow Merge Steward Queue with pr `{pr['number']}`, undo_run `{os.environ['GITHUB_RUN_ID']}` and no dry run.")
     if outcome in ("question", "unsafe", "owner"):
-        lines.append(f"To merge it, add the label `{label}`. To skip it, close this pull request. A new version gets a new look.")
+        lines.append("To merge it, approve this pull request (Files changed, Review changes, Approve). It then goes to the front of the line. "
+                     "To skip it, close this pull request. A new version gets a new look.")
     elif outcome == "retry":
         lines.append(f"The queue tries again in {RETRY_HOURS} hours.")
     return "\n".join(lines)
@@ -499,8 +598,8 @@ def release(gh, app_gh, number, policy, rules, head, found, decision, seen, dry_
     if dry_run:
         return outcome, None
     merge, sha = None, pr["head"]["sha"]
-    if outcome == "merge":
-        stage, deadline = Stage("queue", PASS, RELEASED), clock() + MERGE_WAIT
+    if outcome in ("merge", "approved"):
+        stage, deadline = Stage("queue", PASS, APPROVED if outcome == "approved" else RELEASED), clock() + MERGE_WAIT
         try:
             publish.publish_check(app_gh, sha, PASS, stage.reason, fold.summary([stage], PASS, stage.reason) + f"\n\n{fold.clean(reason, 900)}")
         except ERRORS:
@@ -509,7 +608,7 @@ def release(gh, app_gh, number, policy, rules, head, found, decision, seen, dry_
             sleep(10)
         if not pr.get("merged"):
             # Take the green check back, so nothing merges later while nobody watches. Then look once more.
-            late = "its turn ended before GitHub merged it"
+            late = "GitHub did not merge it during its turn; a required check or review may be missing"
             _insist(lambda: publish.publish_check(app_gh, sha, NEEDS, late, fold.summary([Stage("queue", NEEDS, late)], NEEDS, late)), sleep)
             sleep(10)
             pr = _insist(lambda: gh.get(f"pulls/{number}"), sleep)
@@ -521,7 +620,7 @@ def release(gh, app_gh, number, policy, rules, head, found, decision, seen, dry_
         return outcome, None
     try:
         existing, _ = remembered(gh, number, policy)
-        publish.upsert_comment(app_gh, number, existing, comment(pr, files, outcome, reason, decision, now(), policy["override_label"]))
+        publish.upsert_comment(app_gh, number, existing, comment(pr, files, outcome, reason, decision, now()))
         set_question(gh, number, {label["name"] for label in pr["labels"]}, outcome == "question")
     except ERRORS as err:  # a merge must still be watched
         print(f"#{number}: the comment could not be written: {err}", file=sys.stderr)
@@ -578,7 +677,7 @@ def broken_turn(gh, number, policy):
     if pr.get("merged"):
         return True, True
     newest = next(iter(steward.steward_runs(gh, pr["head"]["sha"], policy)), {})
-    return False, pr["state"] == "open" and newest.get("conclusion") == "success" and (newest.get("output") or {}).get("title") == RELEASED
+    return False, pr["state"] == "open" and newest.get("conclusion") == "success" and (newest.get("output") or {}).get("title") in (RELEASED, APPROVED)
 
 
 def _read(path, default):
@@ -636,13 +735,18 @@ def main(argv=None):
                                  _read(args.dir / "baseline.json", {}), args.dry_run)
         output(outcome=outcome, merge=merge or "")
     elif args.step == "watch":
-        wrong = watch(agent.Cluster(os.environ["EVIDENCE_URL"]), found, _read(args.dir / "baseline.json", {}), includes(gh, args.merge))
+        before = _read(args.dir / "baseline.json", {})
+        wrong = watch(agent.Cluster(os.environ["EVIDENCE_URL"]), visible(found, before), before, includes(gh, args.merge))
         (args.dir / "watch.json").write_text(json.dumps({"wrong": wrong, "own": undo.blamed(wrong)}))
         output(healthy="false" if wrong else "true")
         print("healthy" if not wrong else "\n".join(wrong))
     elif args.step == "undo":
         update, wrong = gh.get(f"pulls/{args.pr}"), _read(args.dir / "watch.json", {})
         why = undo.refuse(gh, update, found, _read(args.dir / "result.json", {}), [Own(w) for w in wrong.get("own") or []], policy, args.asked)
+        if not why and not args.asked and unhealthy_before(found, _read(args.dir / "baseline.json", {})):
+            why = "the app was not healthy before the update either"
+        if not why and (locked := owned(gh, gh.paginate(f"pulls/{args.pr}/files"), policy)):
+            why = f"it changed {locked}, and GitHub lets nothing in there without your review"
         back = {"number": None, "merge": None, "why": why or ("a dry run" if args.dry_run else "")}
         if not why and not args.dry_run:
             back = undo.take_back(gh, GitHub(os.environ["BOT_TOKEN"], gh.repo), update)
@@ -650,7 +754,8 @@ def main(argv=None):
         output(merge=back["merge"] or "")
         print(json.dumps(back))
     elif args.step == "settle":
-        left = watch(agent.Cluster(os.environ["EVIDENCE_URL"]), undo.earlier(found), _read(args.dir / "baseline.json", {}), includes(gh, args.merge))
+        before = _read(args.dir / "baseline.json", {})
+        left = watch(agent.Cluster(os.environ["EVIDENCE_URL"]), visible(undo.earlier(found), before), before, includes(gh, args.merge))
         (args.dir / "settle.json").write_text(json.dumps({"wrong": left}))
         print("healthy" if not left else "\n".join(left))
     else:

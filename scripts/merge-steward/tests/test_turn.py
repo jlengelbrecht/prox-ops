@@ -1,5 +1,6 @@
 """The merge queue (turn.py): whose turn it is, what may merge, and what counts as healthy."""
 
+import base64
 import copy
 import json
 import subprocess
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[3]
 POLICY, RULES = load_policy(ROOT / "scripts/merge-steward/policy.yaml"), lanes.load()
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/merge-steward-queue.yaml").read_text())
 HEAD, BASE, MERGE, NOW = "c" * 40, "b" * 40, "d" * 40, 1_800_000_000
+LABEL = POLICY["override_label"]
 PATH = "kubernetes/apps/media/app/app/helmrelease.yaml"
 KEY = "Deployment/media/app"
 BODY = "| Package | Update | Change |\n|---|---|---|\n| x/y | patch | `1.2.3` -> `1.2.4` |\n"
@@ -50,7 +52,8 @@ class GH:
     """GitHub in memory. after_green runs once the check turned green."""
     repo, api = "o/r", "https://api.github.com"
 
-    def __init__(self, *prs, files=None, runs=None, comments=(), issues=(), after_green=None, moved=None):
+    def __init__(self, *prs, files=None, runs=None, comments=(), issues=(), after_green=None, moved=None, reviews=(), labelled=None, admins=("owner",)):
+        self.reviews, self.labelled, self.admins = reviews, labelled, admins
         self.prs = {pr["number"]: pr for pr in prs}
         self.files, self.runs = files or changed(), REQUIRED if runs is None else runs
         self.moved = moved or {"status": "identical"}
@@ -61,9 +64,13 @@ class GH:
         if parts[0] == "pulls":
             return copy.deepcopy(self.prs[int(parts[1])])
         if parts[0] == "commits":
-            return commit()
+            return {**commit(), "files": self.files}
         if parts[0] == "compare":
             return self.moved
+        if parts[0] == "contents":
+            return {"content": base64.b64encode(b"# the owner\n/.github/ @o\n/.sops.yaml @o\n").decode()}
+        if parts[0] == "collaborators":
+            return {"permission": "admin" if parts[1] in self.admins else "write"}
         raise GitHubError(404, path)
 
     def paginate(self, path, key=None):
@@ -81,6 +88,14 @@ class GH:
         self.writes.append((path, body))
         if path == "check-runs" and body.get("conclusion") == "success" and self.after_green:
             self.after_green(self.prs)
+
+    def graphql(self, query, **variables):
+        if "latestOpinionatedReviews" in query:
+            numbers, at = list(self.prs), variables["after"] or 0  # one PR per page
+            nodes = [{"number": n, "latestOpinionatedReviews": {"nodes": [r for r in self.reviews if r.get("on", n) == n]}} for n in numbers[at:at + 1]]
+            return {"repository": {"pullRequests": {"nodes": nodes, "pageInfo": {"hasNextPage": at + 1 < len(numbers), "endCursor": at + 1}}}}
+        events = [{"id": "LE_1", "createdAt": self.labelled, "label": {"name": LABEL}, "actor": {"__typename": "User", "login": "owner"}}] if self.labelled else []
+        return {"repository": {"pullRequest": {"timelineItems": {"filteredCount": len(events), "nodes": events}}}}
 
     def patch(self, path, body):
         self.writes.append((path, body))
@@ -136,7 +151,7 @@ def test_the_smallest_and_oldest_update_goes_first():
 
 @pytest.mark.parametrize("pr", [
     pull(auto_merge=None), pull(draft=True), pull(user={"login": "someone", "type": "User"}), pull(mergeable=False),
-    pull(labels=[{"name": "steward/human-approved"}]), pull(mergeable=None),
+    pull(mergeable=None),
 ])
 def test_who_never_gets_a_turn(pr):
     assert chosen(GH(pr), sleep=lambda s: None)[0] is None
@@ -173,6 +188,140 @@ def test_an_answer_stands_until_the_change_itself_changes():
     assert chosen(GH(pull(), comments=[note("question", app=1)]))[0] == 7, "only the steward app's comment counts"
     assert chosen(GH(pull(), comments=[note("retry", at=NOW - 3600)]))[0] is None
     assert chosen(GH(pull(), comments=[note("retry", at=NOW - 7 * 3600)]))[0] == 7
+
+
+# the owner's approval
+
+RED = [*REQUIRED, {"name": "x", "app": {"id": 1}, "status": "completed", "conclusion": "failure"}]
+
+
+def review(state="APPROVED", commit=HEAD, login="owner", kind="User", at=NOW):
+    return {"state": state, "submittedAt": queue_record.stamp(at), "author": {"__typename": kind, "login": login}, "commit": {"oid": commit}}
+
+
+def by_label(*prs, at=NOW, files=None, recorded=None, **kw):
+    """A PR with the label, and the record steward.py leaves once it has checked who set it."""
+    files = files or changed()
+    fp = steward.fingerprint(recorded or files)
+    record = {"id": 2, "performed_via_github_app": {"id": POLICY["steward_app_id"]},
+              "body": f"<!-- merge-steward -->\n### x\n<!-- merge-steward-approval login=owner event=LE_1 fp={fp} -->"}
+    kw["comments"] = [record, *kw.get("comments", ())]
+    return GH(*(prs or [pull(labels=[{"name": LABEL}])]), files=files, labelled=queue_record.stamp(at), **kw)
+
+
+def test_what_the_owner_approved_goes_first():
+    small, labelled = pull(5), pull(9, labels=[{"name": "update/major"}, {"name": LABEL}])
+    assert chosen(by_label(small, labelled)) == (9, "approved by owner")
+    assert chosen(GH(small))[0] == 5
+    reviews = [{**review(login="guest"), "on": 5}, {**review(), "on": 9}]
+    assert chosen(GH(small, pull(9, labels=[{"name": "update/major"}]), reviews=reviews))[0] == 9, "a guest's approval gives no priority"
+
+
+def test_the_newest_approval_counts():
+    both = [review(at=NOW - 120), review(login="second", at=NOW)]
+    assert chosen(GH(pull(), reviews=both, admins=("owner", "second"), comments=[note("unsafe", at=NOW - 60)])) == (7, "approved by second")
+
+
+@pytest.mark.parametrize("approved", [lambda **kw: by_label(**kw), lambda **kw: GH(pull(), reviews=[review(at=kw.pop("at", NOW))], **kw)])
+def test_an_approval_gets_past_the_owners_list_a_red_check_and_an_older_answer(approved):
+    assert chosen(approved())[0] == 7
+    assert chosen(approved(files=changed("kubernetes/apps/rook-ceph/x/app/helmrelease.yaml")))[0] == 7
+    assert chosen(approved(runs=RED))[0] == 7
+    assert chosen(approved(runs=[{**r, "status": "in_progress"} for r in REQUIRED]))[0] is None, "it waits for checks that still run"
+    assert chosen(approved(issues=[{"number": 1}]))[0] is None, "and for a paused queue"
+    for outcome in ("question", "unsafe", "owner", "retry"):
+        assert chosen(approved(comments=[note(outcome, at=NOW - 60)]))[0] == 7
+        assert chosen(approved(comments=[note(outcome, at=NOW - 60)], at=NOW - 120))[0] is None, "answered after the approval"
+    assert chosen(approved(comments=[note("retry", at=NOW - 7 * 3600)], at=NOW - 8 * 3600))[0] == 7
+
+
+@pytest.mark.parametrize("gh", [
+    GH(pull(), reviews=[review(commit="e" * 40)]), GH(pull(), reviews=[review("CHANGES_REQUESTED")]),
+    GH(pull(), reviews=[review(login="guest")]), GH(pull(), reviews=[review(login="bot", kind="Bot")], admins=("bot",)),
+    by_label(admins=()), by_label(recorded=changed("other.yaml")), GH(pull(labels=[{"name": LABEL}])),
+])
+def test_what_is_no_approval(gh):
+    gh.comments.append(note("unsafe", at=NOW - 60))
+    assert chosen(gh)[0] is None
+    assert judged(gh, answer=said(decision="unsafe"))[0] == "unsafe"
+    assert gh.writes == []
+
+
+def test_the_owners_word_counts_more_than_the_ais():
+    for answer in ({}, said(decision="unsafe"), said(decision="ask_owner"), said(migration="one_way")):
+        assert judged(by_label(), answer=answer) == ("approved", "Approved by owner.")
+    assert judged(by_label(), before=seen(ready=0))[0] == "approved", "it may be the repair"
+    assert judged(by_label(), facts=found(blocked=["Job x"]))[0] == "approved"
+    for case in ({"facts": found(rendered=False)}, {"before": {"media": {}}}):
+        outcome, reason = judged(by_label(), **case)
+        assert outcome == "approved" and "cannot see everything" in reason
+
+
+def test_an_approved_update_still_needs_a_fresh_render_and_a_look_before():
+    assert judged(by_label(), before={})[0] == "retry"
+    assert judged(by_label(), facts=found(head_sha="e" * 40))[0] == "retry"
+    assert judged(by_label(runs=[{**r, "status": "queued"} for r in REQUIRED]))[0] == "retry"
+    assert judged(by_label(moved={"status": "diverged"}))[0] == "again"
+    assert judged(by_label(pull(auto_merge=None, labels=[{"name": LABEL}])))[0] == "retry"
+
+
+def test_a_file_only_the_owner_lets_in_needs_a_review_and_is_asked_for_once():
+    locked = changed(".github/workflows/x.yaml")
+    plain = found(files=[".github/workflows/x.yaml"], reaches_cluster=False, restarts=[], namespaces=[], kinds={}, kustomizations=[], expected={})
+    outcome, reason = judged(GH(pull(), files=locked), plain, before={})
+    assert outcome == "question" and ".github/workflows/x.yaml" in reason
+    outcome, reason = judged(by_label(files=locked), plain, before={})
+    assert outcome == "question" and "with the label" in reason
+    assert judged(GH(pull(), files=locked, reviews=[review()]), plain, before={})[0] == "approved"
+    asked = [note("question", at=NOW - 60)]
+    assert chosen(GH(pull(), files=locked, comments=asked))[0] is None
+    assert chosen(GH(pull(), files=locked, comments=asked, reviews=[review()]))[0] == 7
+
+
+def test_the_code_owners_file_only_names_files_and_directories():
+    owned = lambda path: turn.owned(GH(pull()), changed(path), POLICY)
+    assert owned(".sops.yaml") and owned(".github/a/b.yaml") and not owned(".sops.yaml.bak") and not owned("x/.github/a")
+    for line in (ROOT / ".github/CODEOWNERS").read_text().splitlines():
+        if line and not line.startswith("#"):
+            path = line.split()[0]
+            assert path.startswith("/") and not set(path) & set("*?[!\\"), "turn.owned reads no other pattern"
+            assert (ROOT / path[1:]).is_dir() == path.endswith("/") or not (ROOT / path[1:]).exists()
+
+
+def test_an_approved_update_merges_in_its_turn_under_its_own_title():
+    gh = by_label(after_green=lambda prs: prs[7].update(merged=True, merge_commit_sha=MERGE))
+    assert released(gh, answer=said(decision="unsafe", summary="It breaks.")) == ("merged", MERGE)
+    assert next(b for p, b in gh.writes if p == "check-runs")["output"]["title"] == queue_record.APPROVED
+    assert "Approved by owner." in gh.writes[-1][1]["body"] and "It breaks." in gh.writes[-1][1]["body"]
+
+
+def test_the_watch_leaves_out_what_nobody_can_see():
+    both = found(expected={KEY: ["x/y:1.2.4"], "Deployment/dark/x": ["a:1"], "Deployment/media/new": ["b:1"]})
+    assert set(turn.visible(both, seen() | {"dark": {"deployments": None}})["expected"]) == {KEY, "Deployment/media/new"}
+    surge = seen()
+    surge["media"]["deployments"][0]["surge"] = "25%"
+    assert turn.visible(found(), surge)["expected"] == {} and turn.visible(found(), seen()) == found()
+
+
+def undone(tmp_path, monkeypatch, before, files=None, *args):
+    gh = GH(pull(merged=True, node_id="x"), files=files)
+    monkeypatch.setattr(turn, "GitHub", lambda *a: gh)
+    monkeypatch.setattr(turn.undo, "refuse", lambda *a, **k: None)
+    monkeypatch.setattr(turn.undo, "take_back", lambda *a: {"number": 9, "merge": MERGE, "why": ""})
+    for name in ("GITHUB_TOKEN", "BOT_TOKEN"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    for name, text in (("facts", found()), ("baseline", before), ("watch", {"wrong": ["x"], "own": ["x"]}), ("result", said())):
+        (tmp_path / f"{name}.json").write_text(json.dumps(text))
+    turn.main(["undo", "--pr", "7", "--dir", str(tmp_path), *args])
+    return json.loads((tmp_path / "undo.json").read_text())
+
+
+def test_going_back_is_no_help_when_the_app_was_down_before(tmp_path, monkeypatch):
+    assert undone(tmp_path, monkeypatch, seen())["merge"] == MERGE
+    assert "not healthy before" in undone(tmp_path, monkeypatch, seen(ready=0))["why"]
+    assert undone(tmp_path, monkeypatch, seen(ready=0), None, "--asked")["merge"] == MERGE
+    assert "without your review" in undone(tmp_path, monkeypatch, seen(), changed(".github/x.yaml"))["why"]
 
 
 # release
@@ -557,6 +706,8 @@ def test_a_broken_release_pauses_only_when_something_merged_or_still_can(tmp_pat
     assert broke(GH(pull(), runs=[])) == []
     assert "The queue merged #7" in broke(GH(pull(merged=True)))[0]["body"]
     assert "before GitHub merged it" in broke(GH(pull(), runs=[green]))[0]["body"]
+    green["output"]["title"] = queue_record.APPROVED
+    assert "before GitHub merged it" in broke(GH(pull(), runs=[green]))[0]["body"]
 
 
 # facts
@@ -644,4 +795,4 @@ def test_the_queue_is_off_until_switched_on_and_by_hand_a_dry_run():
     assert "vars.MERGE_STEWARD_QUEUE == 'true'" in WORKFLOW["jobs"]["pick"]["if"]
     assert WORKFLOW[True]["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
     assert queue_record.remembered(GH(pull(), comments=[note("merged")]), 7, POLICY)[1]["outcome"] == "merged"
-    assert turn.ready_checks(GH(pull()), pull(), POLICY).verdict == PASS
+    assert turn.ready_checks(GH(pull()), pull(), POLICY)[0].verdict == PASS

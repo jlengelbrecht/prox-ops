@@ -394,9 +394,10 @@ def publish_undo(gh, app_gh, pr, undone, dry_run):
 
 
 def queue_stage(gh, pr, files, policy):
-    """With the merge queue on, a Renovate update lands in its turn or by the owner's label, never from here.
+    """With the merge queue on, a Renovate update lands in its turn, never from here.
 
-    Two ways to merge would let one land unwatched, or one the queue just refused.
+    Two ways to merge would let one land unwatched, or one the queue just refused. The owner's
+    approval does not change that: it makes the next turn this update's (turn.py).
     """
     reason = lanes.owner_reason(lanes.diff_facts(files), classify.parse_packages(pr.get("body")), lanes.load())
     if reason:
@@ -423,7 +424,7 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
     comment, stale = publish.find_comments(gh, number, policy)
     previous = _APPROVAL.search(comment["body"]) if comment else None
     approval = previous.group(0) if previous else None  # kept if evaluation errors out
-    stages, ai_result = [], None
+    stages, ai_result, override = [], None, None
     # Set here, apart from the stage below: with AI on, a verdict needs the llm stage to exist.
     expected = fold.EXPECTED + (("llm",) if ai_mode == review.VERDICT else ())
     try:
@@ -437,7 +438,6 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
         queued = queue_on and pr.get("auto_merge") and review.mode(pr, policy) == review.VERDICT
         if queued:
             stages.append(queue_stage(gh, pr, files, policy))
-        override = None
         if label in labels:
             override, approval, problem = check_override(gh, pr, files, comment, policy, labeled_sha, dry_run)
             if problem:
@@ -446,9 +446,11 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
         else:
             approval = None
         verdict, reason = fold.fold(stages, override, expected)
-        if queued and not override:
+        if queued and override:
+            verdict, reason = HOLD, f"approved by {override}; waiting for its turn in the merge queue"
+        if queued:
             newest = next(iter(steward_runs(gh, sha, policy)), {})
-            if newest.get("conclusion") == "success" and (newest.get("output") or {}).get("title") == queue_record.RELEASED:
+            if newest.get("conclusion") == "success" and (newest.get("output") or {}).get("title") in (queue_record.RELEASED, queue_record.APPROVED):
                 print(f"PR #{number}: the merge queue has just released it; leaving the check to it", file=sys.stderr)
                 return None
     except Superseded:
@@ -471,7 +473,7 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
     print(json.dumps({"pr": number, "sha": sha[:12], "verdict": verdict, "reason": fold.clean(reason)}))
     if dry_run:
         return verdict
-    if waiting and verdict == HOLD:
+    if waiting and verdict == HOLD and not override:  # an approval must be recorded now
         # The PR event's run has not classified the render yet; it publishes when it does.
         print(f"PR #{number}: {RENDER_WAITING}; leaving the verdict to the pull request run", file=sys.stderr)
         return None
@@ -485,7 +487,7 @@ def evaluate(gh, app_gh, pr, policy, wait_seconds, dry_run, labeled_sha=None, re
                           "\n".join(records) or None)
     publish.set_labels(gh, number, labels, verdict)
     publish.set_unavailable_label(gh, number, labels, any(review.is_unavailable(s) for s in stages))
-    body = fold.comment(stages, verdict, reason, sha, label, ai_result) + (f"\n{approval}" if approval else "")
+    body = fold.comment(stages, verdict, reason, sha, None if override else label, ai_result) + (f"\n{approval}" if approval else "")
     publish.upsert_comment(app_gh, number, comment, body)
     publish.delete_comments(app_gh, stale)
     return verdict
