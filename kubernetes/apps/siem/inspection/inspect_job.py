@@ -98,21 +98,36 @@ def yara(data, digest):
     return "review"
 
 
+def mp4_brand(data):
+    # Narrow pilot allowlist. The MOV demuxer also reports "mp4" for QuickTime.
+    size = int.from_bytes(data[:4], "big")
+    return (16 <= size <= min(4096, len(data)) and size % 4 == 0
+            and data[4:8] == b"ftyp"
+            and data[8:12] in {b"isom", b"iso2", b"mp41", b"mp42", b"avc1"}
+            and all(data[i:i+4] != b"qt  " for i in range(16, size, 4)))
+
+
 def video(data):
-    proc = subprocess.run(
-        ["/tools/ffprobe", "-v", "error", "-protocol_whitelist", "pipe",
-         "-f", "mov", "-enable_drefs", "0", "-count_packets", "-show_entries",
-         "format=format_name,duration:stream=codec_type,codec_name,nb_read_packets:stream_disposition=attached_pic",
-         "-of", "json", "pipe:0"],
-        input=data, capture_output=True, timeout=60,
-    )
+    if not mp4_brand(data):
+        return False
+    # A private, seekable descriptor also covers MP4s with a trailing moov box.
+    with tempfile.TemporaryFile(dir="/tmp") as stream:
+        stream.write(data)
+        stream.seek(0)
+        proc = subprocess.run(
+            ["/tools/ffprobe", "-v", "error", "-protocol_whitelist", "fd",
+             "-f", "mov", "-enable_drefs", "0", "-count_packets", "-show_entries",
+             "format=duration:stream=codec_type,codec_name,nb_read_packets:stream_disposition=attached_pic",
+             "-of", "json", "fd:"],
+            stdin=stream, capture_output=True, timeout=60,
+        )
     if proc.returncode or proc.stderr:
         return False
     info = json.loads(proc.stdout)
     tracks = info["streams"]
     seconds = float(info["format"]["duration"])
     kinds = {s["codec_type"] for s in tracks}
-    return (0 < len(tracks) <= 16 and "mp4" in info["format"]["format_name"].split(",")
+    return (0 < len(tracks) <= 16
             and math.isfinite(seconds) and seconds > 0 and "video" in kinds
             and kinds <= {"video", "audio", "subtitle"}
             and all(s.get("codec_name") and int(s["nb_read_packets"]) > 0

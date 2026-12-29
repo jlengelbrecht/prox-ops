@@ -68,6 +68,16 @@ class Contract(unittest.TestCase):
             gate.commit(self.target, {"result": "candidate"})
         self.assertEqual(self.verdict(), "quarantine")
 
+    def test_mp4_profile(self):
+        def box(brand, compat=b"isom"):
+            return (20).to_bytes(4, "big") + b"ftyp" + brand + bytes(4) + compat
+
+        self.assertTrue(gate.mp4_brand(box(b"isom")))
+        self.assertFalse(gate.mp4_brand(box(b"qt  ")))
+        self.assertFalse(gate.mp4_brand(box(b"isom", b"qt  ")))
+        self.assertFalse(gate.mp4_brand(box(b"mp42")[:-1]))
+        self.assertFalse(gate.mp4_brand(b""))
+
     def test_limits(self):
         with patch.object(gate, "LIMIT", 0), self.assertRaises(ValueError):
             gate.cycle("av")
