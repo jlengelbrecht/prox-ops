@@ -1,0 +1,41 @@
+# Temporary SEC-07 read-only mount verification. No media or download access.
+# Retain the test share. Remove the probe before reverting this manifest.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec04-library
+spec:
+  capacity:
+    storage: 512Mi
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec04-library
+    namespace: volsync-test
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-10]
+  mountOptions: [nfsvers=3, hard, ro, noatime, nosuid, nodev, noexec]
+  nfs:
+    readOnly: true
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04library
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec04-library
+  namespace: volsync-test
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: sec04-library
+  resources:
+    requests:
+      storage: 512Mi
