@@ -9,3 +9,4 @@ resources:
   - wazuh-backup/ks.yaml
   - copilot/ks.yaml
   - copilot/access-ks.yaml
+  - clamav/ks.yaml

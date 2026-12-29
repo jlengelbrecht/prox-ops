@@ -1,0 +1,15 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: malware-scanning
+resources:
+  - isolation.yaml
+  - deployment.yaml
+  - monitoring.yaml
+configMapGenerator:
+  - name: clamav-config
+    files:
+      - clamd.conf
+      - freshclam.conf
+      - ready.sh
+      - seed.sh

@@ -1,0 +1,18 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: clamav
+  labels: {prometheus: kube-prometheus-stack, role: alert-rules}
+spec:
+  groups:
+    - name: clamav
+      rules:
+        - alert: ClamAVUnavailableOrStale
+          expr: |
+            (max(kube_deployment_status_replicas_available{namespace="malware-scanning",deployment="clamav"}) or vector(0)) < 1
+          for: 20m
+          labels: {namespace: malware-scanning, component: clamav, severity: warning}
+          annotations:
+            summary: ClamAV has no ready scanner
+            description: Check pod readiness, the signature cache, FreshClam updates and the loaded daily database age (72 hour limit).

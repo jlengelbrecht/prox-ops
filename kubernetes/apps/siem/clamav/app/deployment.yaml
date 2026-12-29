@@ -1,0 +1,112 @@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: clamav-signatures
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clamav
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}
+  progressDeadlineSeconds: 840
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: clamav
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clamav
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: seed
+          image: docker.io/clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+          command: ["/bin/sh", "/config/seed.sh"]
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: signatures, mountPath: /cache}
+      containers:
+        - name: freshclam
+          image: docker.io/clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+          command: ["/usr/bin/freshclam", "--daemon", "--foreground", "--config-file=/config/freshclam.conf"]
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 3Gi, ephemeral-storage: 1Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: signatures, mountPath: /var/lib/clamav}
+            - {name: updates, mountPath: /tmp}
+        - name: clamd
+          image: docker.io/clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+          command: ["/usr/sbin/clamd", "--foreground"]
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 250m, memory: 2Gi, ephemeral-storage: 256Mi}
+            limits: {cpu: "2", memory: 4Gi, ephemeral-storage: 2Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: config, mountPath: /etc/clamav/clamd.conf, subPath: clamd.conf, readOnly: true}
+            - {name: signatures, mountPath: /var/lib/clamav, readOnly: true}
+            - {name: socket, mountPath: /run/clamav}
+            - {name: scratch, mountPath: /tmp}
+          startupProbe:
+            exec:
+              command: ["clamdscan", "--ping", "1"]
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 42
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "/config/ready.sh"]
+            timeoutSeconds: 10
+            periodSeconds: 60
+            failureThreshold: 1
+          livenessProbe:
+            exec:
+              command: ["clamdscan", "--ping", "1"]
+            timeoutSeconds: 10
+            periodSeconds: 60
+            failureThreshold: 8
+      volumes:
+        - name: config
+          configMap:
+            name: clamav-config
+        - name: signatures
+          persistentVolumeClaim:
+            claimName: clamav-signatures
+        - name: socket
+          emptyDir: {sizeLimit: 4Mi}
+        - name: scratch
+          emptyDir: {sizeLimit: 1536Mi}
+        - name: updates
+          emptyDir: {sizeLimit: 512Mi}
