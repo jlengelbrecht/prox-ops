@@ -46,7 +46,7 @@ umask 077
 NS=openbao
 POD=openbao-0
 CONTAINER=openbao
-BAO_URL=https://bao.homelab0.org
+OPENBAO_URL=https://bao.homelab0.org
 ROOT_REF=op://Private/openbao-init/root-token
 OIDC_REF=op://Automation/openbao-oidc/oidc-client-secret
 DB_REF=op://Automation/postgres-cluster/OPENBAO_PASSWORD
@@ -88,14 +88,14 @@ target="the cluster pod $NS/$POD"
 if [[ $scope == spire ]]; then
   [[ $mode != revoke ]] || die "--spire and --revoke-root can't be combined"
   POLICIES=(openbao-spire)
-  target="OpenBao at $BAO_URL"
+  target="OpenBao at $OPENBAO_URL"
   tools+=(bao)
   # Nothing from the caller's environment may point bao somewhere else or turn
   # off certificate checks: an admin token goes to this address.
   for name in $(compgen -e); do
     case $name in BAO_* | VAULT_*) unset "$name" ;; esac
   done
-  export BAO_ADDR=$BAO_URL
+  export BAO_ADDR=$OPENBAO_URL
 else
   tools+=(op kubectl)
 fi
@@ -376,7 +376,7 @@ done
 if [[ $scope == spire ]]; then
   configure_spire_root
   write_spire_role
-  log "Done. The SPIRE root CA is at $BAO_URL/v1/pki-spire/ca/pem"
+  log "Done. The SPIRE root CA is at $OPENBAO_URL/v1/pki-spire/ca/pem"
   exit 0
 fi
 

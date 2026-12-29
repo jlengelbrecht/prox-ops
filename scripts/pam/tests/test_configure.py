@@ -305,13 +305,13 @@ class SpireOnly(unittest.TestCase):
         shutil.copytree(lab.CONFIG, pathlib.Path(self.tree, "kubernetes/apps/openbao/openbao/config"))
         shutil.copytree(lab.ROOT / "scripts/pam", pathlib.Path(self.tree, "scripts/pam"), ignore=shutil.ignore_patterns("tests", "__pycache__"))
         text = (lab.ROOT / "scripts/openbao-configure.sh").read_text()
-        self.assertIn("BAO_URL=https://bao.homelab0.org\n", text)
+        self.assertIn("OPENBAO_URL=https://bao.homelab0.org\n", text)
         self.script = pathlib.Path(self.tree, "scripts/openbao-configure.sh")
-        self.script.write_text(text.replace("BAO_URL=https://bao.homelab0.org\n", f"BAO_URL={self.bao.addr}\n", 1))
+        self.script.write_text(text.replace("OPENBAO_URL=https://bao.homelab0.org\n", f"OPENBAO_URL={self.bao.addr}\n", 1))
         self.script.chmod(stat.S_IRWXU)
         # The caller's own settings must not send an admin token elsewhere.
         self.env = {"PATH": f"{shims}:{os.environ['PATH']}", "HOME": self.tree, "XDG_RUNTIME_DIR": RUNTIME_DIR,
-                    "BAO_ADDR": "http://127.0.0.1:1", "VAULT_ADDR": "http://127.0.0.1:1", "BAO_NAMESPACE": "elsewhere",
+                    "BAO_ADDR": "http://127.0.0.1:1", "VAULT_ADDR": "http://127.0.0.1:1", "BAO_NAMESPACE": "elsewhere", "BAO_URL": "http://127.0.0.1:1",
                     "BAO_TOKEN": "ignored", "BAO_SKIP_VERIFY": "true",
                     "GIT_LOG": f"{self.tree}/git.log", "GIT_FETCH_DONE": f"{self.tree}/git-fetched",
                     "GIT_FETCH_FAIL": "0", "GIT_MAIN_MISSING": "0", "GIT_BEHIND": "0",
