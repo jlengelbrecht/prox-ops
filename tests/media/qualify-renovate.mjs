@@ -11,6 +11,8 @@ const json5 = createRequire(path.join(root, 'package.json'))('json5');
 const { extractPackageFile } = await load('modules/manager/helm-values/extract.js');
 const { applyPackageRules } = await load('util/package-rules/index.js');
 const { get } = await load('modules/versioning/index.js');
+const { filterVersions } = await load('workers/repository/process/lookup/filter.js');
+const { classifyRelease } = await load('workers/repository/process/lookup/update-type.js');
 const { matchRegexOrGlob } = await load('util/string-match.js');
 const packageRules = ['renovate/autoMerge', 'renovate/groups', 'renovate'].flatMap(file =>
   json5.parse(fs.readFileSync(`.github/${file}.json5`, 'utf8')).packageRules);
@@ -32,36 +34,51 @@ async function rules(app, current, updateType = 'patch') {
 }
 
 for (const app of ['plex', 'radarr', 'prowlarr', 'sonarr', 'sabnzbd', 'qbittorrent', 'tautulli']) {
-  await rules(app);
+  const {config} = await rules(app);
+  if (['sonarr', 'qbittorrent'].includes(app)) {
+    assert.equal(config.automerge, true, app);
+    assert.equal(config.dependencyDashboardApproval ?? false, false, app);
+  }
 }
-for (const [app, from, to] of [
+for (const [app, from, rebuild, patch, minor, major] of [
   ['tautulli', 'v2.19.2-ls257', 'v2.19.2-ls258'],
   ['sabnzbd', '5.2.0-ls287', '5.2.0-ls289'],
-  ['qbittorrent', '5.1.4-r1-ls431', '5.3.2_v2.1.3-ls497'],
-  ['qbittorrent', '5.3.2_v2.1.3-ls496', '5.3.2_v2.1.3-ls497'],
-  ['sonarr', '4.0.20.3014-ls329', '4.0.20.3014-ls11'],
-  ['sonarr', '4.0.20.3014-ls11', '4.0.20.3014-ls12'],
+  ['qbittorrent', '5.3.2_v2.1.3-ls497', '5.3.2_v2.1.3-ls498',
+    '5.3.3_v2.1.4-ls501', '5.4.0_v2.1.4-ls510', '6.0.0_v2.1.4-ls550'],
+  ['sonarr', '4.0.20.3014-ls11', '4.0.20.3014-ls12', '4.0.21.3100-ls1', '4.1.0.3200-ls1', '5.0.0.4000-ls1'],
   ['plex', '1.43.6.11212-fa660d0cd-ls339', '1.43.6.11212-fa660d0cd-ls340'],
 ]) {
-  const {api, config} = await rules(app, from, app === 'qbittorrent' && from.includes('-r1-') ? 'minor' : 'patch');
-  assert.ok(api.isCompatible(to, from) && api.isGreaterThan(to, from), `${app} ${from} -> ${to}`);
-  for (const invalid of ['latest', 'develop-' + to, 'nightly-' + to, 'libtorrentv1-' + to,
+  const {api, config} = await rules(app, from);
+  assert.ok(api.isCompatible(rebuild, from) && api.isGreaterThan(rebuild, from), `${app} ${from} -> ${rebuild}`);
+  for (const invalid of ['latest', 'develop-' + rebuild, 'nightly-' + rebuild, 'libtorrentv1-' + rebuild,
     '5.3.2_v1.2.20-ls152', 'unstable-5.2.1RC2-ls390']) {
     assert.equal(api.isVersion(invalid), false, `${app} accepted ${invalid}`);
   }
-  if (['4.0.20.3014-ls329', '5.1.4-r1-ls431'].includes(from)) {
-    assert.equal(config.dependencyDashboardApproval, true);
-    assert.equal(config.automerge, false);
-  } else {
-    assert.equal(config.automerge, true);
-    assert.equal(config.minimumReleaseAge, '1 day');
-  }
+  assert.equal(config.automerge, true);
+  assert.equal(config.minimumReleaseAge, '1 day');
   if (app === 'sonarr') {
     for (const suffix of [325, 326, 327, 328, 329]) {
       assert.equal(matchRegexOrGlob(`4.0.20.3014-ls${suffix}`, config.allowedVersions), false);
     }
-    assert.equal(matchRegexOrGlob(to, config.allowedVersions), true);
+    assert.equal(matchRegexOrGlob(rebuild, config.allowedVersions), true);
     assert.equal(matchRegexOrGlob('4.0.21.3015-ls329', config.allowedVersions), true);
   }
+  if (!patch) continue;
+
+  // Check the release filter and update policy for rebuilds and new app versions.
+  const candidates = [from, rebuild, patch, minor, major];
+  if (app === 'sonarr') candidates.push('4.0.20.3014-ls329');
+  const releases = filterVersions(config, from, null, candidates.map(version => ({version})), api);
+  assert.deepEqual(releases.map(r => r.version), [rebuild, patch, minor, major], app);
+  for (const [target, kind] of [[rebuild, 'patch'], [patch, 'patch'], [minor, 'minor'], [major, 'major']]) {
+    assert.equal(classifyRelease(api, from, target), kind, target);
+    const {config: update} = await rules(app, from, kind);
+    assert.equal(update.automerge, kind !== 'major', target);
+    assert.equal(update.dependencyDashboardApproval ?? false, kind === 'major', target);
+    if (kind !== 'major') {
+      assert.equal(update.automergeType, 'pr', target);
+      assert.equal(update.minimumReleaseAge, kind === 'patch' ? '1 day' : '3 days', target);
+    }
+  }
 }
-console.log('PASS media image extraction, build ordering, channel exclusions and migration approvals');
+console.log('PASS media image extraction, stable build ordering, release filtering and update approvals');
