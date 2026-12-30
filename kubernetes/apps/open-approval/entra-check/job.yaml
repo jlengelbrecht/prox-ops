@@ -8,6 +8,8 @@ metadata:
 spec:
   backoffLimit: 6
   activeDeadlineSeconds: 540
+  # Flux then creates it again, so a failed check reruns once its cause is fixed.
+  ttlSecondsAfterFinished: 1800
   template:
     metadata:
       labels:
@@ -63,8 +65,14 @@ spec:
               grep -qF "$authentik" /tmp/authentik || fail "Authentik names another issuer"
               echo "PASS Authentik still reachable under the new rule"
 
-              ! curl -s --max-time 5 -o /dev/null https://www.microsoft.com/ || fail "other sites are reachable"
-              echo "PASS other sites are blocked"
+              # Blocked means the name resolves but no connection is made (7 or 28).
+              code=0
+              lookup=$(curl -s --max-time 5 -o /dev/null -w '%{time_namelookup}' https://www.microsoft.com/) || code=$?
+              [ "$lookup" != 0.000000 ] || fail "other sites: inconclusive, no DNS answer"
+              case $code in
+                7|28) echo "PASS other sites are blocked" ;;
+                *) fail "other sites are not blocked (curl exit $code)" ;;
+              esac
           securityContext: &locked
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
