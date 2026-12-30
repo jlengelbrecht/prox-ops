@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: open-approval-operator
+  labels:
+    cnpg.io/reload: "true"
+type: kubernetes.io/basic-auth
+data:
+  username: ENC[AES256_GCM,data:13D+cFJbsJqqhJgB/7cOM8w9kWw=,iv:Lvoc7xwM+W7irBZ1vFHVUQ87F78y/Cnp8FT3zjOFnmA=,tag:aZqfEmWyH/ml/uchiR8YPw==,type:str]
+  password: ENC[AES256_GCM,data:7lGUBLEZ4csZd9zFyk0YvH4qFllRsYgV7sgqbGABF+KHECygdNnEBLy6OLGD+JWr75+r7ZTE+VffSoz59pxKdKu7C2WWWX7EQcTPPcup8ZRV1f4SDlhxHA==,iv:FbDm6706QhLGmeJZyt7GCtoeAXqe5eQLuCay/9m1Ft4=,tag:PN1uvLawNF1In8tCMWtQOw==,type:str]
+  database-url: ENC[AES256_GCM,data:vJgDanKYvN4rcgDK/fPTOYHuG/hHtsQZIBIjDzXCk7HVv8ly5hxt9SOx4eizSkSogYGFt0tY8h/QqxLx8sVj7O6IblpKfz36fx9pd+/3ORH7TUBlPKdw2NVtv3DTVFkSysMjNbBXN6YQ3OjqFNvF5Sch5TirPaqbKZypmXxR0YzybNkx4AB0xwqoMt4s8inZJLkp03LLftqghj/s1Uemdhrj325ubC2yl2gT8RTC/rT3dltVWGf3rZbNY2GDFf3GELsHM37Vm9y4aUMa7TuhVPmaZJiJXY6BHr361jlzEBTN3TCLCBOsnNm1+Io3RjC8yydiN+PC2bHBqicT8N0mJoet50AtTPeGttT9I7RwxD34sTwLJ4a1Jw==,iv:jdOWGNxFB20cS5VIj9b5pbD6T5aKtP25FnWgDbAcQvs=,tag:QjywIde9TSY+na+2bgF29A==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSA1TVliOW9wVUVPSzZxYjRN
+        WU1neHFCWE40UnNFQldNU3c0SktiVk5PcjJJCkgyTklVbHBiTHNBeWN2N215UVFz
+        d21hYVVPajNGMWtodElQK0tUSE9hOUkKLS0tIHV3V3A1cUwySlBPd2ZVZ1Z6NExQ
+        UUY5OUlJQVZCUHErRkNTeGNrWEVCZlkKq/sYBoigBz872Ohh9/g2jnZUf7VmYwOo
+        rvlkW3SjuPXCXnemtMUix2ziHFRleUPHn/P6oSg6nllVat3Nj60/0g==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age1metxlry78wefrmm5ny2zjavtucsmdvw2r3ctexu6h05ak4x2vc7qa02drd
+  encrypted_regex: ^(data|stringData)$
+  lastmodified: "2026-12-30T16:54:02Z"
+  mac: ENC[AES256_GCM,data:nYzOxGSgsE7UIvqa8VugDP1WwXbRmY/UvwV7TqBuT7ME0PM6s0FWa+68/8t7kMt9/UyoQCjOcfiawM/AZ7jXZsBd+Le95nEuhe318wqEmja9EMaIEiYY5Xfen1Y6HnJuR4ccc1LMkkfwlvUlq2biw17DlEEIgKw2bL4FnO9j0wI=,iv:XUkctURX950dfbAKQVF1UMSUPGwAuUAy3JTffDw0+7I=,tag:v8986IpRh/hotXBiaGMteQ==,type:str]
+  mac_only_encrypted: true
+  version: 3.13.3

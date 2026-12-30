@@ -61,6 +61,16 @@ Use a fresh sign-in after changing group membership. Verify the expected roles a
 
 Repair the Authentik mapping with OIDC roles enabled. The previous sign-in-only Policy predates the pilot and cannot restore access. Reverting it would also roll back the Runtime revision. Any role-source migration needs a separate review of every action rule, including explicit self-review.
 
+## Moving sign-in to Entra
+
+Sign-in still goes through Authentik. The switch to Entra is a separate change. In place for it:
+
+- `open-approval-entra` holds the issuer, client ID, client secret and the operator's new subject. They come from 1Password, where `scripts/open-approval-setup.sh` in the homelab-identity repo puts them. The client secret lasts one year. Rotate it with that script before `secretExpires`, or sign-in stops.
+- `jlengelbrecht` is a database login with the owner role, for identity recovery only. The audit trail records its name. Never give it to the service.
+- `open-approval-entra-check` logs `PASS` or `FAIL` from inside the cluster: `kubectl -n open-approval logs job/open-approval-entra-check --all-containers`. Remove it with the switch.
+
+After the switch the old Authentik sign-in can't be reused, even by reverting. Going back needs a new Authentik subject and another recovery, or a database restore.
+
 ## Operate
 
 - Two retained VolumeSnapshots of the primary are the way back from forward-only migrations: `approval-db-pre-oidc-roles` (before 16) and `approval-db-pre-0-3` (before 17 to 21, restored and migrated on a copy before the upgrade). Their manifests were removed with prune protection. Keep them until the upgrade is accepted and durable backups are proven. Restore only into an isolated environment and invalidate restored sessions before serving traffic. A restore loses every decision, spent grant and revocation made since.

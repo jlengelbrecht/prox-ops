@@ -4,9 +4,11 @@ kind: Kustomization
 resources:
   - owner.sops.yaml
   - login.sops.yaml
+  - operator.sops.yaml
   - service.sops.yaml
   - policy.sops.yaml
   - gate.sops.yaml
+  - entra.yaml
   - networkpolicy.yaml
   - cluster.yaml
   - tls.yaml
