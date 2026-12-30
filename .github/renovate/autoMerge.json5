@@ -484,6 +484,12 @@
       "groupSlug": "spire"
     },
     {
+      "description": "FULLY MANUAL: Open Approval - Renovate only sees the chart. The image digest (and the SPIFFE registrations that pin it) must change in the same PR, and database migrations only go forward",
+      "matchDatasources": ["docker"],
+      "automerge": false,
+      "matchPackageNames": ["ghcr.io/homelab-0/charts/open-approval"]
+    },
+    {
       "description": "openbao-hsm: the HelmRelease and the snapshot job follow :main with a pinned digest, in one PR so the snapshot job's bao matches the servers",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["ghcr.io/jlengelbrecht/openbao-hsm"],
