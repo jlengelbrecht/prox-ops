@@ -1,0 +1,39 @@
+# Temporary synthetic torrent test. Retain the export.
+# Stop consumers and verify the drive is empty before pruning.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sec07-test-torrents
+spec:
+  capacity:
+    storage: 4Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: sec07-test-torrents
+    namespace: malware-scanning
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [k8s-work-2, k8s-work-6]
+  mountOptions: [nfsvers=3, hard, noatime, nosuid, nodev, noexec]
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/sec04torrents
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sec07-test-torrents
+  namespace: malware-scanning
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: sec07-test-torrents
+  resources:
+    requests:
