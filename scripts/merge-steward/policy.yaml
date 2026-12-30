@@ -191,6 +191,14 @@ protected_paths:
 # Packages a human merges. update_types lists the update types that need a human;
 # "all" means every update type.
 manual_packages:
+  # Remove each entry with the matching one-time Renovate migration rule
+  # after the new tag is deployed and checked. The steward matches by package.
+  - reason: Verify seeding across the qBittorrent static build migration
+    match: ["lscr.io/linuxserver/qbittorrent"]
+    update_types: all
+  - reason: Confirm the Sonarr build counter reset before accepting the lower suffix
+    match: ["lscr.io/linuxserver/sonarr"]
+    update_types: all
   # Digest bumps pass every check while the image's build pipeline is broken (#1812).
   # Remove this rule once that pipeline is fixed.
   - reason: obsidian-mcp image needs a human until its build pipeline is fixed
