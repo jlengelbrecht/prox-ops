@@ -1,0 +1,14 @@
+---
+# One-time crash-consistent recovery point before migrations 17 to 21 (v0.3.0),
+# which only go forward. The primary stores PostgreSQL data and WAL on the same
+# volume. ../restore-check proves it can be restored.
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: approval-db-pre-0-3
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  volumeSnapshotClassName: ceph-block-snapshot-retain
+  source:
+    persistentVolumeClaimName: approval-db-1
