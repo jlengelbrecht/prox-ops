@@ -1,0 +1,192 @@
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: proxmox-approval-transport
+  namespace: mcp
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: proxmox-approval-transport
+  data:
+    - match:
+        secretKey: MCP_API_KEY
+        remoteRef:
+          remoteKey: proxmox-approval-transport
+          property: MCP_API_KEY
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: proxmox-approval-transport-copy
+  namespace: mcp
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: proxmox-approval-transport-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: MCP_API_KEY
+      remoteRef:
+        key: proxmox-approval-transport
+        property: MCP_API_KEY
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: proxmox-approval-ca
+  namespace: mcp
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: proxmox-approval-ca
+  data:
+    - match:
+        secretKey: tls.crt
+        remoteRef:
+          remoteKey: proxmox-approval-ca
+          property: tls.crt
+    - match:
+        secretKey: tls.key
+        remoteRef:
+          remoteKey: proxmox-approval-ca
+          property: tls.key
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: proxmox-approval-ca-copy
+  namespace: mcp
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: proxmox-approval-ca-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: tls.crt
+      remoteRef:
+        key: proxmox-approval-ca
+        property: tls.crt
+    - secretKey: tls.key
+      remoteRef:
+        key: proxmox-approval-ca
+        property: tls.key
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: unifi-mcp-token
+  namespace: mcp
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: unifi-mcp-token
+  data:
+    - match:
+        secretKey: UNIFI_MCP_HTTP_AUTH_TOKEN
+        remoteRef:
+          remoteKey: unifi-mcp-token
+          property: UNIFI_MCP_HTTP_AUTH_TOKEN
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: unifi-mcp-token-copy
+  namespace: mcp
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: unifi-mcp-token-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: UNIFI_MCP_HTTP_AUTH_TOKEN
+      remoteRef:
+        key: unifi-mcp-token
+        property: UNIFI_MCP_HTTP_AUTH_TOKEN
+---
+# Compares every value byte for byte. Logs only names. The pod waits until the
+# copies exist.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sops-copy-check
+  namespace: mcp
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 540
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sops-copy-check
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: check
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command:
+            - sh
+            - -cu
+            - |
+              bad=0
+              for dir in /old/*; do
+                name=${dir##*/}
+                for key in $(ls "$dir" "/new/$name" | grep -v : | sort -u); do
+                  if [ -s "$dir/$key" ] && cmp -s "$dir/$key" "/new/$name/$key"; then
+                    echo "PASS $name $key"
+                  else
+                    echo "FAIL $name $key"; bad=1
+                  fi
+                done
+              done
+              exit $bad
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: old-0, mountPath: /old/proxmox-approval-transport, readOnly: true}
+            - {name: new-0, mountPath: /new/proxmox-approval-transport, readOnly: true}
+            - {name: old-1, mountPath: /old/proxmox-approval-ca, readOnly: true}
+            - {name: new-1, mountPath: /new/proxmox-approval-ca, readOnly: true}
+            - {name: old-2, mountPath: /old/unifi-mcp-token, readOnly: true}
+            - {name: new-2, mountPath: /new/unifi-mcp-token, readOnly: true}
+      volumes:
+        - name: old-0
+          secret: {secretName: proxmox-approval-transport}
+        - name: new-0
+          secret: {secretName: proxmox-approval-transport-copy}
+        - name: old-1
+          secret: {secretName: proxmox-approval-ca}
+        - name: new-1
+          secret: {secretName: proxmox-approval-ca-copy}
+        - name: old-2
+          secret: {secretName: unifi-mcp-token}
+        - name: new-2
+          secret: {secretName: unifi-mcp-token-copy}

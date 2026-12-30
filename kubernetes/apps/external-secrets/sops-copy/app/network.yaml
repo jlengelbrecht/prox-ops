@@ -1,0 +1,97 @@
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: wireguard-gateway-config
+  namespace: network
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: wireguard-gateway-config
+  data:
+    - match:
+        secretKey: wg0.conf
+        remoteRef:
+          remoteKey: wireguard-gateway-config
+          property: wg0.conf
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: wireguard-gateway-config-copy
+  namespace: network
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: wireguard-gateway-config-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: wg0.conf
+      remoteRef:
+        key: wireguard-gateway-config
+        property: wg0.conf
+---
+# Compares every value byte for byte. Logs only names. The pod waits until the
+# copies exist.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sops-copy-check
+  namespace: network
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 540
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sops-copy-check
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: check
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command:
+            - sh
+            - -cu
+            - |
+              bad=0
+              for dir in /old/*; do
+                name=${dir##*/}
+                for key in $(ls "$dir" "/new/$name" | grep -v : | sort -u); do
+                  if [ -s "$dir/$key" ] && cmp -s "$dir/$key" "/new/$name/$key"; then
+                    echo "PASS $name $key"
+                  else
+                    echo "FAIL $name $key"; bad=1
+                  fi
+                done
+              done
+              exit $bad
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: old-0, mountPath: /old/wireguard-gateway-config, readOnly: true}
+            - {name: new-0, mountPath: /new/wireguard-gateway-config, readOnly: true}
+      volumes:
+        - name: old-0
+          secret: {secretName: wireguard-gateway-config}
+        - name: new-0
+          secret: {secretName: wireguard-gateway-config-copy}

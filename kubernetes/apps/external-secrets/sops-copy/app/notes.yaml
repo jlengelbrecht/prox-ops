@@ -1,0 +1,124 @@
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: obsidian-mcp-secret
+  namespace: notes
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: obsidian-mcp-secret
+  data:
+    - match:
+        secretKey: CLIENT_CLAUDE_CODE
+        remoteRef:
+          remoteKey: obsidian-mcp-secret
+          property: CLIENT_CLAUDE_CODE
+    - match:
+        secretKey: CLIENT_CODEX
+        remoteRef:
+          remoteKey: obsidian-mcp-secret
+          property: CLIENT_CODEX
+    - match:
+        secretKey: CLIENT_OPENCODE
+        remoteRef:
+          remoteKey: obsidian-mcp-secret
+          property: CLIENT_OPENCODE
+    - match:
+        secretKey: CLIENT_ANTIGRAVITY
+        remoteRef:
+          remoteKey: obsidian-mcp-secret
+          property: CLIENT_ANTIGRAVITY
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: obsidian-mcp-secret-copy
+  namespace: notes
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: obsidian-mcp-secret-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: CLIENT_CLAUDE_CODE
+      remoteRef:
+        key: obsidian-mcp-secret
+        property: CLIENT_CLAUDE_CODE
+    - secretKey: CLIENT_CODEX
+      remoteRef:
+        key: obsidian-mcp-secret
+        property: CLIENT_CODEX
+    - secretKey: CLIENT_OPENCODE
+      remoteRef:
+        key: obsidian-mcp-secret
+        property: CLIENT_OPENCODE
+    - secretKey: CLIENT_ANTIGRAVITY
+      remoteRef:
+        key: obsidian-mcp-secret
+        property: CLIENT_ANTIGRAVITY
+---
+# Compares every value byte for byte. Logs only names. The pod waits until the
+# copies exist.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sops-copy-check
+  namespace: notes
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 540
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sops-copy-check
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: check
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command:
+            - sh
+            - -cu
+            - |
+              bad=0
+              for dir in /old/*; do
+                name=${dir##*/}
+                for key in $(ls "$dir" "/new/$name" | grep -v : | sort -u); do
+                  if [ -s "$dir/$key" ] && cmp -s "$dir/$key" "/new/$name/$key"; then
+                    echo "PASS $name $key"
+                  else
+                    echo "FAIL $name $key"; bad=1
+                  fi
+                done
+              done
+              exit $bad
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: old-0, mountPath: /old/obsidian-mcp-secret, readOnly: true}
+            - {name: new-0, mountPath: /new/obsidian-mcp-secret, readOnly: true}
+      volumes:
+        - name: old-0
+          secret: {secretName: obsidian-mcp-secret}
+        - name: new-0
+          secret: {secretName: obsidian-mcp-secret-copy}

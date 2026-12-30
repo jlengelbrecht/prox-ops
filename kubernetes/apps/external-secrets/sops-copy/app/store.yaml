@@ -1,0 +1,33 @@
+---
+# Connect runs three replicas that sync separately. A write through one and a
+# read through another could create an item twice, so keep the operator on one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: onepassword-connect-sticky
+  namespace: external-secrets
+spec:
+  selector:
+    app: onepassword-connect
+  sessionAffinity: ClientIP
+  ports:
+    - {name: connect-api, port: 8080, targetPort: 8080}
+---
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: onepassword-sops-copy
+spec:
+  conditions:
+    - namespaces: [open-approval, security, mcp, notes, network]
+  provider:
+    onepassword:
+      connectHost: http://onepassword-connect-sticky.external-secrets.svc.cluster.local:8080
+      vaults:
+        Automation: 1
+      auth:
+        secretRef:
+          connectTokenSecretRef:
+            name: onepassword-connect
+            namespace: external-secrets
+            key: token
