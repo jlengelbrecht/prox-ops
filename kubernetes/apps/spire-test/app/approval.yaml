@@ -1,0 +1,185 @@
+---
+# Calls Open Approval's real protected Gate, to watch the connection and
+# certificate renewals. It can't run a tool. "approval-outsider" is the same
+# with another valid identity, which the Gate must refuse. Results:
+#   kubectl -n spire-test logs deploy/approval-client -c caller
+#   kubectl -n spire-test logs deploy/approval-outsider -c caller
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: approval-client
+  namespace: spire-test
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: approval-client
+  namespace: spire-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: approval-client
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: approval-client
+        # Lets the pod reach the protected Gate's port. The Gate still decides
+        # by certificate.
+        homelab0.org/open-approval: client
+    spec:
+      serviceAccountName: approval-client
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994
+          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "1"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/envoy
+              readOnly: true
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+        - name: caller
+          image: docker.io/curlimages/curl@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+          command: ["sh", "/scripts/approval.sh"]
+          env:
+            - name: EXPECT
+              value: allowed
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: envoy-approval
+        - name: scripts
+          configMap:
+            name: scripts
+        - name: spiffe-workload-api
+          csi:
+            driver: csi.spiffe.io
+            readOnly: true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: approval-outsider
+  namespace: spire-test
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: approval-outsider
+  namespace: spire-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: approval-outsider
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: approval-outsider
+        # Lets the pod reach the protected Gate's port. The Gate still decides
+        # by certificate.
+        homelab0.org/open-approval: client
+    spec:
+      serviceAccountName: approval-outsider
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994
+          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "1"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/envoy
+              readOnly: true
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+        - name: caller
+          image: docker.io/curlimages/curl@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+          command: ["sh", "/scripts/approval.sh"]
+          env:
+            - name: EXPECT
+              value: refused
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: envoy-approval
+        - name: scripts
+          configMap:
+            name: scripts
+        - name: spiffe-workload-api
+          csi:
+            driver: csi.spiffe.io
+            readOnly: true

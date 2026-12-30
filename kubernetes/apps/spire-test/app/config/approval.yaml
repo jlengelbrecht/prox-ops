@@ -1,0 +1,81 @@
+# Shared by approval-client and approval-outsider. A plain TLS tunnel: Envoy adds
+# no headers, which the Gate would refuse.
+node:
+  id: approval-client
+  cluster: spire-test
+# Lets the caller log which certificate Envoy holds.
+admin:
+  address:
+    socket_address:
+      address: 127.0.0.1
+      port_value: 9901
+static_resources:
+  listeners:
+    - name: main
+      address:
+        socket_address:
+          address: 127.0.0.1
+          port_value: 8080
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: main
+                cluster: gate
+  clusters:
+    # SPIRE's agent, through the socket the CSI driver mounts.
+    - name: spire_agent
+      connect_timeout: 1s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: spire_agent
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    pipe:
+                      path: /spiffe-workload-api/spire-agent.sock
+    - name: gate
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: gate
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: oa-approval-protected-gate.open-approval.svc.cluster.local
+                      port_value: 8443
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          common_tls_context:
+            tls_params:
+              tls_minimum_protocol_version: TLSv1_3
+              tls_maximum_protocol_version: TLSv1_3
+            tls_certificate_sds_secret_configs:
+              - name: default
+                sds_config: &spire
+                  resource_api_version: V3
+                  api_config_source:
+                    api_type: GRPC
+                    transport_api_version: V3
+                    grpc_services:
+                      - envoy_grpc:
+                          cluster_name: spire_agent
+            combined_validation_context:
+              default_validation_context:
+                match_typed_subject_alt_names:
+                  - san_type: URI
+                    matcher:
+                      exact: spiffe://homelab0.org/ns/open-approval/sa/oa-approval-protected-gate
+              validation_context_sds_secret_config:
+                name: spiffe://homelab0.org
+                sds_config: *spire

@@ -105,3 +105,43 @@ spec:
     - "k8s:sa:probe"
     - "k8s:container-name:probe"
     - "k8s:container-image:docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
+---
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: spire-test-approval-client
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/spire-test/sa/approval-client"
+  ttl: 10m
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: spire-test
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: approval-client
+  workloadSelectorTemplates:
+    - "k8s:ns:spire-test"
+    - "k8s:sa:approval-client"
+    - "k8s:container-name:envoy"
+    - "k8s:container-image:docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+---
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: spire-test-approval-outsider
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/spire-test/sa/approval-outsider"
+  ttl: 10m
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: spire-test
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: approval-outsider
+  workloadSelectorTemplates:
+    - "k8s:ns:spire-test"
+    - "k8s:sa:approval-outsider"
+    - "k8s:container-name:envoy"
+    - "k8s:container-image:docker.io/envoyproxy/envoy@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"

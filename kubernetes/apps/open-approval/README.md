@@ -14,6 +14,23 @@ The encrypted homelab Policy registers `proxmox-pilot` under `mcp-gate` at Runti
 2. Use the dedicated client's restricted connection to call `get_cluster_status` with empty arguments. Expect a pending request. Inspect the Runtime, represented person, action and scope in the inbox. After an approval, retry the identical call once and verify a live status response and a consumed grant. Stop on refusal or ambiguous errors. Keep tokens and raw infrastructure output private.
 3. To retire the pilot, stop the client, [disable its Runtime](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/runtime-registration.md#emergency-containment) and remove the rule and registration at a higher Runtime revision. Remove the pilot HTTP route, Gate, dedicated listener, credentials and their network permissions through GitOps. Preserve the existing relay and database.
 
+## Protected transport (SPIFFE)
+
+A second Gate, `oa-approval-protected-gate`, runs next to the pilot's credential Gate. Callers and the service prove who they are with short-lived certificates from SPIRE instead of tokens. **It has no routes yet, so it can't call any tool.** The pilot doesn't use it.
+
+| From | To | Port |
+| --- | --- | --- |
+| Pods in `spire-test` labelled `homelab0.org/open-approval: client`, with the identity `approval-client` | Protected Gate | 8443 |
+| Protected Gate | Service | 8444 |
+
+- The identities are in [`spire-server/identities`](../spire-server/identities/app/open-approval.yaml) and pin the image digest. **Change the digest there, in the HelmRelease and in the chart reference in one PR.** Otherwise the new protected Gate gets no identity and the upgrade fails.
+- **If an image update fails, revert its whole PR.** Helm puts the old image back, but not the old identities. Until they're back too, the protected route stays closed and Helm reports the rollback as failed. The inbox and the pilot keep running.
+- Never put a TLS proxy in front of these two ports. The Gate has to see the caller's own certificate.
+- `approval-client` in `spire-test` logs `PASS` or `FAIL` once a minute: `kubectl -n spire-test logs deploy/approval-client -c caller`. It checks the authenticated health endpoint over a reused connection, that tools are closed, that a token is refused and that the service can't be reached directly. `approval-outsider` holds another valid identity and must be refused.
+- The Gate's own `/readyz/identity` returns 200. `/readyz/workload` returns 503 until routes exist.
+- Without SPIRE's agent on a node, the protected route there stops after about 5 minutes, or at once if a pod restarts. The inbox and the pilot keep running.
+- Registering the first protected Policy is the point of no return for v0.2.0. Take a new snapshot first.
+
 ## Verify and enroll
 
 1. Check the Authentik worker and the `open-approval-infra` and `open-approval` Flux Kustomizations. The migration hook must succeed before the service becomes ready. Verify the HTTPRoute is accepted and resolves the inbox Service.
