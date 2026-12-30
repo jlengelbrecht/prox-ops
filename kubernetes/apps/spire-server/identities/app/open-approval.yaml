@@ -1,0 +1,46 @@
+---
+# Open Approval's service and protected Gate. Both run the same image, so the
+# service account and container name tell them apart. The digest must match
+# open-approval/app/helmrelease.yaml: change both in the same PR, or the new
+# pods get no identity and the protected route refuses calls.
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: open-approval-service
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/open-approval/sa/oa-approval-service"
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: open-approval
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: open-approval
+      app.kubernetes.io/instance: approval
+      app.kubernetes.io/component: service
+  workloadSelectorTemplates:
+    - "k8s:ns:open-approval"
+    - "k8s:sa:oa-approval-service"
+    - "k8s:container-name:open-approval"
+    - "k8s:container-image:ghcr.io/homelab-0/open-approval@sha256:08f38b51b9c408740de24b5c48ada6f209f52942141da1b570a23ea059660f7a"
+---
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: open-approval-protected-gate
+spec:
+  className: spire-server-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/open-approval/sa/oa-approval-protected-gate"
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: open-approval
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: open-approval
+      app.kubernetes.io/instance: approval
+      app.kubernetes.io/component: protected-gate
+  workloadSelectorTemplates:
+    - "k8s:ns:open-approval"
+    - "k8s:sa:oa-approval-protected-gate"
+    - "k8s:container-name:protected-gate"
+    - "k8s:container-image:ghcr.io/homelab-0/open-approval@sha256:08f38b51b9c408740de24b5c48ada6f209f52942141da1b570a23ea059660f7a"

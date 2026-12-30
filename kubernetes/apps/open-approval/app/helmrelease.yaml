@@ -24,6 +24,25 @@ spec:
     gate:
       enabled: true
       existingSecret: open-approval-gate
+    # The protected Gate needs the chart's own policies. Inbox and metrics
+    # access stays with ../infra/networkpolicy.yaml.
+    networkPolicy:
+      enabled: true
+      inboxSources: []
+      metricsSources: []
+    # Mutual TLS with SPIFFE identities, next to the credential Gate above.
+    # Transport only: no routes, so it can't call any tool. The identities are
+    # in spire-server/identities and pin the image digest. Change both together.
+    workload:
+      enabled: true
+      trustDomain: homelab0.org
+      clients:
+        - namespace: spire-test
+          serviceAccount: approval-client
+          podLabels:
+            homelab0.org/open-approval: client
+      existingSecret: ""
+      servers: []
   # The pre-install/upgrade hook and service both verify the CNPG server.
   # Project only ca.crt from the CA Secret, never its signing key.
   postRenderStrategy: combined
@@ -61,13 +80,36 @@ spec:
                   limits: {memory: 256Mi}
           - target:
               kind: Deployment
-              name: oa-approval-gate
+              name: oa-approval-(protected-)?gate
             patch: |
               - op: add
                 path: /spec/template/spec/containers/0/resources
                 value:
                   requests: {cpu: 25m, memory: 64Mi}
                   limits: {memory: 256Mi}
+          # The credential Gate uses the TLS listener on 8443, so drop the
+          # chart's rule for plaintext 8081. The tests stop the upgrade if a new
+          # chart version moves these rules.
+          - target:
+              kind: NetworkPolicy
+              name: oa-approval-api
+            patch: |
+              - {op: test, path: /spec/ingress/0/ports/0/port, value: 8081}
+              - {op: test, path: /spec/ingress/1/ports/0/port, value: 8444}
+              - {op: remove, path: /spec/ingress/0}
+          # DNS only to CoreDNS, not to any address on port 53.
+          - target:
+              kind: NetworkPolicy
+              name: oa-approval-protected-gate
+            patch: |
+              - {op: test, path: /spec/egress/1/ports/0/port, value: 53}
+              - op: add
+                path: /spec/egress/1/to
+                value:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: kube-system}
+                    podSelector:
+                      matchLabels: {k8s-app: kube-dns}
           # Bearer traffic crosses the pod network only through TLS listeners.
           - target:
               kind: Service

@@ -2,6 +2,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - ./approval.yaml
   - ./chain.yaml
   - ./probes.yaml
   - ./networkpolicy.yaml
@@ -18,9 +19,14 @@ configMapGenerator:
     namespace: spire-test
     files:
       - envoy.yaml=./config/service.yaml
+  - name: envoy-approval
+    namespace: spire-test
+    files:
+      - envoy.yaml=./config/approval.yaml
   - name: scripts
     namespace: spire-test
     files: &scripts
+      - ./config/approval.sh
       - ./config/call.sh
       - ./config/probe.sh
   - name: scripts

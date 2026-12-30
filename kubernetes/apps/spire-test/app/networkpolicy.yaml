@@ -128,3 +128,44 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+---
+# Also allowed towards the service, so that it's Open Approval's own policy that
+# blocks going around the Gate.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: approval-callers-egress
+  namespace: spire-test
+spec:
+  endpointSelector:
+    matchLabels:
+      homelab0.org/open-approval: client
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: open-approval
+            app.kubernetes.io/name: open-approval
+            app.kubernetes.io/component: protected-gate
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: open-approval
+            app.kubernetes.io/name: open-approval
+            app.kubernetes.io/component: service
+      toPorts:
+        - ports:
+            - port: "8444"
+              protocol: TCP
