@@ -1,0 +1,15 @@
+---
+# Will hold Agent Substrate's certificate controller, which signs the
+# certificates its parts use among themselves. It has its own namespace so that
+# nothing in ate-system can read the signing keys.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: podcertificate-controller-system
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    kubernetes.io/metadata.name: podcertificate-controller-system
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -44,6 +44,18 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # kagent's sandbox system keeps paused sandboxes in the kagent-snapshots bucket.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ate-system
+            app: atelet
+        - matchLabels:
+            io.kubernetes.pod.namespace: ate-system
+            app: ate-api-server
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
   egress:
     - toEndpoints:
         - matchLabels:

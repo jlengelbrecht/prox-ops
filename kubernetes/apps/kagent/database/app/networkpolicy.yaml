@@ -1,0 +1,34 @@
+---
+# On top of the namespace's default-deny. The two apps, the nightly dump and the
+# database operator may call Postgres. Postgres itself only calls the API server.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kagent-db
+spec:
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: kagent-db
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: kagent
+            app.kubernetes.io/component: controller
+        - matchLabels:
+            app.kubernetes.io/name: kagent-db-dbdump
+        - matchLabels:
+            io.kubernetes.pod.namespace: ate-system
+            app: ate-api-server
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: database
+            app.kubernetes.io/name: cloudnative-pg
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}, {port: "8000", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]

@@ -1,0 +1,35 @@
+---
+# Runs once, when the database is created. Same result as the upstream scripts
+# kagent (go/core/pkg/postgressetup/setup.sql, v1.1.1) and Agent Substrate
+# (pkg/postgressetup/setup.sql, v1.1.0), without their need for the superuser's
+# password. The four logins are in cluster.yaml.
+#
+# Each app has an owner role, which holds the tables and runs migrations, and a
+# read/write role, which can change rows but not the tables.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kagent-db-setup
+data:
+  setup.sql: |
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+
+    CREATE ROLE kagent_owner NOLOGIN;
+    CREATE ROLE kagent_readwrite NOLOGIN;
+    CREATE SCHEMA kagent AUTHORIZATION kagent_owner;
+    REVOKE ALL ON SCHEMA kagent FROM PUBLIC;
+    GRANT USAGE ON SCHEMA kagent TO kagent_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO kagent_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO kagent_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT EXECUTE ON ROUTINES TO kagent_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT USAGE ON TYPES TO kagent_readwrite;
+
+    CREATE ROLE substrate_owner NOLOGIN;
+    CREATE ROLE substrate_readwrite NOLOGIN;
+    CREATE SCHEMA substrate AUTHORIZATION substrate_owner;
+    REVOKE ALL ON SCHEMA substrate FROM PUBLIC;
+    GRANT USAGE ON SCHEMA substrate TO substrate_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO substrate_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO substrate_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT EXECUTE ON ROUTINES TO substrate_readwrite;
+    ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT USAGE ON TYPES TO substrate_readwrite;

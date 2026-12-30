@@ -1,0 +1,17 @@
+---
+# Definitions only. Upgrade these before the other Substrate charts.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: substrate-crds
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: substrate-crds
+  interval: 1h
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3

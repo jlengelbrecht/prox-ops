@@ -1,0 +1,17 @@
+---
+# Definitions only. Keep the version the same as kagent's own chart.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kagent-crds
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: kagent-crds
+  interval: 1h
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3

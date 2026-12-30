@@ -1,0 +1,64 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app kagent-database
+  namespace: flux-system
+spec:
+  targetNamespace: kagent
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  path: ./kubernetes/apps/kagent/database/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: true
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  dependsOn:
+    - name: cloudnative-pg-operator
+      namespace: database
+    - name: external-secrets-operator
+      namespace: flux-system
+    - name: 1password-connect
+      namespace: flux-system
+  healthCheckExprs:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
+---
+# Inputs of kubernetes/components/db-dump.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kagent-database-dump
+  namespace: flux-system
+spec:
+  targetNamespace: kagent
+  path: ./kubernetes/apps/kagent/database/dump
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  dependsOn:
+    - name: kagent-database
+  postBuild:
+    substitute:
+      APP: kagent-db
+      APP_NS: kagent
+      DB_HOST: kagent-db-rw
+      DB_USER: kagent_dump
+      DB_SECRET: kagent-db-dump
+      DB_SSLMODE: require
+      DB_SELECTOR_KEY: cnpg.io/cluster
+      DB_SELECTOR_VALUE: kagent-db
+      DUMP_SCHEDULE: "57 7 * * *"
