@@ -6,6 +6,9 @@ kind: Secret
 metadata:
   name: unifi-mcp-token
   namespace: mcp
+  annotations:
+    # Keeps the Secret in place while ExternalSecrets takes it over.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 type: Opaque
 stringData:
   UNIFI_MCP_HTTP_AUTH_TOKEN: ENC[AES256_GCM,data:MWqKnr+4AAvl0tE7nURG4TrX8tiaxKdEcTe/GSoSHGY8UBdMD9+NI6OeivfJeL8cZR400eGxB96e/Cux8wgHBw==,iv:+Okyqonk/WWAHoqWNCRYkKkQknxiR+5lJTc3azw4epY=,tag:NyJZml3aLu33G4pwT0+YIg==,type:str]

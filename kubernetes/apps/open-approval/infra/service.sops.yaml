@@ -2,6 +2,9 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: open-approval-service
+  annotations:
+    # Keeps the Secret in place while ExternalSecrets takes it over.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 type: Opaque
 data:
   database-url: ENC[AES256_GCM,data:V2XEbL6AcB6c2OXFHhKa7lK4B/I71i9WC9BSvz5CleOVr+zKp4kF+vsSVk2Q2X8O6S0Qn2o6QOo4+N4mhgVF205o2Fp4hF45RxbBj8oKoW2WYl3rv/O5CLBtz1NTXLXTGT6iQZH4Y5ZZSK3Zeun5vEnjyqBCOwTx2jtOJhoUHj296tdN4P68vRcLbkkPTj0/PgTspnUBJKoSFbcOpib5JUc/5JDKPA0jjl+rj2ci3bmB/PnRXGVFXruDPWEc1Cpg6cJUswDde93MmuQwqEJ1fFlyfLv32ZwZZgNLxPrF9QzeLCQ3JY030OSPi1OYjklB2VVjWVipYyQnm5AaeEfTWg==,iv:kDKruzsxU9x8NmEi90swFxMNOfGvTMOa/FZlewDsH+w=,tag:oCHNHELIQKge1omO5e+k8g==,type:str]

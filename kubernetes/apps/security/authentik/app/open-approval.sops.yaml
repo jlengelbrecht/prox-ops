@@ -2,6 +2,9 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: authentik-open-approval
+  annotations:
+    # Keeps the Secret in place while ExternalSecrets takes it over.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 type: Opaque
 data:
   OIDC_CLIENT_SECRET: ENC[AES256_GCM,data:cm9MMgn3PNrdiUyQL1vcPBwiKKieXNN6k82Q/dpmYw3qzmQa1Z4Ed2+nvrsimrh6d5qAs4c4tYgifGHBKrhN4xwPNey0O+hRePWon9pG6SbYlsVe4PF/Xw==,iv:iJbBt6AY1Iehl3v8tfMYQw+BUocNyk7zbfgkbnL8QQk=,tag:TLa75N9JNgLxaoRzJXAadQ==,type:str]

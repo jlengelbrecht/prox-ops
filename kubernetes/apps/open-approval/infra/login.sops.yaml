@@ -4,6 +4,9 @@ metadata:
   name: open-approval-login
   labels:
     cnpg.io/reload: "true"
+  annotations:
+    # Keeps the Secret in place while ExternalSecrets takes it over.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 type: kubernetes.io/basic-auth
 data:
   username: ENC[AES256_GCM,data:Kmv20CGXofC7GxUgcSAuww==,iv:8J4x5xkddgBIyOA7JP2gxIBWpXg7qH4Wtyf3yLRAxYs=,tag:rUvJelOh+QpxjVuVvOn8Sg==,type:str]

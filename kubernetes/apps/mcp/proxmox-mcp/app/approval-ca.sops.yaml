@@ -5,6 +5,9 @@ data:
 kind: Secret
 metadata:
   name: proxmox-approval-ca
+  annotations:
+    # Keeps the Secret in place while ExternalSecrets takes it over.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 type: kubernetes.io/tls
 sops:
   age:

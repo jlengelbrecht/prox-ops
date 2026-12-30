@@ -1,0 +1,332 @@
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: open-approval-owner
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: open-approval-owner
+  data:
+    - match:
+        secretKey: username
+        remoteRef:
+          remoteKey: open-approval-owner
+          property: username
+    - match:
+        secretKey: password
+        remoteRef:
+          remoteKey: open-approval-owner
+          property: password
+    - match:
+        secretKey: database-url
+        remoteRef:
+          remoteKey: open-approval-owner
+          property: database-url
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-approval-owner-copy
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: open-approval-owner-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: username
+      remoteRef:
+        key: open-approval-owner
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: open-approval-owner
+        property: password
+    - secretKey: database-url
+      remoteRef:
+        key: open-approval-owner
+        property: database-url
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: open-approval-login
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: open-approval-login
+  data:
+    - match:
+        secretKey: username
+        remoteRef:
+          remoteKey: open-approval-login
+          property: username
+    - match:
+        secretKey: password
+        remoteRef:
+          remoteKey: open-approval-login
+          property: password
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-approval-login-copy
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: open-approval-login-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: username
+      remoteRef:
+        key: open-approval-login
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: open-approval-login
+        property: password
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: open-approval-service
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: open-approval-service
+  data:
+    - match:
+        secretKey: database-url
+        remoteRef:
+          remoteKey: open-approval-service
+          property: database-url
+    - match:
+        secretKey: oidc-client-secret
+        remoteRef:
+          remoteKey: open-approval-service
+          property: oidc-client-secret
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-approval-service-copy
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: open-approval-service-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: database-url
+      remoteRef:
+        key: open-approval-service
+        property: database-url
+    - secretKey: oidc-client-secret
+      remoteRef:
+        key: open-approval-service
+        property: oidc-client-secret
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: open-approval-policy
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: open-approval-policy
+  data:
+    - match:
+        secretKey: homelab.yaml
+        remoteRef:
+          remoteKey: open-approval-policy
+          property: homelab.yaml
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-approval-policy-copy
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: open-approval-policy-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: homelab.yaml
+      remoteRef:
+        key: open-approval-policy
+        property: homelab.yaml
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: open-approval-gate
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  deletionPolicy: None
+  secretStoreRefs:
+    - {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  selector:
+    secret:
+      name: open-approval-gate
+  data:
+    - match:
+        secretKey: integration-token
+        remoteRef:
+          remoteKey: open-approval-gate
+          property: integration-token
+    - match:
+        secretKey: provider-token
+        remoteRef:
+          remoteKey: open-approval-gate
+          property: provider-token
+    - match:
+        secretKey: gate.yaml
+        remoteRef:
+          remoteKey: open-approval-gate
+          property: gate.yaml
+    - match:
+        secretKey: proxmox-ca.crt
+        remoteRef:
+          remoteKey: open-approval-gate
+          property: proxmox-ca.crt
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-approval-gate-copy
+  namespace: open-approval
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-sops-copy}
+  target:
+    name: open-approval-gate-copy
+    creationPolicy: Owner
+  data:
+    - secretKey: integration-token
+      remoteRef:
+        key: open-approval-gate
+        property: integration-token
+    - secretKey: provider-token
+      remoteRef:
+        key: open-approval-gate
+        property: provider-token
+    - secretKey: gate.yaml
+      remoteRef:
+        key: open-approval-gate
+        property: gate.yaml
+    - secretKey: proxmox-ca.crt
+      remoteRef:
+        key: open-approval-gate
+        property: proxmox-ca.crt
+---
+# Compares every value byte for byte. Logs only names. The pod waits until the
+# copies exist.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sops-copy-check
+  namespace: open-approval
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 540
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sops-copy-check
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: check
+          image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command:
+            - sh
+            - -cu
+            - |
+              bad=0
+              for dir in /old/*; do
+                name=${dir##*/}
+                for key in $(ls "$dir" "/new/$name" | grep -v : | sort -u); do
+                  if [ -s "$dir/$key" ] && cmp -s "$dir/$key" "/new/$name/$key"; then
+                    echo "PASS $name $key"
+                  else
+                    echo "FAIL $name $key"; bad=1
+                  fi
+                done
+              done
+              exit $bad
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: old-0, mountPath: /old/open-approval-owner, readOnly: true}
+            - {name: new-0, mountPath: /new/open-approval-owner, readOnly: true}
+            - {name: old-1, mountPath: /old/open-approval-login, readOnly: true}
+            - {name: new-1, mountPath: /new/open-approval-login, readOnly: true}
+            - {name: old-2, mountPath: /old/open-approval-service, readOnly: true}
+            - {name: new-2, mountPath: /new/open-approval-service, readOnly: true}
+            - {name: old-3, mountPath: /old/open-approval-policy, readOnly: true}
+            - {name: new-3, mountPath: /new/open-approval-policy, readOnly: true}
+            - {name: old-4, mountPath: /old/open-approval-gate, readOnly: true}
+            - {name: new-4, mountPath: /new/open-approval-gate, readOnly: true}
+      volumes:
+        - name: old-0
+          secret: {secretName: open-approval-owner}
+        - name: new-0
+          secret: {secretName: open-approval-owner-copy}
+        - name: old-1
+          secret: {secretName: open-approval-login}
+        - name: new-1
+          secret: {secretName: open-approval-login-copy}
+        - name: old-2
+          secret: {secretName: open-approval-service}
+        - name: new-2
+          secret: {secretName: open-approval-service-copy}
+        - name: old-3
+          secret: {secretName: open-approval-policy}
+        - name: new-3
+          secret: {secretName: open-approval-policy-copy}
+        - name: old-4
+          secret: {secretName: open-approval-gate}
+        - name: new-4
+          secret: {secretName: open-approval-gate-copy}
