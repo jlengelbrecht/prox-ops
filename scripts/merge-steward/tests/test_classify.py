@@ -238,6 +238,18 @@ def test_tier_one_patch_passes():
     assert result.verdict == PASS and "uptime-kuma" in result.reason
 
 
+@pytest.mark.parametrize("namespace,app,current,patch,minor,major", [
+    ("media", "sonarr", "4.0.20.3014-ls11", "4.0.20.3014-ls12", "4.1.0.3100-ls1", "5.0.0.4000-ls1"),
+    ("downloads", "qbittorrent", "5.3.2_v2.1.3-ls497", "5.3.2_v2.1.3-ls498", "5.4.0_v2.1.4-ls510", "6.0.0_v2.1.4-ls550"),
+])
+def test_media_after_build_migrations(namespace, app, current, patch, minor, major):
+    path = f"kubernetes/apps/{namespace}/{app}/app/helmrelease.yaml"
+    for kind, target, expected in (("patch", patch, PASS), ("minor", minor, PASS), ("major", major, NEEDS)):
+        row = f"| lscr.io/linuxserver/{app} | {kind} | `{current}` → `{target}` |"
+        result = stage([row], labels=(f"update/{kind}",), files=(path,))
+        assert result.verdict == expected, result.reason
+
+
 def test_major_is_needs_human():
     result = stage(["| louislam/uptime-kuma | major | `2.4.0` → `3.0.0` |"], labels=("update/major",))
     assert result.verdict == NEEDS and "major" in result.reason
