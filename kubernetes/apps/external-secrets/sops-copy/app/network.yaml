@@ -41,7 +41,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: sops-copy-check
+  name: sops-copy-check-2
   namespace: network
 spec:
   backoffLimit: 3

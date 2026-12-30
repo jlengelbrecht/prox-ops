@@ -1,17 +1,22 @@
 ---
-# Connect runs three replicas that sync separately. A write through one and a
-# read through another could create an item twice, so keep the operator on one.
-apiVersion: v1
-kind: Service
+# The cluster's normal Connect token can only read the vault. This one can also
+# write, expires after a day and lives in the 1Password item sops-copy-writer.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
 metadata:
-  name: onepassword-connect-sticky
+  name: sops-copy-writer
   namespace: external-secrets
 spec:
-  selector:
-    app: onepassword-connect
-  sessionAffinity: ClientIP
-  ports:
-    - {name: connect-api, port: 8080, targetPort: 8080}
+  refreshInterval: 5m
+  secretStoreRef: {kind: ClusterSecretStore, name: onepassword-connect}
+  target:
+    name: sops-copy-writer
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: sops-copy-writer
+        property: token
 ---
 apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
@@ -22,12 +27,12 @@ spec:
     - namespaces: [open-approval, security, mcp, notes, network]
   provider:
     onepassword:
-      connectHost: http://onepassword-connect-sticky.external-secrets.svc.cluster.local:8080
+      connectHost: http://onepassword-connect.external-secrets.svc.cluster.local:8080
       vaults:
         Automation: 1
       auth:
         secretRef:
           connectTokenSecretRef:
-            name: onepassword-connect
+            name: sops-copy-writer
             namespace: external-secrets
             key: token
