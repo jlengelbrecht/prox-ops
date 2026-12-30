@@ -66,7 +66,7 @@ Repair the Authentik mapping with OIDC roles enabled. The previous sign-in-only 
 Sign-in still goes through Authentik. The switch to Entra is a separate change. In place for it:
 
 - `open-approval-entra` holds the issuer, client ID, client secret and the operator's new subject. They come from 1Password, where `scripts/open-approval-setup.sh` in the homelab-identity repo puts them. The client secret lasts one year. Rotate it with that script before `secretExpires`, or sign-in stops.
-- `jlengelbrecht` is a database login with the owner role, for identity recovery only. The audit trail records its name. Never give it to the service.
+- `jlengelbrecht` is a database login with the owner role, for identity recovery only. Its password is generated in the cluster. The audit trail records its name. Never give it to the service.
 - `open-approval-entra-check` logs `PASS` or `FAIL` from inside the cluster: `kubectl -n open-approval logs job/open-approval-entra-check --all-containers`. It runs again about every hour, and within about 35 minutes of a failure. Remove it with the switch.
 
 After the switch the old Authentik sign-in can't be reused, even by reverting. Going back needs a new Authentik subject and another recovery, or a database restore.

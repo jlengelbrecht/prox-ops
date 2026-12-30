@@ -4,7 +4,7 @@ kind: Kustomization
 resources:
   - owner.sops.yaml
   - login.sops.yaml
-  - operator.sops.yaml
+  - operator-externalsecret.yaml
   - service.sops.yaml
   - policy.sops.yaml
   - gate.sops.yaml
