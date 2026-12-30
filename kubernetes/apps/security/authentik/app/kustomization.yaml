@@ -18,7 +18,7 @@ resources:
   - ./externalsecret-open-flow.yaml
   - ./configmap-open-flow.yaml
   - ./configmap-open-approval.yaml
-  - ./open-approval.sops.yaml
+  - ./externalsecret-open-approval.yaml
   - ./configmap-custom-css.yaml
   - ./configmap-blueprints.yaml
   - ./helmrelease.yaml

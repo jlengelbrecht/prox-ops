@@ -6,4 +6,3 @@ resources:
   - ./external-secrets-operator/ks.yaml
   - ./1password-connect/ks.yaml
   - ./cluster-secret-store/ks.yaml
-  - ./sops-copy/ks.yaml
