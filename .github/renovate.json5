@@ -735,6 +735,55 @@
         'lscr.io/linuxserver/obsidian',
       ],
     },
+    // Keep these after the generic LinuxServer rule. Renovate ignores revision
+    // when build is absent, so three-part releases use build for the ls number.
+    {
+      description: 'Tautulli stable upstream tags with a leading v',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['lscr.io/linuxserver/tautulli'],
+      versioning: 'regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-ls(?<build>\\d+)$',
+    },
+    {
+      description: 'SABnzbd stable rebuilds',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['lscr.io/linuxserver/sabnzbd'],
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-ls(?<build>\\d+)$',
+    },
+    {
+      description: 'qBittorrent stable builds including the libtorrent v2 suffix',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['lscr.io/linuxserver/qbittorrent'],
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-r\\d+|_v2\\.\\d+\\.\\d+)?-ls(?<build>\\d+)$',
+    },
+    {
+      description: 'Review the qBittorrent static build transition before changing active seeds',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['lscr.io/linuxserver/qbittorrent'],
+      matchCurrentValue: '5.1.4-r1-ls431',
+      dependencyDashboardApproval: true,
+      automerge: false,
+      groupName: 'qBittorrent build migration',
+    },
+    {
+      // LinuxServer restarted its counter at ls1 after ls329 for this app
+      // version. Ignore the five pre-reset tags even after the migration.
+      description: 'Exclude superseded Sonarr builds before the counter reset',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['lscr.io/linuxserver/sonarr'],
+      allowedVersions: '!/^4\\.0\\.20\\.3014-ls32[5-9]$/',
+    },
+    {
+      // Treat only the installed legacy suffix as revision zero until the
+      // first reviewed upgrade. Later pins use the ordinary four-part rule.
+      description: 'Review the first Sonarr build after LinuxServer renumbered releases',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['lscr.io/linuxserver/sonarr'],
+      matchCurrentValue: '4.0.20.3014-ls329',
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)-ls(?:329|(?<revision>\\d+))$',
+      dependencyDashboardApproval: true,
+      automerge: false,
+      groupName: 'Sonarr build migration',
+    },
     {
       description: 'Loose versioning for onedr0p images (4-segment versions)',
       matchDatasources: [
