@@ -33,6 +33,24 @@ spec:
               PGID: "568"
               WEBUI_PORT: &port 8080
               TORRENTING_PORT: &btport 6881
+            # s6 lacks CAP_KILL. Stop only its app child as the service user.
+            lifecycle:
+              preStop:
+                exec:
+                  command:
+                    - /bin/sh
+                    - -ec
+                    - |
+                      service=/run/service/svc-qbittorrent
+                      # The HTTP port can open before s6 finishes its readiness check.
+                      s6-svwait -U -t 5000 "$service" || true
+                      s6-svc -O "$service"
+                      pid=$(s6-svstat -o pid "$service")
+                      if [ "$pid" -gt 1 ]; then
+                        test "$(stat -c %u "/proc/$pid")" = "$PUID"
+                        s6-setuidgid abc /bin/sh -ec 'kill -TERM "$1"' sh "$pid"
+                      fi
+                      s6-svwait -d -t 40000 "$service"
             probes:
               liveness:
                 enabled: true
@@ -231,6 +249,8 @@ spec:
                   failureThreshold: 3
 
     defaultPodOptions:
+      # Allow 5s for startup, 40s for app shutdown and 15s for teardown.
+      terminationGracePeriodSeconds: 60
       automountServiceAccountToken: false
       securityContext:
         # LinuxServer.io images use s6-overlay which requires root initially
