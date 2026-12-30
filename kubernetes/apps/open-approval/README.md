@@ -23,7 +23,8 @@ A second Gate, `oa-approval-protected-gate`, runs next to the pilot's credential
 | Pods in `spire-test` labelled `homelab0.org/open-approval: client`, with the identity `approval-client` | Protected Gate | 8443 |
 | Protected Gate | Service | 8444 |
 
-- The identities are in [`spire-server/identities`](../spire-server/identities/app/open-approval.yaml) and pin the image digest. **Change the digest there, in the HelmRelease and in the chart reference in one PR.** Otherwise the new protected Gate gets no identity and the upgrade rolls back.
+- The identities are in [`spire-server/identities`](../spire-server/identities/app/open-approval.yaml) and pin the image digest. **Change the digest there, in the HelmRelease and in the chart reference in one PR.** Otherwise the new protected Gate gets no identity and the upgrade fails.
+- **If an image update fails, revert its whole PR.** Helm puts the old image back, but not the old identities. Until they're back too, the protected route stays closed and Helm reports the rollback as failed. The inbox and the pilot keep running.
 - Never put a TLS proxy in front of these two ports. The Gate has to see the caller's own certificate.
 - `approval-client` in `spire-test` logs `PASS` or `FAIL` once a minute: `kubectl -n spire-test logs deploy/approval-client -c caller`. It checks the authenticated health endpoint over a reused connection, that tools are closed, that a token is refused and that the service can't be reached directly. `approval-outsider` holds another valid identity and must be refused.
 - The Gate's own `/readyz/identity` returns 200. `/readyz/workload` returns 503 until routes exist.

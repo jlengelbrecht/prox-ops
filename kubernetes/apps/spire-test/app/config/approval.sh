@@ -13,11 +13,13 @@ me() {
 }
 handshakes() { curl -s -m 3 http://127.0.0.1:9901/stats | sed -n 's/^cluster.gate.ssl.handshake: //p'; }
 
-# The service must not be reachable except from the Gate. Resolving the name but
-# never connecting means the network policy blocked it.
+# The service must not be reachable except from the Gate. A network policy drops
+# the packets, so the name resolves and connecting then times out (curl's 28). A
+# refused connection means nothing was listening, which proves nothing.
 direct() {
-  set -- $(curl -s -k -m 3 -o /dev/null -w '%{time_namelookup} %{time_connect}' "$service")
-  [ "$1" != 0.000000 ] && [ "$2" = 0.000000 ] && echo blocked || echo "unexpected($*)"
+  times=$(curl -s -k -m 3 -o /dev/null -w '%{time_namelookup} %{time_connect}' "$service"); rc=$?
+  set -- $times
+  [ "$rc" = 28 ] && [ "$1" != 0.000000 ] && [ "$2" = 0.000000 ] && echo blocked || echo "unexpected(curl=$rc,$1,$2)"
 }
 
 # SPIRE takes a few seconds to issue a new pod's first certificate.
