@@ -41,10 +41,20 @@ spec:
         bypassrls: false
         passwordSecret:
           name: open-approval-login
+      # A named person, so the audit trail shows who ran an identity recovery.
+      # Never used by the service.
+      - name: jlengelbrecht
+        ensure: present
+        login: true
+        inherit: true
+        inRoles: [oa_owner]
+        connectionLimit: 5
+        passwordSecret:
+          name: open-approval-operator
   postgresql:
     pg_hba:
-      - hostssl open_approval oa_owner,oa_service all scram-sha-256
-      - host all oa_owner,oa_service all reject
+      - hostssl open_approval oa_owner,oa_service,jlengelbrecht all scram-sha-256
+      - host all oa_owner,oa_service,jlengelbrecht all reject
   storage:
     size: 5Gi
     storageClass: ceph-block-retain

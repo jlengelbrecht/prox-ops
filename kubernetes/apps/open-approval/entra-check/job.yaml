@@ -1,0 +1,120 @@
+---
+# Read-only. Has the service's labels, so it runs under the same network rules,
+# but not its instance label, so no Service sends it traffic. Logs hold no IDs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: open-approval-entra-check
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 540
+  # Flux then creates it again, so a failed check reruns once its cause is fixed.
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: open-approval
+        app.kubernetes.io/component: service
+        homelab0.org/entra-check: "true"
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: sign-in
+          image: docker.io/curlimages/curl@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+          command:
+            - sh
+            - -ceu
+            - |
+              fail() { echo "FAIL $1"; exit 1; }
+              get() { curl -sS --max-time 10 --retry 5 --retry-all-errors "$@"; }
+              issuer=$(cat /entra/issuer)
+              case $issuer in
+                https://login.microsoftonline.com/*/v2.0) ;;
+                *) fail "the issuer is not an Entra v2.0 issuer" ;;
+              esac
+              [ -s /entra/subject ] || fail "no subject stored"
+
+              get -f -o /tmp/entra "$issuer/.well-known/openid-configuration" || fail "Entra discovery"
+              grep -qF "\"issuer\":\"$issuer\"" /tmp/entra || fail "Entra names another issuer"
+              get -f -o /tmp/keys "$(sed 's/.*"jwks_uri":"\([^"]*\)".*/\1/' /tmp/entra)" || fail "Entra signing keys"
+              grep -q '"kid"' /tmp/keys || fail "no Entra signing keys"
+              echo "PASS Entra discovery and signing keys"
+
+              # An app-only token without any permissions. It proves the client
+              # secret and is thrown away.
+              get -o /tmp/token "${issuer%/v2.0}/oauth2/v2.0/token" \
+                -d grant_type=client_credentials \
+                --data-urlencode scope=https://graph.microsoft.com/.default \
+                --data-urlencode client_id@/entra/client-id \
+                --data-urlencode client_secret@/entra/oidc-client-secret || fail "Entra token endpoint"
+              grep -q '"access_token"' /tmp/token ||
+                fail "client secret refused: $(grep -o '"error_codes":\[[0-9,]*\]' /tmp/token)"
+              rm /tmp/token
+              echo "PASS client secret accepted"
+
+              authentik=https://authentik.homelab0.org/application/o/open-approval/
+              get -f -o /tmp/authentik "$authentik.well-known/openid-configuration" || fail "Authentik discovery"
+              grep -qF "$authentik" /tmp/authentik || fail "Authentik names another issuer"
+              echo "PASS Authentik still reachable under the new rule"
+
+              # Blocked means the name resolves but no connection is made (7 or 28).
+              code=0
+              lookup=$(curl -s --max-time 5 -o /dev/null -w '%{time_namelookup}' https://www.microsoft.com/) || code=$?
+              [ "$lookup" != 0.000000 ] || fail "other sites: inconclusive, no DNS answer"
+              case $code in
+                7|28) echo "PASS other sites are blocked" ;;
+                *) fail "other sites are not blocked (curl exit $code)" ;;
+              esac
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: &small
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: entra, mountPath: /entra, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: operator-login
+          image: ghcr.io/cloudnative-pg/postgresql:18.6-202611030838-standard-trixie@sha256:5bf4a23aa13fb560903fba932676773ba4ba2729c162e587b09bf539a2e3df56
+          command:
+            - bash
+            - -ceu
+            - |
+              result=$(psql "$(cat /operator/database-url)" -XAtv ON_ERROR_STOP=1 <<'SQL'
+              SET default_transaction_read_only = on;
+              SELECT session_user = 'jlengelbrecht'
+                AND (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid())
+                AND (SELECT pg_has_role(session_user, relowner, 'MEMBER') FROM pg_class WHERE oid = 'runtime_sets'::regclass),
+                (SELECT count(*) FROM people WHERE tenant = 'homelab' AND member AND NOT suspended),
+                (SELECT count(*) FROM identity_recoveries);
+              SQL
+              )
+              [ "$result" = $'SET\nt|1|0' ] || { echo "FAIL expected t|1|0, got: ${result#SET?}"; exit 1; }
+              echo "PASS operator login: owner role, 1 active person, no earlier recovery"
+          securityContext: *locked
+          resources: *small
+          volumeMounts:
+            - {name: operator, mountPath: /operator, readOnly: true}
+            - {name: database-ca, mountPath: /database-ca, readOnly: true}
+      volumes:
+        - name: entra
+          secret: {secretName: open-approval-entra}
+        - name: operator
+          secret:
+            secretName: open-approval-operator
+            items: [{key: database-url, path: database-url}]
+        - name: database-ca
+          secret:
+            secretName: approval-db-ca
+            items: [{key: ca.crt, path: ca.crt}]
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}

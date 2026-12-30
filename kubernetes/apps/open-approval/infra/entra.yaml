@@ -1,0 +1,26 @@
+---
+# Open Approval's app registration in Entra, written to 1Password by
+# scripts/open-approval-setup.sh in the homelab-identity repo. Not used for
+# sign-in yet: ../app still points at Authentik.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-approval-entra
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-connect
+  target:
+    name: open-approval-entra
+    creationPolicy: Owner
+  data:
+    - secretKey: issuer
+      remoteRef: {key: open-approval-entra, property: issuer}
+    - secretKey: client-id
+      remoteRef: {key: open-approval-entra, property: clientId}
+    - secretKey: oidc-client-secret
+      remoteRef: {key: open-approval-entra, property: clientSecret}
+    # The operator's new sign-in, for the identity recovery at the switch.
+    - secretKey: subject
+      remoteRef: {key: open-approval-entra, property: subject}
