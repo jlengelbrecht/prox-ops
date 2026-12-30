@@ -11,7 +11,7 @@ spec:
     name: open-approval
   values:
     image:
-      digest: sha256:893344d169a2e2940d4201dd581382d317981655d82a181e5fbf8a9be1f10471
+      digest: sha256:08f38b51b9c408740de24b5c48ada6f209f52942141da1b570a23ea059660f7a
     publicUrl: https://approval.homelab0.org
     oidc:
       issuer: https://authentik.homelab0.org/application/o/open-approval/
