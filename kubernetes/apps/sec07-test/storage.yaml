@@ -37,3 +37,4 @@ spec:
   volumeName: sec07-test-torrents
   resources:
     requests:
+      storage: 4Gi
