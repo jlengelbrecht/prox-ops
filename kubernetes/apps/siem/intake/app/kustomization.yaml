@@ -10,3 +10,4 @@ configMapGenerator:
     files:
       - intake.py
       - sources.py
+      - whole.py

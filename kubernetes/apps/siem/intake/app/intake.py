@@ -8,6 +8,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import whole
 from sources import CATEGORIES, ID, MAX, STATES, commit, require, sha, stable
 
 ROOT = Path("/")
@@ -20,6 +21,8 @@ def ledger():
     db.execute("""CREATE TABLE IF NOT EXISTS intake(
         attempt TEXT PRIMARY KEY, source TEXT NOT NULL, submitted INTEGER NOT NULL,
         outcome TEXT NOT NULL, job TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS batches(
+        attempt TEXT PRIMARY KEY, manifest TEXT NOT NULL)""")
     require(db.execute("PRAGMA quick_check").fetchone() == ("ok",))
     return db
 
@@ -40,26 +43,41 @@ def decode(raw, source, attempt):
     return attempt + "-" + h["digest"] + "." + h["kind"], payload
 
 
-def process(db, source, attempt):
+def process(db, source, attempt, slots):
     if db.execute("SELECT 1 FROM intake WHERE attempt=?", (attempt,)).fetchone():
-        return
+        return 0
+    manifest = None
     try:
-        raw = stable(ROOT / source, (attempt,), MAX + 1025)
-        job, data = decode(raw, source, attempt)
+        raw = stable(ROOT / source, (attempt,), whole.BATCH + whole.HEADER + 6)
+        if raw.startswith(whole.MAGIC):
+            manifest, jobs = whole.decode(raw, source, attempt)
+        else:
+            job, data = decode(raw, source, attempt)
+            jobs = {job: data}
     except (ValueError, RecursionError):
-        result, job = "hold", None
-    else:
-        result = "reserved"
-    # Spend the ID first. Once exposed, a deleted submission is never recreated.
+        jobs = {}
+    # No writes until every member is validated. Reserve the parent and all
+    # children together so a crash after any link cannot cause partial replay.
+    require(len(jobs) <= slots)
+    result = "reserved" if jobs else "hold"
+    now = int(time.time())
     with db:
-        db.execute("INSERT INTO intake VALUES (?,?,?,?,?)",
-                   (attempt, source, int(time.time()), result, job))
-    if job:
-        commit(ROOT / "inbox" / job, data)
+        if manifest:
+            db.execute("INSERT INTO batches VALUES (?,?)", (attempt, manifest))
+            db.execute("INSERT INTO intake VALUES (?,?,?,?,NULL)", (attempt, source, now, result))
+        elif not jobs:
+            db.execute("INSERT INTO intake VALUES (?,?,?,?,NULL)", (attempt, source, now, result))
+        for name in jobs:
+            db.execute("INSERT INTO intake VALUES (?,?,?,?,?)", (name[:32], source, now, result, name))
+    if jobs:
+        for name, data in jobs.items():
+            commit(ROOT / "inbox" / name, data)
         result = "submitted"
         with db:
-            db.execute("UPDATE intake SET outcome=? WHERE attempt=?", (result, attempt))
-    print(json.dumps(dict(event="intake", outcome=result, source=source)), flush=True)
+            db.executemany("UPDATE intake SET outcome=? WHERE attempt=?",
+                           [(result, key) for key in {attempt, *(name[:32] for name in jobs)}])
+    print(json.dumps(dict(event="intake", outcome=result, source=source, files=len(jobs))), flush=True)
+    return len(jobs)
 
 
 def bounded(folder):
@@ -87,9 +105,9 @@ def cycle(db):
     for job in existing:
         require(db.execute("SELECT 1 FROM intake WHERE attempt=? AND job=? AND outcome='submitted'",
                            (job[:32], job)).fetchone())
-    require(len(existing) + len(pending) <= 64)
+    slots = 64 - len(existing)
     for source, name in pending:
-        process(db, source, name)
+        slots -= process(db, source, name, slots)
 
 
 if __name__ == "__main__":
