@@ -23,9 +23,11 @@ data:
     tofu-oci|OpenTofu state, oci|TOFU_OCI|-1
     sync-ro|State sync, read-only|SYNC_RO|-1
     langfuse|Langfuse object storage|LANGFUSE|-1
+    kagent-snapshots|Paused kagent sandboxes|KAGENT|-1
   buckets.txt: |
     tofu-state|Enabled|tofu-state.policy.json
     langfuse|Enabled|langfuse.policy.json
+    kagent-snapshots|Suspended|kagent-snapshots.policy.json
   langfuse.policy.json: |
     {
       "Version": "2012-10-17",
@@ -43,6 +45,26 @@ data:
           "Principal": {"AWS": ["arn:aws:iam:::user/langfuse"]},
           "Action": ["s3:ListBucket"],
           "Resource": ["arn:aws:s3:::langfuse"]
+        }
+      ]
+    }
+  kagent-snapshots.policy.json: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "KagentSnapshotObjects",
+          "Effect": "Allow",
+          "Principal": {"AWS": ["arn:aws:iam:::user/kagent-snapshots"]},
+          "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+          "Resource": ["arn:aws:s3:::kagent-snapshots/*"]
+        },
+        {
+          "Sid": "KagentSnapshotList",
+          "Effect": "Allow",
+          "Principal": {"AWS": ["arn:aws:iam:::user/kagent-snapshots"]},
+          "Action": ["s3:ListBucket"],
+          "Resource": ["arn:aws:s3:::kagent-snapshots"]
         }
       ]
     }

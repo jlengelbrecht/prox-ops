@@ -1,0 +1,78 @@
+---
+# One small Postgres for kagent and Agent Substrate, each in its own schema with
+# its own logins. Agent schedules and conversations live here and nowhere else;
+# the nightly dump in ../dump is their backup.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: kagent-db
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  instances: 1
+  # With one instance the disruption budget would block every node drain, and so
+  # every Talos upgrade of the node it runs on.
+  enablePDB: false
+  # The default waits up to 180 seconds for the apps to hang up, which holds up a
+  # drain for nothing: they never do.
+  smartShutdownTimeout: 15
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-202611030838-standard-trixie@sha256:5bf4a23aa13fb560903fba932676773ba4ba2729c162e587b09bf539a2e3df56
+  bootstrap:
+    initdb:
+      database: kagent
+      # CloudNativePG wants a login that owns the database. Nothing uses it, and
+      # pg_hba below refuses it.
+      owner: kagent_database
+      # Not tied to the image's glibc, so a new base image cannot leave text
+      # indexes stale.
+      localeProvider: builtin
+      builtinLocale: C.UTF-8
+      postInitApplicationSQLRefs:
+        configMapRefs:
+          - name: kagent-db-setup
+            key: setup.sql
+  managed:
+    roles:
+      # No inherited rights: the apps switch to their role with SET ROLE.
+      - name: kagent_owner_user
+        login: true
+        inherit: false
+        inRoles: [kagent_owner]
+        passwordSecret: {name: kagent-db-kagent-owner}
+      - name: kagent_readwrite_user
+        login: true
+        inherit: false
+        inRoles: [kagent_readwrite]
+        passwordSecret: {name: kagent-db-kagent-readwrite}
+      - name: substrate_owner_user
+        login: true
+        inherit: false
+        inRoles: [substrate_owner]
+        passwordSecret: {name: kagent-db-substrate-owner}
+      - name: substrate_readwrite_user
+        login: true
+        inherit: false
+        inRoles: [substrate_readwrite]
+        passwordSecret: {name: kagent-db-substrate-readwrite}
+      # The nightly dump. It can read every table and change nothing.
+      - name: kagent_dump
+        login: true
+        inherit: true
+        inRoles: [pg_read_all_data]
+        connectionLimit: 5
+        passwordSecret: {name: kagent-db-dump}
+  postgresql:
+    # Listed logins only, and only over TLS. The operator uses the local socket.
+    pg_hba:
+      - hostssl kagent kagent_owner_user,kagent_readwrite_user,substrate_owner_user,substrate_readwrite_user all scram-sha-256
+      - hostssl all kagent_dump all scram-sha-256
+      - host all all all reject
+  storage:
+    size: 5Gi
+    storageClass: ceph-block-retain
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1Gi

@@ -216,6 +216,9 @@ manual_packages:
   - reason: Open Approval's image and SPIFFE registrations must move with the chart, and its migrations only go forward
     match: ["ghcr.io/homelab-0/charts/open-approval"]
     update_types: all
+  - reason: kagent and Agent Substrate must stay compatible, and their updates migrate the database
+    match: ["/^ghcr\\.io\\/kagent-dev\\//"]
+    update_types: all
   - reason: provider-azuread is fully manual
     match: ["/provider-azuread/"]
     update_types: all

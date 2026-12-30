@@ -1,0 +1,17 @@
+---
+# kagent runs AI agents. Only its foundation is here: definitions, a database
+# and closed networks. Nothing in this namespace runs an agent yet.
+#
+# "restricted" fits the database. The sandbox workers need far more rights, so
+# lift this only in the change that adds them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kagent
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    kubernetes.io/metadata.name: kagent
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
