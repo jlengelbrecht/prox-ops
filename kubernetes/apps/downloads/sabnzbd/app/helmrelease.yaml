@@ -264,7 +264,9 @@ spec:
         advancedMounts:
           sabnzbd:
             app:
-              - path: /data
+              # Unpacking happens before inspection. Share only the existing NZB tree.
+              - path: /data/Downloads/NZB
+                subPath: Downloads/NZB
       # TUN device for WireGuard
       dev-tun:
         enabled: true
