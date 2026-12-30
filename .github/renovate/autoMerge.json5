@@ -484,7 +484,7 @@
       "groupSlug": "spire"
     },
     {
-      "description": "FULLY MANUAL: kagent and Agent Substrate - young projects that change their database and APIs between minors, and each kagent release is tested with one Substrate release. One PR for both, so they never drift apart",
+      "description": "FULLY MANUAL: kagent and Agent Substrate - young projects that change their database and APIs between minors, and each kagent release is tested with one Substrate release. Updates that arrive together share a PR. When only one of them moves, check in kagent's release notes that it still supports the other",
       "matchDatasources": ["docker"],
       "automerge": false,
       "matchPackageNames": ["/^ghcr\\.io\\/kagent-dev\\//"],
