@@ -73,11 +73,12 @@ spec:
             target:
               kind: Deployment
               name: kustomize-controller
-          - # Enable Helm repositories caching
+          - # Enable Helm repositories caching. Each HelmRepository needs its own slot (31 in
+            # December 2026). When full, the rest are loaded from disk again every time.
             patch: |
               - op: add
                 path: /spec/template/spec/containers/0/args/-
-                value: --helm-cache-max-size=10
+                value: --helm-cache-max-size=50
               - op: add
                 path: /spec/template/spec/containers/0/args/-
                 value: --helm-cache-ttl=60m
