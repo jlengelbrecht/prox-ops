@@ -30,6 +30,15 @@ spec:
               APP_URL: https://wizarr.homelab0.org
               # SSO via Authentik forward auth - disable built-in auth
               DISABLE_BUILTIN_AUTH: "True"
+              # Only the gateways and in-cluster monitoring can reach the pod
+              # (networkpolicy.yaml). X-Forwarded-For of an outside visitor ends in
+              # "visitor, Cloudflare tunnel", so take the second from the right.
+              # Port and prefix are 0: the gateways don't set those headers, so
+              # they would come from the visitor.
+              TRUST_PROXY_HEADERS: "true"
+              PROXY_FIX_X_FOR: "2"
+              PROXY_FIX_X_PORT: "0"
+              PROXY_FIX_X_PREFIX: "0"
             probes:
               liveness:
                 enabled: true
