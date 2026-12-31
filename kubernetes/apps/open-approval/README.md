@@ -72,7 +72,7 @@ People sign in to the inbox through the Entra app registration `open-approval`, 
 - Sessions last about 10 minutes, not 15, because Entra backdates its tokens by 5 minutes.
 - `jlengelbrecht` is a database login with the owner role, for identity recovery only. Its password is generated in the cluster. The audit trail records its name. Never give it to the service.
 
-**Reverting doesn't bring Authentik back.** The old sign-in can't be reused. Going back needs a new Authentik subject and another recovery, or a restore of the snapshot `approval-db-pre-entra` with the Authentik app put back from git history. Keep the 1Password item `authentik-open-approval` as long as that snapshot.
+**Reverting doesn't bring Authentik back.** The old sign-in can't be reused. Going back needs a new Authentik subject and another recovery, or a restore of the snapshot `approval-db-pre-entra` with the Authentik app put back from git history (#2683) and the operator added to its two groups again. Keep the 1Password item `authentik-open-approval` as long as that snapshot.
 
 ## Operate
 
