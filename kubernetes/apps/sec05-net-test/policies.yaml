@@ -18,9 +18,13 @@ spec:
           rules:
             dns:
               - matchName: tcp-8.sec05-net-sink.svc.cluster.local
+              - matchName: direct-tcp-8.sec05-net-sink.svc.cluster.local
               - matchName: tcp-12.sec05-net-sink.svc.cluster.local
+              - matchName: direct-tcp-12.sec05-net-sink.svc.cluster.local
               - matchName: http-8.sec05-net-sink.svc.cluster.local
+              - matchName: direct-http-8.sec05-net-sink.svc.cluster.local
               - matchName: http-12.sec05-net-sink.svc.cluster.local
+              - matchName: direct-http-12.sec05-net-sink.svc.cluster.local
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: sec05-net-sink

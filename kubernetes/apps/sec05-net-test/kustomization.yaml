@@ -8,3 +8,10 @@ resources:
   - isolation.yaml
   - policies.yaml
   - services.yaml
+  - direct.yaml
+  - clients.yaml
+configMapGenerator:
+  - name: synthetic-check
+    namespace: sec05-net-source
+    files:
+      - check.py
