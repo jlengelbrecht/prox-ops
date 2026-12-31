@@ -27,12 +27,18 @@ spec:
     apiFormat: chatCompletions
     baseUrl: http://litellm.ai.svc.cluster.local:4000/v1
 ---
-# Read-only, and only in the namespaces listed in kagent/kagent/app/helmrelease.yaml.
+# Every tool goes through Open Connector, with this agent's own key.
 apiVersion: api.kagent.dev/v1alpha3
 kind: RemoteMCPServer
 metadata:
-  name: cluster-tools
+  name: open-connector
 spec:
-  description: Read-only view of part of the cluster
+  description: Open Connector, limited to reading part of the cluster
   protocol: STREAMABLE_HTTP
-  url: http://kagent-tools.kagent.svc.cluster.local:8084/mcp
+  url: http://open-connector.mcp.svc.cluster.local:3000/mcp
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: open-connector
+        key: authorization

@@ -12,5 +12,6 @@ resources:
   - ./pvc.yaml
   - ./service.yaml
   - ./service-k8sgpt-mcp.yaml
+  - ./service-kagent-tools-mcp.yaml
   - ./service-warpgate-kubernetes-mcp.yaml
   - ./service-wazuh-read-mcp.yaml

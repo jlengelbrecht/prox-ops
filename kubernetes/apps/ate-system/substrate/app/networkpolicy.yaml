@@ -150,10 +150,10 @@ spec:
         - ports: [{port: "4000", protocol: TCP}]
     - toEndpoints:
         - matchLabels:
-            io.kubernetes.pod.namespace: kagent
-            app.kubernetes.io/name: kagent-tools
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-connector
       toPorts:
-        - ports: [{port: "8084", protocol: TCP}]
+        - ports: [{port: "3000", protocol: TCP}]
     # kagent lets in only the calls a running agent needs (kagent/app).
     - toEndpoints:
         - matchLabels:
