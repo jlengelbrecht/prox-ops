@@ -137,6 +137,20 @@ spec:
                     whenUnsatisfiable: DoNotSchedule
                     matchLabelKeys: [pod-template-hash]
                     labelSelector: {matchLabels: {app: atenet-egress}}
+              # Never on a node with kagent's controller. Agents fetch their setup from
+              # it under a path rule (kagent/app/networkpolicy.yaml), and between two
+              # pods on one node Cilium's proxy leaves those requests unanswered.
+              - op: add
+                path: /spec/template/spec/affinity
+                value:
+                  podAntiAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      - topologyKey: kubernetes.io/hostname
+                        namespaces: [kagent]
+                        labelSelector:
+                          matchLabels:
+                            app.kubernetes.io/name: kagent
+                            app.kubernetes.io/component: controller
           - target: {kind: Deployment, name: k8s-credential-provider}
             patch: |
               - op: add
