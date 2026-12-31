@@ -34,7 +34,6 @@ metadata:
 spec:
   dependsOn:
     - name: open-approval-infra
-    - name: authentik
     # The protected Gate only becomes ready once SPIRE knows its identity.
     - name: spire-identities
       namespace: spire-server
@@ -42,28 +41,6 @@ spec:
   retryInterval: 1m
   timeout: 10m
   path: ./kubernetes/apps/open-approval/app
-  sourceRef:
-    kind: GitRepository
-    name: flux-system
-  targetNamespace: open-approval
-  prune: true
-  wait: true
----
-# Temporary: checks from inside the cluster that the switch to Entra sign-in can
-# work. Nothing depends on it. Remove it with the switch.
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: open-approval-entra-check
-  namespace: flux-system
-spec:
-  dependsOn:
-    - name: open-approval-infra
-    - name: authentik
-  interval: 1h
-  retryInterval: 5m
-  timeout: 10m
-  path: ./kubernetes/apps/open-approval/entra-check
   sourceRef:
     kind: GitRepository
     name: flux-system

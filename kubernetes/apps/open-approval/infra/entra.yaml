@@ -1,7 +1,7 @@
 ---
 # Open Approval's app registration in Entra, written to 1Password by
-# scripts/open-approval-setup.sh in the homelab-identity repo. Not used for
-# sign-in yet: ../app still points at Authentik.
+# scripts/open-approval-setup.sh in the homelab-identity repo. ../app reads
+# its issuer, client and database URL from here.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -24,12 +24,12 @@ spec:
     # The operator's new sign-in, for the identity recovery at the switch.
     - secretKey: subject
       remoteRef: {key: open-approval-entra, property: subject}
-    # So that the service can use this Secret on its own after the switch.
+    # So that the service needs only this Secret.
     - secretKey: database-url
       remoteRef: {key: open-approval-service, property: database-url}
 ---
-# The same Policy with the person's Entra sign-in filled in. The service still
-# reads open-approval-policy until the switch.
+# The same Policy with the person's Entra sign-in filled in. This is
+# the Policy the service reads.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:

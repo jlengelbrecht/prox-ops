@@ -72,13 +72,23 @@ spec:
       app.kubernetes.io/name: open-approval
       app.kubernetes.io/component: service
   egress:
+    # The Cilium DNS proxy has to see the lookup for toFQDNs to work. Any name
+    # may be looked up, as in the rule above. The service needs ndots: 1 for this
+    # (see ../app/helmrelease.yaml).
     - toEndpoints:
         - matchLabels:
-            io.kubernetes.pod.namespace: network
-            gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
       toPorts:
-        - ports: [{port: "443", protocol: TCP}, {port: "10443", protocol: TCP}]
-          serverNames: [authentik.homelab0.org]
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+          rules:
+            dns:
+              - matchPattern: "*"
+    # No serverNames: it breaks outbound TLS here (see siem/copilot/README.md).
+    - toFQDNs:
+        - matchName: login.microsoftonline.com
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
