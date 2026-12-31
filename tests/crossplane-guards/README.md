@@ -26,7 +26,7 @@ is a placeholder.
 | V6 | `crossplane-azuread-v6-applications` | No `password` block inside an `Application` |
 | V7 | `crossplane-azuread-v7-conditional-access` | Observe-only unless `identity-ca` is labelled `identity.homelab0.org/ca-write=enabled`; then break-glass exclusion, report-only on create, review annotation to enforce |
 | V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; Observe-only list |
-| V9 | `crossplane-azuread-v9-principals` | No `useExisting`; a new `Principal` names an `Application` by reference, not a client ID |
+| V9 | `crossplane-azuread-v9-principals` | No `useExisting`; a `Principal` names an `Application` by reference, not a client ID |
 | V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
 | V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only for a `Principal` in `identity-apps`, by reference |
 | V12 | `crossplane-azuread-v12-passwords` | 90 days at most, only for an `Application` in `identity-apps`, by reference |
@@ -161,6 +161,15 @@ requests are skipped by design.
    patch $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":null}}}'               # denied by V8
    patch -p '{"spec":{"forProvider":{"endDateRelative":"720h"}}}'   # denied by V8: not Crossplane
    patch -p '{"metadata":{"labels":{"placeholder":"label"}}}'       # admitted: spec and external name unchanged
+
+   # The same for a Principal: once the provider has recorded its ID, the client
+   # ID may stay but not change.
+   kubectl patch principal.serviceprincipals.azuread.m.upbound.io composed-principal -n identity-apps \
+     --type merge $as_provider \
+     -p '{"metadata":{"annotations":{"crossplane.io/external-name":"placeholder-principal-02"}},"spec":{"forProvider":{"clientId":"placeholder-client-02"}}}'
+   kubectl patch principal.serviceprincipals.azuread.m.upbound.io composed-principal -n identity-apps \
+     --type merge --dry-run=server $as_crossplane \
+     -p '{"spec":{"forProvider":{"clientId":"placeholder-client-99"}}}'   # denied by V9
 
    kubectl delete -f composed.yaml
    ```

@@ -131,6 +131,22 @@ spec:
   forProvider:
     clientId: 00000003-0000-0000-c000-000000000000
 ---
+# Expect: crossplane-azuread-v9-principals (adopted from the list, but with a client ID)
+apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
+kind: Principal
+metadata:
+  name: v9-adopted-literal-client-id
+  namespace: identity-apps
+  annotations:
+    crossplane.io/external-name: placeholder-principal-01
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    clientId: 00000003-0000-0000-c000-000000000000
+---
 # Expect: crossplane-azuread-v9-principals (client ID through initProvider)
 apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
 kind: Principal

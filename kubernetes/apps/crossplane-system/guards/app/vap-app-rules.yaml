@@ -14,9 +14,9 @@
 
 # V9: a Principal never takes over an existing service principal by itself.
 # useExisting adopts whatever service principal belongs to the client ID,
-# Microsoft Graph included, without an external name for V8 to check. A new
-# Principal therefore names an Application managed here; only one adopted
-# through the V8 list may carry a client ID.
+# Microsoft Graph included, without an external name for V8 to check. Every
+# Principal therefore names an Application managed here, one adopted through the
+# V8 list too.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -37,11 +37,6 @@ spec:
     - name: spec-changed
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
   variables:
-    - name: adopted
-      expression: >-
-        has(object.metadata.annotations) &&
-        'crossplane.io/external-name' in object.metadata.annotations &&
-        object.metadata.annotations['crossplane.io/external-name'] != ''
     - name: clientId
       expression: >-
         has(object.spec.forProvider) && has(object.spec.forProvider.clientId)
@@ -56,10 +51,8 @@ spec:
         (!has(object.spec.forProvider) || !has(object.spec.forProvider.useExisting)) &&
         (!has(object.spec.initProvider) || !has(object.spec.initProvider.useExisting))
       message: "useExisting is not allowed; adopt a service principal by its external name (V8)."
-    - expression: >-
-        variables.adopted || variables.clientId == '' ||
-        variables.clientId == variables.oldClientId
-      message: "A new Principal must use clientIdRef, not a literal clientId."
+    - expression: "variables.clientId == '' || variables.clientId == variables.oldClientId"
+      message: "A Principal must use clientIdRef, not a literal clientId."
     - expression: >-
         (!has(object.spec.forProvider) || !has(object.spec.forProvider.clientIdSelector)) &&
         (!has(object.spec.initProvider) ||
