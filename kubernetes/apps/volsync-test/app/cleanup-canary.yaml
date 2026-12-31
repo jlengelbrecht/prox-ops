@@ -35,29 +35,6 @@ spec:
     requests:
       storage: 100Gi
 ---
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: sec05-cm-cleanuparr
-  namespace: volsync-test
-spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: onepassword-connect
-  target:
-    name: sec05-cm-cleanuparr
-    creationPolicy: Owner
-    template:
-      data:
-        RESTIC_REPOSITORY: /mnt/repo/sec05-cm-714ddf
-        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
-  data:
-    - secretKey: RESTIC_PASSWORD
-      remoteRef:
-        key: volsync-media-cleanuparr
-        property: RESTIC_PASSWORD
----
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -88,26 +65,3 @@ spec:
   resources:
     requests:
       storage: 100Gi
----
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: sec05-cm-maintainerr
-  namespace: volsync-test
-spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: onepassword-connect
-  target:
-    name: sec05-cm-maintainerr
-    creationPolicy: Owner
-    template:
-      data:
-        RESTIC_REPOSITORY: /mnt/repo/sec05-cm-714ddf
-        RESTIC_PASSWORD: "{{ .RESTIC_PASSWORD }}"
-  data:
-    - secretKey: RESTIC_PASSWORD
-      remoteRef:
-        key: volsync-media-maintainerr
-        property: RESTIC_PASSWORD
