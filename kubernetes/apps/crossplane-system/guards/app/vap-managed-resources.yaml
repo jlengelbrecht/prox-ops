@@ -296,6 +296,10 @@ spec:
         ('create-names.' + variables.kind) in variables.data
         ? variables.data['create-names.' + variables.kind].split(',').map(s, s.trim()).filter(s, s != '')
         : []
+    - name: appKind
+      expression: >-
+        variables.kind in ['applications', 'principals', 'passwords',
+        'roleassignments', 'permissiongrants']
     # True for an app kind written by Crossplane itself. Two Kubernetes
     # controllers may update such an object without changing its spec: the
     # garbage collector, to drop an owner reference, and the storage version
@@ -304,22 +308,24 @@ spec:
     # V14 for deletes).
     - name: composedAppKind
       expression: >-
-        variables.kind in ['applications', 'principals', 'passwords',
-        'roleassignments', 'permissiongrants'] &&
+        variables.appKind &&
         (request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane' ||
         (request.userInfo.username in [
         'system:serviceaccount:kube-system:generic-garbage-collector',
         'system:serviceaccount:kube-system:storage-version-migrator-controller'] &&
         request.operation == 'UPDATE' && object.spec == oldObject.spec))
-    # True once Crossplane has composed the object, or has taken over one that
-    # was imported from a plain manifest. The marks are the ones V14 uses.
-    - name: alreadyComposed
+    # True for an app kind that carries a mark of a composed object, before or
+    # after the request. The marks are the ones V14 uses. Before: Crossplane has
+    # composed the object, or has taken over one imported from a plain manifest.
+    # After: nobody else may set a mark, because the object could then no longer
+    # be changed or removed by the one who manages it.
+    - name: markedAsComposed
       expression: >-
-        request.operation == 'UPDATE' &&
-        ((has(oldObject.metadata.ownerReferences) &&
-        oldObject.metadata.ownerReferences.exists(r, has(r.controller) && r.controller)) ||
-        (has(oldObject.metadata.labels) &&
-        'crossplane.io/composite' in oldObject.metadata.labels))
+        variables.appKind &&
+        (request.operation == 'UPDATE' ? [object, oldObject] : [object]).exists(o,
+        (has(o.metadata.ownerReferences) &&
+        o.metadata.ownerReferences.exists(r, has(r.controller) && r.controller)) ||
+        (has(o.metadata.labels) && 'crossplane.io/composite' in o.metadata.labels))
     - name: observeOnlyNames
       expression: >-
         'observe-only-external-names' in variables.data
@@ -339,8 +345,11 @@ spec:
       message: >-
         This managed resource's external name (or, for a new object, its
         name) is not on the allowlist in identity-system/identity-guard-params.
-    - expression: "!variables.alreadyComposed || variables.composedAppKind"
-      message: "This object is composed by Crossplane; change the object it is composed from instead."
+    - expression: "!variables.markedAsComposed || variables.composedAppKind"
+      message: >-
+        Only Crossplane may write an app object with a controller owner or the
+        label crossplane.io/composite; change the object it is composed from
+        instead.
     - expression: "!(variables.externalName in variables.observeOnlyNames) || variables.observeOnly"
       message: "This external name is listed as Observe-only; spec.managementPolicies must be exactly Observe."
 ---

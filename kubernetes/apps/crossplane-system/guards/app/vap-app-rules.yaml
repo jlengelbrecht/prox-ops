@@ -505,7 +505,11 @@ spec:
 #
 # A composed object is recognised by its controller owner or by the label
 # Crossplane puts on everything it composes. The label stays when the owner is
-# deleted with --cascade=orphan, and V8 lets nobody else remove it.
+# deleted with --cascade=orphan, and V8 lets nobody else set or remove it.
+#
+# Before Crossplane takes over an imported object, give its manifest the
+# annotation kustomize.toolkit.fluxcd.io/prune: disabled. Otherwise Flux tries to
+# delete the object when the manifest leaves Git, and is refused here.
 #
 # To remove an app, remove the object it is composed from. In an emergency, or to
 # clean up an orphan, a cluster admin can delete this policy's binding; Flux puts

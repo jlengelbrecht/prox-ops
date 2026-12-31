@@ -25,7 +25,7 @@ is a placeholder.
 | V5 | `crossplane-azuread-v5-providerconfig` | Identity namespaces only; `source: OIDCTokenFile` naming this namespace's own assertion file; `tenantID`/`clientID` matching `identity-guard-params`; no spec field outside an allowlist (so no `msiEndpoint`, `environment`, `secretRef`, `env`, `fs`); metadata-only updates are not re-checked |
 | V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; no `password` block, no gallery template |
 | V7 | `crossplane-azuread-v7-conditional-access` | Observe-only unless `identity-ca` is labelled `identity.homelab0.org/ca-write=enabled`; then break-glass exclusion, report-only on create, review annotation to enforce |
-| V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; a composed object is only changed by Crossplane; Observe-only list |
+| V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; a composed app object is only changed by Crossplane, and nobody else can mark one as composed; Observe-only list |
 | V9 | `crossplane-azuread-v9-principals` | No `useExisting`; names an `Application` by reference, not a client ID; assignment required; the provider is the only owner |
 | V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
 | V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only on Microsoft Graph (`graph-principal-id`), only for a `Principal` in `identity-apps`, by reference |
@@ -233,17 +233,25 @@ requests are skipped by design.
    application=application.applications.azuread.m.upbound.io
    kubectl apply -f admitted.yaml
    try $application application-observe-01 -p '{"metadata":{"labels":{"placeholder":"label"}}}'  # admitted: still a plain import
+   try $application application-observe-01 -p '{"metadata":{"labels":{"crossplane.io/composite":"placeholder"}}}'   # denied by V8: only Crossplane may set it
    kubectl patch $application application-observe-01 -n identity-apps --type merge $as_crossplane \
      -p '{"metadata":{"labels":{"crossplane.io/composite":"placeholder"}}}'
    try $application application-observe-01 -p '{"metadata":{"labels":{"placeholder":"label"}}}'  # denied by V8
    try $application application-observe-01 -p '{"spec":{"forProvider":{"notes":"placeholder"}}}' # denied by V8
-   kubectl delete -f composed.yaml -f admitted.yaml --ignore-not-found $as_crossplane
+
+   # The label means nothing on the other kinds, so it must not lock them.
+   group=group.groups.azuread.m.upbound.io/grp-observe-01
+   kubectl label $group -n identity-people crossplane.io/composite=placeholder                   # admitted
+   kubectl label $group -n identity-people placeholder=label                                     # admitted
+
+   kubectl delete -f composed.yaml --ignore-not-found $as_crossplane
 
    kubectl delete namespace identity-people identity-apps identity-ca --dry-run=server           # each denied by V16
    ```
 
-6. Finalizers are never stranded: `kubectl delete -f admitted.yaml` must
-   complete. The provider removes its own finalizers, and its requests are not
+6. Finalizers are never stranded: `kubectl delete -f admitted.yaml
+   $as_crossplane` must complete (step 5 marked one of these objects as
+   composed). The provider removes its own finalizers, and its requests are not
    matched.
 
 7. Deleting state: a finalizer or other metadata-only change must still be
