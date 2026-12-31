@@ -5,6 +5,9 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: open-approval-entra-check
+  annotations:
+    # A Job can't be changed in place, so Flux replaces it.
+    kustomize.toolkit.fluxcd.io/force: enabled
 spec:
   backoffLimit: 6
   activeDeadlineSeconds: 540
@@ -20,6 +23,12 @@ spec:
       restartPolicy: OnFailure
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # Look up the exact name first. Otherwise CoreDNS autopath answers
+      # <name>.open-approval.svc.cluster.local, Cilium files the address under
+      # that name, and the toFQDNs rule drops the connection.
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
