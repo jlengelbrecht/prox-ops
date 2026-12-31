@@ -93,6 +93,11 @@ spec:
         readOnly: true
         # What agents may look at. Never Secrets. "kagent" has to be in the list.
         namespaces: [ai, cache, downloads, kagent, media, observability, tools]
+        # Without this, "describe service" says every service has no endpoints.
+        additionalRules:
+          - apiGroups: [discovery.k8s.io]
+            resources: [endpointslices]
+            verbs: [get, list, watch]
     oauth2-proxy:
       enabled: true
       replicaCount: 2
