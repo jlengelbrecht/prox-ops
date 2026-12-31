@@ -9,15 +9,113 @@
 # Every referenced kind lives in identity-apps only (V3), so a reference can only
 # reach an app that is managed here.
 #
-# initProvider must be empty on the new kinds: its values are used at creation
+# initProvider must be empty on every kind here: its values are used at creation
 # too, and would need every check twice. It may be present, because the provider
 # leaves "initProvider: {}" behind whenever it updates an object.
+#
+# An Observe-only object changes nothing in Entra, so what an app must have (an
+# owner, a required assignment) is only asked of the others.
 
-# V9: a Principal never takes over an existing service principal by itself.
-# useExisting adopts whatever service principal belongs to the client ID,
-# Microsoft Graph included, without an external name for V8 to check. Every
-# Principal therefore names an Application managed here, one adopted through the
-# V8 list too.
+# V6: an Application is a sign-in app for this tenant, owned by the provider.
+# - The provider's own service principal (owner-principal-id in
+#   identity-system/identity-guard-params) is the only owner. An owner can add
+#   client secrets and change redirect addresses outside every rule here. The
+#   field cannot be left out either: the provider then removes itself as owner
+#   after creating the app, and can no longer manage it.
+# - No accounts from other tenants.
+# - The app asks for no permission beyond the sign-in scopes. Asking grants
+#   nothing, but one click on "Grant admin consent" would approve all of it.
+# - No password block: a client secret is its own Password object, held to 90
+#   days by V12, and one made here would escape that.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v6-applications
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["applications.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["applications"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: ownerId
+      expression: >-
+        has(params.data) && 'owner-principal-id' in params.data
+        ? params.data['owner-principal-id'].trim() : ''
+    - name: observeOnly
+      expression: >-
+        has(object.spec.managementPolicies) &&
+        object.spec.managementPolicies.all(p, p == 'Observe')
+    # openid, profile and email on Microsoft Graph; the same in every tenant.
+    - name: signInScopes
+      expression: >-
+        ['37f7f235-527c-4136-accd-4a02d197296e',
+        '14dad69e-099b-42c9-810b-d002981feec1',
+        '64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0']
+  validations:
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on an Application."
+    - expression: "!has(object.spec.forProvider.password)"
+      message: "Use a Password object for a client secret, not the Application's password block."
+    - expression: >-
+        !has(object.spec.forProvider.signInAudience) ||
+        object.spec.forProvider.signInAudience == 'AzureADMyOrg'
+      message: "signInAudience must be absent or AzureADMyOrg."
+    - expression: >-
+        !has(object.spec.forProvider.requiredResourceAccess) ||
+        object.spec.forProvider.requiredResourceAccess.all(r,
+        has(r.resourceAppId) &&
+        r.resourceAppId == '00000003-0000-0000-c000-000000000000' &&
+        has(r.resourceAccess) && r.resourceAccess.all(a,
+        has(a.type) && a.type == 'Scope' &&
+        has(a.id) && a.id in variables.signInScopes))
+      message: >-
+        requiredResourceAccess may only name openid, profile and email on
+        Microsoft Graph.
+    - expression: >-
+        variables.observeOnly ||
+        (variables.ownerId != '' && has(object.spec.forProvider.owners) &&
+        object.spec.forProvider.owners.size() == 1 &&
+        object.spec.forProvider.owners[0] == variables.ownerId)
+      message: >-
+        owners must name exactly the provider's own service principal, listed as
+        owner-principal-id in identity-system/identity-guard-params.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v6-applications
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v6-applications
+  validationActions: ["Deny"]
+  paramRef:
+    name: identity-guard-params
+    namespace: identity-system
+    parameterNotFoundAction: Deny
+---
+# V9: a Principal belongs to an Application managed here, and only assigned
+# people can sign in.
+# - useExisting would adopt whatever service principal belongs to the client ID,
+#   Microsoft Graph included, without an external name for V8 to check. So a
+#   Principal names an Application by reference, one adopted through the V8 list
+#   too.
+# - appRoleAssignmentRequired must be true. Without it every account in the
+#   tenant can sign in, guests included, and V10 protects nothing.
+# - The owner rule is the one from V6: an owner here can assign people.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -26,6 +124,9 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
   matchConstraints:
     resourceRules:
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
@@ -38,29 +139,47 @@ spec:
     - name: spec-changed
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
   variables:
+    - name: ownerId
+      expression: >-
+        has(params.data) && 'owner-principal-id' in params.data
+        ? params.data['owner-principal-id'].trim() : ''
+    - name: observeOnly
+      expression: >-
+        has(object.spec.managementPolicies) &&
+        object.spec.managementPolicies.all(p, p == 'Observe')
     - name: clientId
       expression: >-
-        has(object.spec.forProvider) && has(object.spec.forProvider.clientId)
+        has(object.spec.forProvider.clientId)
         ? object.spec.forProvider.clientId : ''
     - name: oldClientId
       expression: >-
-        request.operation == 'UPDATE' &&
-        has(oldObject.spec.forProvider) && has(oldObject.spec.forProvider.clientId)
+        request.operation == 'UPDATE' && has(oldObject.spec.forProvider.clientId)
         ? oldObject.spec.forProvider.clientId : ''
   validations:
-    - expression: >-
-        (!has(object.spec.forProvider) || !has(object.spec.forProvider.useExisting)) &&
-        (!has(object.spec.initProvider) || !has(object.spec.initProvider.useExisting))
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on a Principal."
+    - expression: "!has(object.spec.forProvider.useExisting)"
       message: "useExisting is not allowed; adopt a service principal by its external name (V8)."
-    - expression: "variables.clientId == '' || variables.clientId == variables.oldClientId"
-      message: "A Principal must use clientIdRef, not a literal clientId."
     - expression: >-
-        (!has(object.spec.forProvider) || !has(object.spec.forProvider.clientIdSelector)) &&
-        (!has(object.spec.initProvider) ||
-        (!has(object.spec.initProvider.clientId) &&
-        !has(object.spec.initProvider.clientIdRef) &&
-        !has(object.spec.initProvider.clientIdSelector)))
-      message: "Set the client ID through forProvider.clientIdRef only."
+        (variables.observeOnly || has(object.spec.forProvider.clientIdRef)) &&
+        !has(object.spec.forProvider.clientIdSelector) &&
+        (variables.clientId == '' || variables.clientId == variables.oldClientId)
+      message: >-
+        The app must be named through clientIdRef (an Application in
+        identity-apps), not by a literal ID or a selector.
+    - expression: >-
+        variables.observeOnly ||
+        (has(object.spec.forProvider.appRoleAssignmentRequired) &&
+        object.spec.forProvider.appRoleAssignmentRequired)
+      message: "appRoleAssignmentRequired must be true; otherwise everyone in the tenant can sign in."
+    - expression: >-
+        variables.observeOnly ||
+        (variables.ownerId != '' && has(object.spec.forProvider.owners) &&
+        object.spec.forProvider.owners.size() == 1 &&
+        object.spec.forProvider.owners[0] == variables.ownerId)
+      message: >-
+        owners must name exactly the provider's own service principal, listed as
+        owner-principal-id in identity-system/identity-guard-params.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -71,6 +190,10 @@ metadata:
 spec:
   policyName: crossplane-azuread-v9-principals
   validationActions: ["Deny"]
+  paramRef:
+    name: identity-guard-params
+    namespace: identity-system
+    parameterNotFoundAction: Deny
 ---
 # V10: a RoleAssignment gives a listed group access to an app managed here,
 # nothing else.
@@ -366,4 +489,101 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: crossplane-azuread-v13-push-secrets
+  validationActions: ["Deny"]
+---
+# V14: a composed object is only deleted by Crossplane or by Kubernetes cleaning
+# up. Nothing is deleted in Entra, but the recorded ID is lost with the object:
+# Crossplane would compose it again and create a second app or secret. Flux
+# deletes by itself when an apply is refused and the manifest carries
+# kustomize.toolkit.fluxcd.io/force, so a refusal by V8 alone is not enough.
+#
+# To remove an app, remove the object it is composed from. In an emergency a
+# cluster admin can delete this policy's binding; Flux puts it back.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v14-composed-deletes
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["applications.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["applications", "passwords"]
+        operations: ["DELETE"]
+      - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["principals"]
+        operations: ["DELETE"]
+      - apiGroups: ["app.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["roleassignments"]
+        operations: ["DELETE"]
+      - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["permissiongrants"]
+        operations: ["DELETE"]
+  validations:
+    - expression: >-
+        !has(oldObject.metadata.ownerReferences) ||
+        !oldObject.metadata.ownerReferences.exists(r, has(r.controller) && r.controller) ||
+        request.userInfo.username in [
+        'system:serviceaccount:crossplane-system:crossplane',
+        'system:serviceaccount:kube-system:generic-garbage-collector',
+        'system:serviceaccount:kube-system:namespace-controller']
+      message: "This object is composed by Crossplane; delete the object it is composed from instead."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v14-composed-deletes
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v14-composed-deletes
+  validationActions: ["Deny"]
+---
+# V15: only the provider writes the status of an app object. The provider takes
+# the IDs behind a reference to a Principal from its status, so a forged one could
+# send a RoleAssignment to another service principal, Microsoft Graph included.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v15-app-status
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["applications.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["applications/status", "passwords/status"]
+        operations: ["UPDATE"]
+      - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["principals/status"]
+        operations: ["UPDATE"]
+      - apiGroups: ["app.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["roleassignments/status"]
+        operations: ["UPDATE"]
+      - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["permissiongrants/status"]
+        operations: ["UPDATE"]
+  validations:
+    - expression: "request.userInfo.username == 'system:serviceaccount:crossplane-system:provider-azuread'"
+      message: "Only the provider may write the status of this object."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v15-app-status
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v15-app-status
   validationActions: ["Deny"]

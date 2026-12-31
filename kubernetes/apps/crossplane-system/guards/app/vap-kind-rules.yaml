@@ -56,43 +56,6 @@ spec:
   policyName: crossplane-azuread-v4-invitations
   validationActions: ["Deny"]
 ---
-# V6: no password inside an Application. A client secret is its own Password
-# object, held to 90 days by V12; one made here would escape that.
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: crossplane-azuread-v6-applications
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["applications.azuread.m.upbound.io"]
-        apiVersions: ["*"]
-        resources: ["applications"]
-        operations: ["CREATE", "UPDATE"]
-  matchConditions:
-    - name: not-the-provider
-      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
-    - name: spec-changed
-      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
-  validations:
-    - expression: >-
-        (!has(object.spec.forProvider) || !has(object.spec.forProvider.password)) &&
-        (!has(object.spec.initProvider) || !has(object.spec.initProvider.password))
-      message: "Use a Password object for a client secret, not the Application's password block."
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: crossplane-azuread-v6-applications
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
-spec:
-  policyName: crossplane-azuread-v6-applications
-  validationActions: ["Deny"]
----
 # V7: Conditional Access is Observe-only unless the identity-ca namespace
 # carries identity.homelab0.org/ca-write=enabled, a label set only in this
 # repository. While writable, every policy must exclude the break-glass group

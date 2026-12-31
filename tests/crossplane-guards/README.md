@@ -23,16 +23,18 @@ is a placeholder.
 | V3 | `crossplane-azuread-v3-namespaces` | Invitations and groups in `identity-people`, applications, principals, passwords, role assignments and permission grants in `identity-apps`, access policies in `identity-ca` |
 | V4 | `crossplane-azuread-v4-invitations` | Guest only; no `message.additionalRecipients`; `forProvider`/`initProvider` immutable |
 | V5 | `crossplane-azuread-v5-providerconfig` | Identity namespaces only; `source: OIDCTokenFile` naming this namespace's own assertion file; `tenantID`/`clientID` matching `identity-guard-params`; no spec field outside an allowlist (so no `msiEndpoint`, `environment`, `secretRef`, `env`, `fs`); metadata-only updates are not re-checked |
-| V6 | `crossplane-azuread-v6-applications` | No `password` block inside an `Application` |
+| V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; no `password` block |
 | V7 | `crossplane-azuread-v7-conditional-access` | Observe-only unless `identity-ca` is labelled `identity.homelab0.org/ca-write=enabled`; then break-glass exclusion, report-only on create, review annotation to enforce |
 | V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; Observe-only list |
-| V9 | `crossplane-azuread-v9-principals` | No `useExisting`; a `Principal` names an `Application` by reference, not a client ID |
+| V9 | `crossplane-azuread-v9-principals` | No `useExisting`; names an `Application` by reference, not a client ID; assignment required; the provider is the only owner |
 | V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
 | V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only on Microsoft Graph (`graph-principal-id`), only for a `Principal` in `identity-apps`, by reference |
 | V12 | `crossplane-azuread-v12-passwords` | 90 days at most, only for an `Application` in `identity-apps`, by reference; names the Secret for its value |
 | V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret; never deletes a field |
+| V14 | `crossplane-azuread-v14-composed-deletes` | An app object with a controller owner is only deleted by Crossplane, the garbage collector or the namespace controller |
+| V15 | `crossplane-azuread-v15-app-status` | Only the provider writes the status of an app object |
 
-V5, V7, V8, V10 and V11 read `identity-system/identity-guard-params` and deny everything
+V5 to V11 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
 
 ## Fixture to policy map
@@ -85,12 +87,16 @@ requests are skipped by design.
 
 1. Install Crossplane and the provider from `kubernetes/apps/crossplane-system`
    (rendered with `kustomize build` and the HelmRelease values), and wait until
-   the eight managed resource CRDs are served. Install the External Secrets
-   CRDs as well. Then create the namespaces and the
-   params ConfigMap. The namespaces matter: without them the API server rejects
-   a fixture before admission policy runs, which would look like a pass.
+   the eight managed resource CRDs are served. The CRDs alone will do for every
+   step except 6, which says nothing without a running provider. Install the
+   External Secrets CRDs as well. Apply the policies by themselves, because the
+   kustomization in `crossplane-system` only holds a namespace and Flux objects.
+   Then create the namespaces and the params ConfigMap. The namespaces matter:
+   without them the API server rejects a fixture before admission policy runs,
+   which would look like a pass.
 
    ```bash
+   kubectl apply -k ../../kubernetes/apps/crossplane-system/guards/app
    for ns in identity-system identity-people identity-apps identity-ca; do
      kubectl create namespace "$ns"
    done
@@ -114,6 +120,7 @@ requests are skipped by design.
      observe-only-external-names: /groups/placeholder-admin-group-01
      breakglass-group-id: placeholder-breakglass-group
      graph-principal-id: placeholder-graph-principal
+     owner-principal-id: placeholder-owner-principal
    EOF
    ```
 
@@ -144,6 +151,7 @@ requests are skipped by design.
    as_crossplane="--as=system:serviceaccount:crossplane-system:crossplane --as-group=system:masters"
    as_provider="--as=system:serviceaccount:crossplane-system:provider-azuread --as-group=system:masters"
    as_gc="--as=system:serviceaccount:kube-system:generic-garbage-collector --as-group=system:masters"
+   as_migrator="--as=system:serviceaccount:kube-system:storage-version-migrator-controller --as-group=system:masters"
 
    kubectl auth can-i create passwords.applications.azuread.m.upbound.io -n identity-apps \
      --as=system:serviceaccount:crossplane-system:crossplane                            # no, until a Composition needs it
@@ -155,7 +163,8 @@ requests are skipped by design.
 
    Then what happens after creation. The provider records the Entra ID, resolves
    the reference, and leaves an empty `initProvider` behind. Crossplane may still
-   change the object afterwards, but nobody can point it at another app.
+   change the object afterwards, but nobody can put in an ID by hand. The name in
+   a reference can change; it only ever leads to another app managed here.
 
    ```bash
    kubectl apply --server-side $as_crossplane -f composed.yaml
@@ -190,12 +199,31 @@ requests are skipped by design.
    try $password composed-password $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":"other"}}}'      # V8
    try $password composed-password $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":null}}}'         # V8
 
-   # Only the garbage collector may touch a composed object's metadata.
+   # Only two Kubernetes controllers may touch a composed object's metadata: the
+   # garbage collector and the storage version migrator.
    try $password composed-password $as_gc -p '{"metadata":{"ownerReferences":null,"labels":{"placeholder":"label"}}}'  # admitted
+   try $password composed-password $as_migrator -p '{"metadata":{"labels":{"placeholder":"label"}}}'                   # admitted
    try $password composed-password $as_gc -p '{"spec":{"managementPolicies":["Observe","Create"]}}'                    # V8
+   try $password composed-password $as_migrator -p '{"spec":{"managementPolicies":["Observe","Create"]}}'              # V8
    try $password composed-password -p '{"metadata":{"labels":{"placeholder":"label"}}}'                                # V8
 
-   kubectl delete -f composed.yaml
+   # Only the provider writes status.
+   try $principal composed-principal --subresource=status -p '{"status":{"atProvider":{"objectId":"placeholder-id-99"}}}'                # V15
+   try $principal composed-principal --subresource=status $as_provider -p '{"status":{"atProvider":{"objectId":"placeholder-id-02"}}}'   # admitted
+
+   # Crossplane sets a controller owner on everything it composes. From then on
+   # nobody else can delete the object.
+   kubectl create configmap placeholder-owner -n identity-apps
+   uid=$(kubectl get configmap placeholder-owner -n identity-apps -o jsonpath='{.metadata.uid}')
+   kubectl patch $password composed-password -n identity-apps --type merge $as_crossplane \
+     -p "{\"metadata\":{\"ownerReferences\":[{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"name\":\"placeholder-owner\",\"uid\":\"$uid\",\"controller\":true}]}}"
+   kubectl delete $password composed-password -n identity-apps --dry-run=server                  # denied by V14
+   kubectl delete $password --all -n identity-apps --dry-run=server                              # denied by V14
+   kubectl delete $password composed-password -n identity-apps --dry-run=server $as_crossplane   # allowed
+   kubectl delete configmap placeholder-owner -n identity-apps
+   kubectl wait --for=delete $password/composed-password -n identity-apps --timeout=30s          # the garbage collector may
+
+   kubectl delete -f composed.yaml --ignore-not-found
    ```
 
 6. Finalizers are never stranded: `kubectl delete -f admitted.yaml` must
@@ -251,9 +279,9 @@ requests are skipped by design.
 
 8. Fail-closed: `kubectl -n identity-system delete configmap
    identity-guard-params`, then `kubectl apply --dry-run=server -f
-   admitted.yaml`. Every managed resource must now be denied by V8, and the
-   AccessPolicy by V7 as well. The ProviderConfig is now denied by V5 too. The
-   same goes for the managed resources in `composed.yaml` applied as Crossplane;
-   for the RoleAssignment the message may name V10 instead, for the
-   PermissionGrant V11. The PushSecret stays admitted, because V13 reads no
-   settings.
+   admitted.yaml`. Every ProviderConfig must now be denied by V5 and every
+   managed resource by V8. The same goes for the managed resources in
+   `composed.yaml` applied as Crossplane. The API server only names the first
+   policy that denies, so the message may also name V6, V7, V9, V10 or V11,
+   whichever covers that kind. The PushSecret stays admitted, because V13 reads
+   no settings.

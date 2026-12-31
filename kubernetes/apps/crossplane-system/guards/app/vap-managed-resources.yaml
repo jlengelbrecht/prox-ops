@@ -194,9 +194,11 @@ spec:
 #   observe-only-external-names   external names whose MR must be Observe-only
 #                                 (admin-type groups, at least)
 #
-# Never list Microsoft Graph, or any other Microsoft service principal, under
-# external-names.principals: a RoleAssignment can target every principal in
-# identity-apps (V10).
+# An app on external-names.applications or external-names.principals can be given
+# a client secret, access for a group and a scope approval, also when it is on
+# the Observe-only list: a policy cannot see the object a reference points at. So
+# never list Microsoft Graph, any other Microsoft service principal, or the
+# provider's own apps.
 #
 # A created object keeps passing after the provider records its new external
 # name, as long as that annotation never changes or disappears afterwards.
@@ -289,16 +291,20 @@ spec:
         ('create-names.' + variables.kind) in variables.data
         ? variables.data['create-names.' + variables.kind].split(',').map(s, s.trim()).filter(s, s != '')
         : []
-    # True for an app kind written by Crossplane itself. The garbage collector
-    # may make a metadata-only change, to drop an owner reference. Nobody else
-    # may: with an unchanged copy of the object in Git, Flux would count it as
-    # its own and delete it once the copy is gone.
+    # True for an app kind written by Crossplane itself. Two Kubernetes
+    # controllers may update such an object without changing its spec: the
+    # garbage collector, to drop an owner reference, and the storage version
+    # migrator, to store it in a new API version. Nobody else may: with an
+    # unchanged copy of the object in Git, Flux would count it as its own (see
+    # V14 for deletes).
     - name: composedAppKind
       expression: >-
         variables.kind in ['applications', 'principals', 'passwords',
         'roleassignments', 'permissiongrants'] &&
         (request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane' ||
-        (request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector' &&
+        (request.userInfo.username in [
+        'system:serviceaccount:kube-system:generic-garbage-collector',
+        'system:serviceaccount:kube-system:storage-version-migrator-controller'] &&
         request.operation == 'UPDATE' && object.spec == oldObject.spec))
     - name: observeOnlyNames
       expression: >-

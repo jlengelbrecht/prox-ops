@@ -5,8 +5,8 @@
 # every legacy cluster-scoped kind) stays inactive and cannot be created at all.
 #
 # The last three build a complete sign-in app: a client secret, access for a
-# group, and approval of the sign-in scopes. The guards V9 to V13
-# (../../guards/app/vap-app-rules.yaml) hold each of them to exactly that.
+# group, and approval of the sign-in scopes. The guards in
+# ../../guards/app/vap-app-rules.yaml hold each of them to exactly that.
 # Chart side: provider.defaultActivations is [] in ../../crossplane.
 apiVersion: apiextensions.crossplane.io/v1alpha1
 kind: ManagedResourceActivationPolicy

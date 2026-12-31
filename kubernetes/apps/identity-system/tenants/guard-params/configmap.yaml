@@ -4,8 +4,11 @@
 # V8 denies every managed resource, except new app objects that Crossplane
 # itself composes. That is intended: nothing is imported yet.
 #
-# Two more settings come with the first app; until then V10 and V11 deny every
-# role assignment and permission grant:
+# Three more settings come with the first app. Until then V6, V9, V10 and V11
+# deny every app, role assignment and permission grant that is more than
+# Observe-only:
+#   owner-principal-id     object ID of the service principal the provider signs
+#                          in as in identity-apps, without a path in front
 #   external-names.groups  the groups that may get access to an app, each as
 #                          /groups/<object ID>
 #   graph-principal-id     object ID of Microsoft Graph's service principal in
