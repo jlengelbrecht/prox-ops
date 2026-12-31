@@ -88,6 +88,15 @@ spec:
                 value:
                   requests: {cpu: 25m, memory: 64Mi}
                   limits: {memory: 256Mi}
+          # Ask DNS again after 1 second. The default is 5, but the readiness check
+          # gives up after 2 and a real call after 5, so one lost reply fails it.
+          - target:
+              kind: Deployment
+              name: oa-approval-protected-gate
+            patch: |
+              - op: add
+                path: /spec/template/spec/dnsConfig
+                value: {options: [{name: timeout, value: "1"}, {name: attempts, value: "3"}]}
           # The credential Gate uses the TLS listener on 8443, so drop the
           # chart's rule for plaintext 8081. The tests stop the upgrade if a new
           # chart version moves these rules.

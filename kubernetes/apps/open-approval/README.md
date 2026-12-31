@@ -76,6 +76,7 @@ People sign in to the inbox through the Entra app registration `open-approval`, 
 
 ## Operate
 
+- The protected Gate needs `dnsConfig` with `timeout: 1`. It looks up the service for every call, and by default waits 5 seconds before it repeats a lost DNS query. That is longer than its readiness check and as long as a real call, so one lost reply fails both.
 - Three VolumeSnapshots of the primary are kept as a way back: `approval-db-pre-oidc-roles` (before migration 16), `approval-db-pre-0-3` (before migrations 17 to 21, restored and migrated on a copy before the upgrade) and `approval-db-pre-entra` (before the move from Authentik to Entra). Their manifests were removed with prune protection. Keep them until the upgrade is accepted and durable backups are proven. Restore only into an isolated environment and invalidate restored sessions before serving traffic. A restore loses every decision, spent grant and revocation made since.
 - v0.2.0 still runs on the v0.3.0 schema, so Helm can roll back until the first protected Policy registration. After that, only roll forward. See the [upgrade guide](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/upgrade-recovery.md).
 
