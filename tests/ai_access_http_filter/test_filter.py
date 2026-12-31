@@ -196,6 +196,21 @@ class FilterContract(unittest.TestCase):
                 }}],
                 'toPorts': [{'ports': [{'port': '3000', 'protocol': 'TCP'}]}],
             },
+            # kagent's agents leave through one gateway. kagent looks up their tools.
+            {
+                'fromEndpoints': [
+                    {'matchLabels': {
+                        'io.kubernetes.pod.namespace': 'ate-system',
+                        'app': 'atenet-egress',
+                    }},
+                    {'matchLabels': {
+                        'io.kubernetes.pod.namespace': 'kagent',
+                        'app.kubernetes.io/name': 'kagent',
+                        'app.kubernetes.io/component': 'controller',
+                    }},
+                ],
+                'toPorts': [{'ports': [{'port': '3000', 'protocol': 'TCP'}]}],
+            },
             {
                 'fromEndpoints': [{'matchLabels': {
                     'io.kubernetes.pod.namespace': 'mcp',
