@@ -4,3 +4,9 @@ kind: Kustomization
 resources:
   - job.yaml
   - networkpolicy.yaml
+configMapGenerator:
+  - name: open-approval-entra-check
+    files:
+      - rehearse.sh
+generatorOptions:
+  disableNameSuffixHash: true
