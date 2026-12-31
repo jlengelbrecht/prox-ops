@@ -6,6 +6,7 @@ resources:
   - operator-externalsecret.yaml
   - entra.yaml
   - entra-snapshot.yaml
+  - entra-recovery-job.yaml
   - networkpolicy.yaml
   - cluster.yaml
   - tls.yaml

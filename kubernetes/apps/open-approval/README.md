@@ -33,47 +33,48 @@ A second Gate, `oa-approval-protected-gate`, runs next to the pilot's credential
 
 ## Verify and enroll
 
-1. Check the Authentik worker and the `open-approval-infra` and `open-approval` Flux Kustomizations. The migration hook must succeed before the service becomes ready. Verify the HTTPRoute is accepted and resolves the inbox Service.
-2. Sign in at <https://approval.homelab0.org/> with the enrolled human Authentik administrator. Use a fresh sign-in to pick up the Authentik display name. Expect the homelab inbox. The enrolled operator should see both Admin and Reviewer and have access to the Policy page. Group membership alone cannot authorize an action.
+1. Check the `open-approval-infra` and `open-approval` Flux Kustomizations. The migration hook must succeed before the service becomes ready. Verify the HTTPRoute is accepted and resolves the inbox Service.
+2. Sign in at <https://approval.homelab0.org/> with the enrolled person's Entra account. Expect the homelab inbox. The enrolled operator should see both Admin and Reviewer and have access to the Policy page. Group membership alone cannot authorize an action.
 3. For additional people, verify the issuer and subject shown on the non-member page privately. Never post a subject, cookie or callback code. Edit the `homelab.yaml` field of the 1Password item `open-approval-policy`, preserving existing bindings. The cluster picks it up within about 5 minutes. Give each Person a permanent handle. Follow the [operator guide](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/deployment.md#enroll-people-and-register-runtimes) for membership and identity recovery. Verify each new membership with a fresh sign-in.
-4. Before moving production approval traffic, establish tested off-cluster database backups, enroll each human separately, revise the Authentik access policy for the intended audience, and verify one credential per Runtime against independent inbox sessions. Register a new Integration and isolate its provider before routing any calls. Advance the Runtime revision when changing bindings. Never enable a fallback to an existing shared credential.
+4. Before moving production approval traffic, establish tested off-cluster database backups, enroll each human separately, review who is assigned to the Entra app, and verify one credential per Runtime against independent inbox sessions. Register a new Integration and isolate its provider before routing any calls. Advance the Runtime revision when changing bindings. Never enable a fallback to an existing shared credential.
 
-## Manage roles in Authentik
+## Manage roles in Entra
 
-The Tenant uses `role_source: oidc`. In Authentik under **Directory → Groups**, add or remove the enrolled human directly in the appropriate groups.
+The Tenant uses `role_source: oidc`. Group membership is managed in the homelab-identity repo.
 
-| Group | ID token role | Access |
+| Entra group | App role | Access |
 | --- | --- | --- |
 | `open-approval-admins` | `OpenApproval.Admin` | Tenant oversight and the Policy page |
 | `open-approval-reviewers` | `OpenApproval.Reviewer` | Decisions allowed by the request's action rules |
 
-Assign both for an operator who needs both. Membership in `authentik Admins` allows sign-in but supplies neither application role. The issuer and subject determine which Person signs in. A display name change preserves the binding, audit trail and Runtime ownership.
+Assign both for an operator who needs both. The issuer and subject determine which Person signs in. A display name change preserves the binding, audit trail and Runtime ownership.
 
 Use a fresh sign-in after changing group membership. Verify the expected roles and Policy access. Removing a group alone leaves existing role sessions active for up to 15 minutes after token issuance.
 
 ### Urgent removal of a person's access
 
-1. Remove the relevant Authentik memberships. If you cannot wait for session expiry, restrict inbox access while the change propagates. Keep operator access to GitOps and verify a second enrolled administrator if continued inbox administration is needed.
+1. Remove the person from the Entra groups. If you cannot wait for session expiry, restrict inbox access while the change propagates. Keep operator access to GitOps and verify a second enrolled administrator if continued inbox administration is needed.
 2. For an urgent removal without a sign-in replacement, suspend access by temporarily removing the Person from the Tenant Policy in 1Password. It takes about 5 minutes to reach the cluster. Remove references to the handle and [update any affected Runtime registrations](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/runtime-registration.md#change-a-registration) together. Check that Open Approval accepted the edit. [Membership removal](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/identity-recovery.md) ends the Person's sessions and unlinks their channel accounts. Confirm the old session fails. To restore access after the group change propagates, re-enroll only the same Person under the original handle and binding. Verify a fresh login and relink accounts as needed.
 3. If the sign-in itself requires replacement, follow [Replace a sign-in](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/identity-recovery.md#replace-a-sign-in) instead of removing membership. The operator's `identity suspend` step blocks the Person's current sessions and channel decisions across replicas immediately on commit. Completing the recovery deletes the sessions. Suspension requires a verified replacement and a recovery operation. A Policy revert cannot lift it.
 
 ### Role mapping failure
 
-Repair the Authentik mapping with OIDC roles enabled. The previous sign-in-only Policy predates the pilot and cannot restore access. Reverting it would also roll back the Runtime revision. Any role-source migration needs a separate review of every action rule, including explicit self-review.
+Repair the Entra app role assignment with OIDC roles enabled. The previous sign-in-only Policy predates the pilot and cannot restore access. Reverting it would also roll back the Runtime revision. Any role-source migration needs a separate review of every action rule, including explicit self-review.
 
-## Moving sign-in to Entra
+## Entra sign-in
 
-Sign-in still goes through Authentik. The switch to Entra is a separate change. In place for it:
+People sign in to the inbox through the Entra app registration `open-approval`, managed in the homelab-identity repo.
 
-- `open-approval-entra` holds the issuer, client ID, client secret and the operator's new subject. They come from 1Password, where `scripts/open-approval-setup.sh` in the homelab-identity repo puts them. The client secret lasts one year. Rotate it with that script before `secretExpires`, or sign-in stops.
+- `open-approval-entra` holds the issuer, client ID, client secret and database URL for the service. The Entra values come from 1Password, where `scripts/open-approval-setup.sh` in the homelab-identity repo puts them. **The client secret lasts one year.** Rotate it with that script before `secretExpires`, or sign-in stops. The service restarts by itself when the Secret changes.
+- `open-approval-policy-entra` is the Policy from 1Password with the Entra subject filled in. Removing the person in 1Password still gets through. **With more than one person, no Policy change gets through.** Before adding a second one, put the Entra subjects in the 1Password item and use that Policy directly.
+- Never recreate the app registration. That changes everyone's subject.
+- The service needs `dnsConfig` with `ndots: 1`. Without it, CoreDNS `autopath` answers a search-path name first. The Cilium rule for `login.microsoftonline.com` then often doesn't match, and sign-in times out.
+- Sessions last about 10 minutes, not 15, because Entra backdates its tokens by 5 minutes.
 - `jlengelbrecht` is a database login with the owner role, for identity recovery only. Its password is generated in the cluster. The audit trail records its name. Never give it to the service.
-- `open-approval-policy-entra` is the current Policy with the Entra subject filled in. `open-approval-entra-recovery` says which sign-in replaces which. Both follow the 1Password items, so nobody has to copy IDs by hand.
-- `infra/entra-recovery.sh` moves the person to the new sign-in. The switch runs this same script on the live database.
-- `open-approval-entra-check` logs `PASS` or `FAIL` from inside the cluster: `kubectl -n open-approval logs job/open-approval-entra-check --all-containers`. `sign-in` checks Entra itself. `rehearsal` copies the live database into the pod's memory, runs the recovery on the copy and starts the service on it with the new Policy. It only reads the live database. The check runs again about every hour, and within about 35 minutes of a failure. Remove it with the switch.
-- The VolumeSnapshot `approval-db-pre-entra` is the way back if the recovery itself goes wrong. It copies the volume of `approval-db-1`, so that has to be the primary when this merges: `kubectl -n open-approval get cluster approval-db`. Before the switch, check that the snapshot is `READYTOUSE`. Restoring it loses every decision and revocation made since, so switch soon after, or take a new one.
-- **The service needs `dnsConfig` with `ndots: 1` at the switch, like the check.** Without it, CoreDNS `autopath` answers a search-path name first. The Cilium rule for `login.microsoftonline.com` then often doesn't match, and sign-in times out.
 
-After the switch the old Authentik sign-in can't be reused, even by reverting. Going back needs a new Authentik subject and another recovery, or a database restore.
+The switch itself is the Job `open-approval-entra-recovery` in `infra/`. It ran `infra/entra-recovery.sh` before the service changed over: `kubectl -n open-approval logs job/open-approval-entra-recovery`. If it fails, the service keeps running as before, but the person may already be locked out. Fix the cause. The Job retries by itself and continues where it stopped, within about 10 minutes. Don't delete it while it runs, or Flux waits 15 minutes for it.
+
+**Reverting doesn't bring Authentik back.** The old sign-in can't be reused. Going back needs a new Authentik subject and another recovery, or a restore of the snapshot `approval-db-pre-entra`.
 
 ## Operate
 
@@ -81,5 +82,5 @@ After the switch the old Authentik sign-in can't be reused, even by reverting. G
 - v0.2.0 still runs on the v0.3.0 schema, so Helm can roll back until the first protected Policy registration. After that, only roll forward. See the [upgrade guide](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/upgrade-recovery.md).
 
 - Check [release evidence](https://github.com/homelab-0/open-approval/actions/runs/52613741273) and verify the chart and image as a pair. Update both digest pins together. Render the new version with the Flux post-render patches. The Job and service must still mount only the public database CA, use verified TLS and have the network policy labels. Only the Job receives the owner URL.
-- Each Secret in `infra/externalsecret.yaml` is read from the 1Password item of the same name. Changes there reach the cluster within an hour. Keep the OIDC client secret the same in `authentik-open-approval` and `open-approval-service`. Rotate the service login together with the service URL and the owner login together with the migration URL. Restart the service through GitOps after changing credentials. Policy is hot-reloaded.
+- Each Secret in `infra/externalsecret.yaml` is read from the 1Password item of the same name. Changes there reach the cluster within an hour. Rotate the service login together with the service URL and the owner login together with the migration URL. The service restarts by itself when `open-approval-entra` changes. Policy is hot-reloaded.
 - To withdraw the inbox, remove the HTTPRoute and HelmRelease through GitOps and retain the infrastructure and credentials. The database and namespace have prune protection. Replication and retained volumes do not provide point-in-time recovery. Follow the [upgrade and recovery procedure](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/deployment.md#upgrade-or-recover-an-installation) before changing schema versions.

@@ -13,14 +13,12 @@ spec:
     image:
       digest: sha256:08f38b51b9c408740de24b5c48ada6f209f52942141da1b570a23ea059660f7a
     publicUrl: https://approval.homelab0.org
-    oidc:
-      issuer: https://authentik.homelab0.org/application/o/open-approval/
-      clientId: open-approval
-    existingSecret: open-approval-service
+    # The Entra issuer, client ID and client secret, plus the database URL.
+    existingSecret: open-approval-entra
     migration:
       existingSecret: open-approval-owner
     policy:
-      existingSecret: open-approval-policy
+      existingSecret: open-approval-policy-entra
     gate:
       enabled: true
       existingSecret: open-approval-gate
@@ -43,6 +41,9 @@ spec:
             homelab0.org/open-approval: client
       existingSecret: ""
       servers: []
+  valuesFrom:
+    - {kind: Secret, name: open-approval-entra, valuesKey: issuer, targetPath: oidc.issuer}
+    - {kind: Secret, name: open-approval-entra, valuesKey: client-id, targetPath: oidc.clientId}
   # The pre-install/upgrade hook and service both verify the CNPG server.
   # Project only ca.crt from the CA Secret, never its signing key.
   postRenderStrategy: combined
@@ -155,7 +156,13 @@ spec:
                 path: /metadata/annotations
                 value:
                   configmap.reloader.stakater.com/reload: approval-tls
-                  secret.reloader.stakater.com/reload: "oa-approval-api-tls"
+                  secret.reloader.stakater.com/reload: "oa-approval-api-tls,open-approval-entra"
+              # Look up the exact name first. Otherwise CoreDNS autopath answers
+              # login.microsoftonline.com.<search domain>, Cilium files the address
+              # under that name, and its rule for Entra drops the connection.
+              - op: add
+                path: /spec/template/spec/dnsConfig
+                value: {options: [{name: ndots, value: "1"}]}
               - op: add
                 path: /spec/template/spec/volumes/-
                 value:
