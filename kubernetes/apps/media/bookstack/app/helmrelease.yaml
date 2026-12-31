@@ -2,7 +2,7 @@
 # BookStack - Documentation/Wiki platform
 # Using gabe565 community Helm chart (actively maintained)
 # Phase 2: Authentik OIDC with role-based access groups
-# Groups: bookstack-plex-media-users, bookstack-uid-full-access, bookstack-extended-users
+# Groups: bookstack-uid-full-access, bookstack-extended-users
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:

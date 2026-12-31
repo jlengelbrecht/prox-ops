@@ -40,13 +40,13 @@ data:
         attrs:
           name: bookstack-extended-users
           attributes: {}
+      # Retired with the Plex sign-in. Tombstone, because authentik never prunes
+      # an object whose entry vanishes.
       - model: authentik_core.group
         id: group-bookstack-plex-media-users
+        state: absent
         identifiers:
           name: bookstack-plex-media-users
-        attrs:
-          name: bookstack-plex-media-users
-          attributes: {}
       # OpenWebUI Groups
       - model: authentik_core.group
         id: group-openwebui-admins
@@ -91,25 +91,17 @@ data:
         attrs:
           name: BookStack Groups
           scope_name: groups
-          description: "Returns BookStack access groups based on user authentication source"
+          description: "Returns BookStack access groups based on the type of account"
           expression: |
-            # BookStack Groups - assigns groups based on authentication source
+            # BookStack Groups - assigns groups based on the type of account
             groups = []
-
-            # Get user's linked source slugs
-            source_slugs = []
-            try:
-                for conn in user.usersourceconnection_set.all():
-                    source_slugs.append(conn.source.slug)
-            except Exception:
-                pass
 
             # Admins get full access
             if user.is_superuser:
                 groups.append("bookstack-uid-full-access")
-            # Plex users get media-only access (slug: media-server-access)
-            elif "media-server-access" in source_slugs:
-                groups.append("bookstack-plex-media-users")
+            # Accounts left over from the retired Plex sign-in get no access
+            elif user.path == "goauthentik.io/sources/media-server-access":
+                pass
             # Direct Authentik login users get extended access
             else:
                 groups.append("bookstack-extended-users")
@@ -400,7 +392,8 @@ data:
           refresh_token_validity: days=30
           intercept_header_auth: true
           internal_host_ssl_validation: true
-      # Wizarr - Forward Auth (with skip paths for public invite links)
+      # Wizarr - Forward Auth. The skip paths are the public invite pages.
+      # /setup stays out of them because it holds admin pages.
       - model: authentik_providers_proxy.proxyprovider
         id: proxy-wizarr
         identifiers:
@@ -425,7 +418,6 @@ data:
             ^/join($|/.*)
             ^/j($|/.*)
             ^/static($|/.*)
-            ^/setup($|/.*)
             ^/wizard($|/.*)
             ^/image-proxy($|/.*)
             ^/cinema-posters($|/.*)
@@ -739,6 +731,16 @@ data:
           group: Media
           policy_engine_mode: all
           provider: !Find [authentik_providers_proxy.proxyprovider, [name, "Wizarr"]]
+      # Wizarr: owner/admin-only, because it has no login or roles of its own
+      # here (DISABLE_BUILTIN_AUTH). Invite links use the provider's skip paths.
+      - model: authentik_policies.policybinding
+        id: binding-wizarr-admins
+        identifiers:
+          target: !Find [authentik_core.application, [slug, wizarr]]
+          order: 0
+        attrs:
+          group: !Find [authentik_core.group, [name, "authentik Admins"]]
+          enabled: true
       - model: authentik_core.application
         id: app-glycemicgpt
         identifiers:
@@ -1291,7 +1293,7 @@ data:
 
   # =============================================================
   # SOURCES BLUEPRINT
-  # External authentication sources (Plex, UID)
+  # Retired external authentication sources (Plex, UID)
   # =============================================================
   sources.yaml: |
     version: 1
@@ -1303,28 +1305,14 @@ data:
       authentication_flow: !Find [authentik_flows.flow, [slug, default-source-authentication]]
       enrollment_flow: !Find [authentik_flows.flow, [slug, default-source-enrollment]]
     entries:
-      # Plex Source
+      # Sign in with Plex, retired: only Entra signs people in.
+      # Tombstones, because authentik never prunes an object whose entry vanishes.
       - model: authentik_sources_plex.plexsource
         id: source-plex
+        state: absent
         identifiers:
           slug: media-server-access
-        attrs:
-          name: Sign in with Plex
-          slug: media-server-access
-          enabled: true
-          authentication_flow: !Context authentication_flow
-          enrollment_flow: !Context enrollment_flow
-          policy_engine_mode: any
-          user_matching_mode: identifier
-          group_matching_mode: identifier
-          user_path_template: goauthentik.io/sources/%(slug)s
-          client_id: !Env AUTHENTIK_PLEX_CLIENT_ID
-          plex_token: !Env AUTHENTIK_PLEX_TOKEN
-          allow_friends: true
-          allowed_servers:
-            - !Env AUTHENTIK_PLEX_SERVER_ID
       # UniFi Identity Enterprise source, retired: Entra is the upstream IdP.
-      # Tombstone, because authentik never prunes an object whose entry vanishes.
       - model: authentik_sources_oauth.oauthsource
         id: source-uid
         state: absent
@@ -1520,8 +1508,8 @@ data:
         attrs: {negate: false, enabled: true, timeout: 30}
 
       # The local password path needs a second factor. A user with no MFA
-      # device is refused instead of skipping this stage. Entra and Plex
-      # logins use the source flows and never reach it.
+      # device is refused instead of skipping this stage. Entra logins use
+      # the source flows and never reach it.
       - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
         identifiers:
           name: default-authentication-mfa-validation
@@ -2196,9 +2184,6 @@ data:
       # on this shared webhook could rate-limit Alertmanager's alerts), and
       # property_mapping_exception
       # (a failing body mapping would raise it again on every send).
-      # Plex's source task logs a configuration_error each run while its token
-      # is invalid; it still shows in the in-app inbox. Remove the app check
-      # once that source is re-authenticated.
       # useroauthsourceconnection changes on every Entra login. Blueprints
       # don't raise model_* events, so those mean a change outside Git.
       - model: authentik_policies_expression.expressionpolicy
@@ -2211,9 +2196,8 @@ data:
             event = request.context.get("event")
             if event is None:
                 return False
-            if event.action == "configuration_error":
-                return event.app != "authentik.sources.plex.tasks"
             if event.action in (
+                "configuration_error",
                 "system_exception",
                 "system_task_exception",
                 "policy_exception",

@@ -147,22 +147,6 @@ spec:
         # =============================================================
         # SOURCE CREDENTIALS
         # =============================================================
-        # Plex Source
-        - name: AUTHENTIK_PLEX_CLIENT_ID
-          valueFrom:
-            secretKeyRef:
-              name: authentik-secret
-              key: AUTHENTIK_PLEX_CLIENT_ID
-        - name: AUTHENTIK_PLEX_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: authentik-secret
-              key: AUTHENTIK_PLEX_TOKEN
-        - name: AUTHENTIK_PLEX_SERVER_ID
-          valueFrom:
-            secretKeyRef:
-              name: authentik-secret
-              key: AUTHENTIK_PLEX_SERVER_ID
         # Microsoft Entra ID Source (tenant homelab0org)
         - name: AUTHENTIK_ENTRA_TENANT_ID
           valueFrom:
