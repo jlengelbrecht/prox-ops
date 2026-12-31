@@ -29,7 +29,7 @@ is a placeholder.
 | V9 | `crossplane-azuread-v9-principals` | No `useExisting`; a `Principal` names an `Application` by reference, not a client ID |
 | V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
 | V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only on Microsoft Graph (`graph-principal-id`), only for a `Principal` in `identity-apps`, by reference |
-| V12 | `crossplane-azuread-v12-passwords` | 90 days at most, only for an `Application` in `identity-apps`, by reference |
+| V12 | `crossplane-azuread-v12-passwords` | 90 days at most, only for an `Application` in `identity-apps`, by reference; names the Secret for its value |
 | V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret; never deletes a field |
 
 V5, V7, V8, V10 and V11 read `identity-system/identity-guard-params` and deny everything
@@ -105,13 +105,13 @@ requests are skipped by design.
      client-id.identity-people: placeholder-client-people
      client-id.identity-apps: placeholder-client-apps
      client-id.identity-ca: placeholder-client-ca
-     external-names.groups: placeholder-group-01,placeholder-admin-group-01
+     external-names.groups: /groups/placeholder-group-01,/groups/placeholder-admin-group-01
      external-names.applications: placeholder-app-01
      external-names.principals: placeholder-principal-01
      external-names.accesspolicies: placeholder-policy-01,placeholder-policy-02,placeholder-policy-03
      create-names.groups: grp-access-01,grp-access-02,grp-access-03
      create-names.invitations: guest-01,guest-02,guest-03
-     observe-only-external-names: placeholder-admin-group-01
+     observe-only-external-names: /groups/placeholder-admin-group-01
      breakglass-group-id: placeholder-breakglass-group
      graph-principal-id: placeholder-graph-principal
    EOF
@@ -136,41 +136,64 @@ requests are skipped by design.
    ```
 
 5. Composed apps. Crossplane writes these under its own ServiceAccount, so
-   impersonate it:
+   impersonate it. This tests admission only: `system:masters` lends the account
+   rights it does not have. The chart gives Crossplane none on these kinds, so
+   the change that adds a Composition must also add narrow RBAC for it.
 
    ```bash
    as_crossplane="--as=system:serviceaccount:crossplane-system:crossplane --as-group=system:masters"
    as_provider="--as=system:serviceaccount:crossplane-system:provider-azuread --as-group=system:masters"
+   as_gc="--as=system:serviceaccount:kube-system:generic-garbage-collector --as-group=system:masters"
 
+   kubectl auth can-i create passwords.applications.azuread.m.upbound.io -n identity-apps \
+     --as=system:serviceaccount:crossplane-system:crossplane                            # no, until a Composition needs it
    kubectl apply --server-side --dry-run=server $as_crossplane -f composed.yaml         # all admitted
    kubectl apply --server-side --dry-run=server $as_crossplane -f composed-denied.yaml  # all denied
    kubectl apply --server-side --dry-run=server -f composed.yaml
      # every managed resource denied by V8; only the PushSecret is admitted
+   ```
 
-   # After the provider has recorded an ID and resolved a reference, Crossplane
-   # may still update the object, but nobody can point it at another app.
+   Then what happens after creation. The provider records the Entra ID, resolves
+   the reference, and leaves an empty `initProvider` behind. Crossplane may still
+   change the object afterwards, but nobody can point it at another app.
+
+   ```bash
    kubectl apply --server-side $as_crossplane -f composed.yaml
-   kubectl patch password.applications.azuread.m.upbound.io composed-password -n identity-apps \
-     --type merge $as_provider \
-     -p '{"metadata":{"annotations":{"crossplane.io/external-name":"placeholder-key-01"}},"spec":{"forProvider":{"applicationId":"/applications/placeholder-app-02"}}}'
+   recorded() { kubectl patch "$1" "$2" -n identity-apps --type merge $as_provider \
+     -p "{\"metadata\":{\"annotations\":{\"crossplane.io/external-name\":\"placeholder-id-01\"}},\"spec\":{\"initProvider\":{},\"forProvider\":{\"$3\":\"placeholder-id-02\"}}}"; }
+   principal=principal.serviceprincipals.azuread.m.upbound.io
+   assignment=roleassignment.app.azuread.m.upbound.io
+   grant=permissiongrant.serviceprincipaldelegated.azuread.m.upbound.io
+   password=password.applications.azuread.m.upbound.io
+   recorded $principal composed-principal clientId
+   recorded $assignment composed-assignment resourceObjectId
+   recorded $grant composed-grant servicePrincipalObjectId
+   recorded $password composed-password applicationId
 
-   patch() { kubectl patch password.applications.azuread.m.upbound.io composed-password -n identity-apps \
-     --type merge --dry-run=server "$@"; }
-   patch $as_crossplane -p '{"spec":{"forProvider":{"endDateRelative":"720h"}}}'                              # admitted
-   patch $as_crossplane -p '{"spec":{"forProvider":{"applicationId":"/applications/placeholder-app-99"}}}'   # denied by V12
-   patch $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":"placeholder-key-99"}}}' # denied by V8
-   patch $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":null}}}'               # denied by V8
-   patch -p '{"spec":{"forProvider":{"endDateRelative":"720h"}}}'   # denied by V8: not Crossplane
-   patch -p '{"metadata":{"labels":{"placeholder":"label"}}}'       # admitted: spec and external name unchanged
+   try() { kubectl patch "$1" "$2" -n identity-apps --type merge --dry-run=server "${@:3}"; }
 
-   # The same for a Principal: once the provider has recorded its ID, the client
-   # ID may stay but not change.
-   kubectl patch principal.serviceprincipals.azuread.m.upbound.io composed-principal -n identity-apps \
-     --type merge $as_provider \
-     -p '{"metadata":{"annotations":{"crossplane.io/external-name":"placeholder-principal-02"}},"spec":{"forProvider":{"clientId":"placeholder-client-02"}}}'
-   kubectl patch principal.serviceprincipals.azuread.m.upbound.io composed-principal -n identity-apps \
-     --type merge --dry-run=server $as_crossplane \
-     -p '{"spec":{"forProvider":{"clientId":"placeholder-client-99"}}}'   # denied by V9
+   # Admitted: Crossplane re-applies, changes something, or stops updating.
+   kubectl apply --server-side --dry-run=server $as_crossplane -f composed.yaml
+   try $grant composed-grant $as_crossplane -p '{"spec":{"forProvider":{"claimValues":["openid"]}}}'
+   for o in "$principal composed-principal" "$assignment composed-assignment" \
+            "$grant composed-grant" "$password composed-password"; do
+     try $o $as_crossplane -p '{"spec":{"managementPolicies":["Observe","Create"]}}'
+   done
+
+   # Denied by the policy named here.
+   try $principal composed-principal $as_crossplane -p '{"spec":{"forProvider":{"clientId":"placeholder-id-99"}}}'               # V9
+   try $assignment composed-assignment $as_crossplane -p '{"spec":{"forProvider":{"resourceObjectId":"placeholder-id-99"}}}'     # V10
+   try $grant composed-grant $as_crossplane -p '{"spec":{"forProvider":{"servicePrincipalObjectId":"placeholder-id-99"}}}'       # V11
+   try $grant composed-grant $as_crossplane -p '{"spec":{"initProvider":{"claimValues":["User.Read"]}}}'                         # V11
+   try $password composed-password $as_crossplane -p '{"spec":{"forProvider":{"applicationId":"placeholder-id-99"}}}'            # V12
+   try $password composed-password $as_crossplane -p '{"spec":{"writeConnectionSecretToRef":null}}'                              # V12
+   try $password composed-password $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":"other"}}}'      # V8
+   try $password composed-password $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":null}}}'         # V8
+
+   # Only the garbage collector may touch a composed object's metadata.
+   try $password composed-password $as_gc -p '{"metadata":{"ownerReferences":null,"labels":{"placeholder":"label"}}}'  # admitted
+   try $password composed-password $as_gc -p '{"spec":{"managementPolicies":["Observe","Create"]}}'                    # V8
+   try $password composed-password -p '{"metadata":{"labels":{"placeholder":"label"}}}'                                # V8
 
    kubectl delete -f composed.yaml
    ```

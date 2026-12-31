@@ -289,15 +289,17 @@ spec:
         ('create-names.' + variables.kind) in variables.data
         ? variables.data['create-names.' + variables.kind].split(',').map(s, s.trim()).filter(s, s != '')
         : []
-    # True for an app kind written by Crossplane itself. Anyone else may still
-    # make a metadata-only change to such an object, so the garbage collector
-    # can drop an owner reference.
+    # True for an app kind written by Crossplane itself. The garbage collector
+    # may make a metadata-only change, to drop an owner reference. Nobody else
+    # may: with an unchanged copy of the object in Git, Flux would count it as
+    # its own and delete it once the copy is gone.
     - name: composedAppKind
       expression: >-
         variables.kind in ['applications', 'principals', 'passwords',
         'roleassignments', 'permissiongrants'] &&
         (request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane' ||
-        (request.operation == 'UPDATE' && object.spec == oldObject.spec))
+        (request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector' &&
+        request.operation == 'UPDATE' && object.spec == oldObject.spec))
     - name: observeOnlyNames
       expression: >-
         'observe-only-external-names' in variables.data

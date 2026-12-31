@@ -1,8 +1,15 @@
 ---
 # V8's external-names.*, create-names.* and observe-only-external-names keys
 # arrive here with the first import, one key per managed resource. Until then
-# V8 denies every managed resource, which is intended: nothing is imported
-# yet.
+# V8 denies every managed resource, except new app objects that Crossplane
+# itself composes. That is intended: nothing is imported yet.
+#
+# Two more settings come with the first app; until then V10 and V11 deny every
+# role assignment and permission grant:
+#   external-names.groups  the groups that may get access to an app, each as
+#                          /groups/<object ID>
+#   graph-principal-id     object ID of Microsoft Graph's service principal in
+#                          this tenant, without a path in front
 #
 # Prune is disabled: removing this ConfigMap closes V5, V7 and V8 - safe, but
 # it stops every identity write cluster-wide until it comes back.

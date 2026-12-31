@@ -9,8 +9,9 @@
 # Every referenced kind lives in identity-apps only (V3), so a reference can only
 # reach an app that is managed here.
 #
-# initProvider is refused on the new kinds: its values are used at creation too,
-# and would need every check twice.
+# initProvider must be empty on the new kinds: its values are used at creation
+# too, and would need every check twice. It may be present, because the provider
+# leaves "initProvider: {}" behind whenever it updates an object.
 
 # V9: a Principal never takes over an existing service principal by itself.
 # useExisting adopts whatever service principal belongs to the client ID,
@@ -77,9 +78,10 @@ spec:
 #   because it is never on the V8 list and V9 blocks the other ways in. So this
 #   kind cannot hand out directory permissions.
 # - The one who gets access must be on external-names.groups. Admission cannot
-#   ask Entra what an object ID is; a list of group IDs keeps users and service
-#   principals out. The provider's own references for this field can only name a
-#   service principal, so they are refused.
+#   ask Entra what an object ID is; a list of groups keeps users and service
+#   principals out. The list holds external names (/groups/<object ID>), while
+#   principalObjectId is the bare object ID. The provider's own references for
+#   this field can only name a service principal, so they are refused.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -117,8 +119,8 @@ spec:
         request.operation == 'UPDATE' && has(oldObject.spec.forProvider.resourceObjectId)
         ? oldObject.spec.forProvider.resourceObjectId : ''
   validations:
-    - expression: "!has(object.spec.initProvider)"
-      message: "initProvider is not allowed on a RoleAssignment."
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on a RoleAssignment."
     - expression: >-
         has(object.spec.forProvider.resourceObjectIdRef) &&
         !has(object.spec.forProvider.resourceObjectIdSelector) &&
@@ -128,11 +130,12 @@ spec:
         identity-apps), not by a literal ID or a selector.
     - expression: >-
         has(object.spec.forProvider.principalObjectId) &&
-        object.spec.forProvider.principalObjectId in variables.groups &&
+        ('/groups/' + object.spec.forProvider.principalObjectId) in variables.groups &&
         !has(object.spec.forProvider.principalObjectIdRef) &&
         !has(object.spec.forProvider.principalObjectIdSelector)
       message: >-
-        principalObjectId must be a group listed under external-names.groups in
+        principalObjectId must be the object ID of a group listed as
+        /groups/<object ID> under external-names.groups in
         identity-system/identity-guard-params.
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -190,8 +193,8 @@ spec:
         request.operation == 'UPDATE' && has(oldObject.spec.forProvider.servicePrincipalObjectId)
         ? oldObject.spec.forProvider.servicePrincipalObjectId : ''
   validations:
-    - expression: "!has(object.spec.initProvider)"
-      message: "initProvider is not allowed on a PermissionGrant."
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on a PermissionGrant."
     - expression: >-
         has(object.spec.forProvider.claimValues) &&
         object.spec.forProvider.claimValues.size() > 0 &&
@@ -233,6 +236,9 @@ spec:
 # policy cannot read the clock, so it cannot tell how far away a date is.
 # rotateWhenChanged is refused because the provider cannot replace a secret in
 # place; a new secret is a new Password object.
+#
+# A Password that may create must name the Secret it writes to. Entra shows the
+# value once, so without that Secret it is lost, and nothing reports an error.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -262,8 +268,8 @@ spec:
         request.operation == 'UPDATE' && has(oldObject.spec.forProvider.applicationId)
         ? oldObject.spec.forProvider.applicationId : ''
   validations:
-    - expression: "!has(object.spec.initProvider)"
-      message: "initProvider is not allowed on a Password."
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on a Password."
     - expression: >-
         has(object.spec.forProvider.endDateRelative) &&
         object.spec.forProvider.endDateRelative.matches('^[1-9][0-9]{0,3}h$') &&
@@ -274,6 +280,12 @@ spec:
         !has(object.spec.forProvider.endDate) &&
         !has(object.spec.forProvider.rotateWhenChanged)
       message: "startDate, endDate and rotateWhenChanged are not allowed; use endDateRelative."
+    - expression: >-
+        (has(object.spec.managementPolicies) &&
+        !('Create' in object.spec.managementPolicies)) ||
+        (has(object.spec.writeConnectionSecretToRef) &&
+        object.spec.writeConnectionSecretToRef.name != '')
+      message: "A Password that may create must set writeConnectionSecretToRef."
     - expression: >-
         has(object.spec.forProvider.applicationIdRef) &&
         !has(object.spec.forProvider.applicationIdSelector) &&

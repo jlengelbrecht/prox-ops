@@ -147,7 +147,7 @@ metadata:
   name: v2-delete-policy
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   managementPolicies: ["Observe", "Delete"]
   providerConfigRef:
@@ -162,7 +162,7 @@ metadata:
   name: v2-late-initialize
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   managementPolicies: ["Observe", "LateInitialize"]
   providerConfigRef:
@@ -177,7 +177,7 @@ metadata:
   name: v2-defaulted-policies
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   providerConfigRef:
     kind: ProviderConfig
@@ -192,7 +192,7 @@ metadata:
   name: v2-cluster-providerconfig-ref
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   managementPolicies: ["Observe"]
   providerConfigRef:
@@ -208,7 +208,7 @@ metadata:
   name: v2-defaulted-providerconfig-ref
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   managementPolicies: ["Observe"]
   forProvider: {}
@@ -220,7 +220,7 @@ metadata:
   name: v2-connection-secret
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   managementPolicies: ["Observe"]
   providerConfigRef:
@@ -251,7 +251,7 @@ metadata:
   name: v3-wrong-namespace
   namespace: identity-apps
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   managementPolicies: ["Observe"]
   providerConfigRef:
@@ -266,7 +266,7 @@ metadata:
   name: v8-unlisted-external-name
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-99
+    crossplane.io/external-name: /groups/placeholder-group-99
 spec:
   managementPolicies: ["Observe"]
   providerConfigRef:
@@ -297,7 +297,7 @@ metadata:
   name: grp-access-03
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-99
+    crossplane.io/external-name: /groups/placeholder-group-99
 spec:
   managementPolicies: ["Create", "Update", "Observe"]
   providerConfigRef:
@@ -314,7 +314,7 @@ metadata:
   name: v8-admin-group-writable
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-admin-group-01
+    crossplane.io/external-name: /groups/placeholder-admin-group-01
 spec:
   managementPolicies: ["Observe", "Update"]
   providerConfigRef:

@@ -46,7 +46,7 @@ metadata:
   name: grp-observe-01
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
   managementPolicies: ["Observe"]
   providerConfigRef:
