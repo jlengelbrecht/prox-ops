@@ -19,6 +19,14 @@ tests:
         values: '0x1450'
       - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="radarr",schedule="50 */6 * * *"}'
         values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="media",backup="cleanuparr",schedule="10 4 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="cleanuparr",schedule="10 4 * * *"}'
+        values: '0+60x1450'
+      - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="media",backup="maintainerr",schedule="30 4 * * *"}'
+        values: '0x1450'
+      - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="maintainerr",schedule="30 4 * * *"}'
+        values: '0+60x1450'
       - series: 'kube_volsync_created_timestamp_seconds{backup_namespace="media",backup="fileflows-config",schedule="10 3 * * *"}'
         values: '0x1450'
       - series: 'kube_volsync_last_success_timestamp_seconds{backup_namespace="media",backup="fileflows-config",schedule="10 3 * * *"}'
@@ -112,7 +120,7 @@ tests:
     promql_expr_test:
       - expr: count(ALERTS{alertname="VolSyncBackupMetricsMissing",alertstate="firing"})
         eval_time: 11m
-        exp_samples: [{labels: "{}", value: 13}]
+        exp_samples: [{labels: "{}", value: 15}]
       - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace="volsync-test",alertstate="firing",pager="true"})
         eval_time: 2h
         exp_samples: [{labels: "{}", value: 1}]
@@ -130,10 +138,10 @@ tests:
         exp_samples: [{labels: "{}", value: 3}]
       - expr: count(ALERTS{alertname="VolSyncBackupOverdue",namespace=~"downloads|media",alertstate="firing"})
         eval_time: 48h
-        exp_samples: [{labels: "{}", value: 6}]
+        exp_samples: [{labels: "{}", value: 8}]
       - expr: count(ALERTS{alertname="VolSyncBackupStale",namespace=~"downloads|media",pager="true",alertstate="firing"})
         eval_time: 96h
-        exp_samples: [{labels: "{}", value: 6}]
+        exp_samples: [{labels: "{}", value: 8}]
 
   - name: an overdue source disappears, still pages, then returns with a new success
     interval: 1m
