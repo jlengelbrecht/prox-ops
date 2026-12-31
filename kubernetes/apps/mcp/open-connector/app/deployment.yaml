@@ -19,6 +19,16 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # Same-node requests timed out under HTTP ingress filtering in the
+      # placement rehearsal (#2677). Keep n8n's webhook restrictions intact.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              namespaces: [tools]
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: n8n
       dnsConfig:
         options:
           - {name: ndots, value: "1"}
