@@ -150,3 +150,79 @@ spec:
       kind: ExternalSecret
       name: fileflows-config-volsync
       namespace: media
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cleanuparr-backup
+  namespace: media
+spec:
+  targetNamespace: media
+  dependsOn:
+    - name: cleanuparr
+      namespace: media
+    - name: volsync
+      namespace: volsync-system
+    - name: cluster-secret-store
+      namespace: flux-system
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./kubernetes/apps/media/config-backup/app
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  postBuild:
+    substitute:
+      APP: cleanuparr
+      APP_NS: media
+      VOLSYNC_UID: "1000"
+      VOLSYNC_GID: "1000"
+      VOLSYNC_SCHEDULE: "10 4 * * *"
+      VOLSYNC_CACHE_CAPACITY: "5Gi"
+  prune: true
+  wait: false
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: cleanuparr-volsync
+      namespace: media
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: maintainerr-backup
+  namespace: media
+spec:
+  targetNamespace: media
+  dependsOn:
+    - name: maintainerr
+      namespace: media
+    - name: volsync
+      namespace: volsync-system
+    - name: cluster-secret-store
+      namespace: flux-system
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./kubernetes/apps/media/config-backup/app
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  postBuild:
+    substitute:
+      APP: maintainerr
+      APP_NS: media
+      VOLSYNC_UID: "1000"
+      VOLSYNC_GID: "1000"
+      VOLSYNC_SCHEDULE: "30 4 * * *"
+      VOLSYNC_CACHE_CAPACITY: "5Gi"
+  prune: true
+  wait: false
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: maintainerr-volsync
+      namespace: media

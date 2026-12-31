@@ -1,6 +1,6 @@
 # Media configuration recovery
 
-This rollout protects six Ceph configuration volumes against loss of the original
+This rollout protects eight Ceph configuration volumes against loss of the original
 claims. Merging the parent references and expected-source rules activates both
 jobs and alerts. Complete preflight before merge. The applications have no
 dependency on their backup jobs. Keep Plex library writes and deletion enabled.
@@ -13,6 +13,8 @@ dependency on their backup jobs. Keep Plex library writes and deletion enabled.
 | media | fileflows-config | 1000 | 03:10 | 5 GiB |
 | downloads | qbittorrent | 568 | 03:30 | 5 GiB |
 | downloads | sabnzbd | 568 | 03:50 | 5 GiB |
+| media | cleanuparr | 1000 | 04:10 | 5 GiB |
+| media | maintainerr | 1000 | 04:30 | 5 GiB |
 
 [VolSync Snapshot mode](https://volsync.readthedocs.io/en/stable/usage/restic/index.html)
 uses a temporary volume from a CSI snapshot. Treat the result as crash-consistent.
@@ -30,7 +32,7 @@ remains separate.
 
 1. Check each source claim against the running workload and confirm the snapshot
    class, available Ceph space, controller timezone and operator health. The
-   source claims request 180 GiB in total. Reserve 35 GiB of caches plus room
+   source claims request 182 GiB in total. Reserve 45 GiB of caches plus room
    for snapshots, staging, writes during backup and restore drills. Measure
    actual bytes and churn on the NAS. The inherited 100 GiB NFS claim size is
    nominal. Staggered starts can overlap, especially during initial copies.
@@ -43,7 +45,7 @@ remains separate.
    visible paths inside the mover. Node access, shared numeric IDs and broader
    clients of the parent export remain trust boundaries. Stop if submounts
    fail. Do not widen the export, use a privileged mover or change live ACLs.
-3. Create six independent 1Password items in Automation, each named
+3. Create eight independent 1Password items in Automation, each named
    `volsync-<namespace>-<source-claim>` with a generated `RESTIC_PASSWORD`
    field. Keep recovery access independent of the cluster. Preserve any
    previous keys until their snapshots expire. Updating a Secret alone does
@@ -54,6 +56,13 @@ remains separate.
    and a synthetic canary restore before enabling the schedule. Never fix
    permission errors by recursively changing production ownership.
 
+For the two new media sources, leave the six existing jobs, repositories and
+credentials intact. Check both new source UIDs and contents on offline clones.
+Keep the Cleanuparr configuration, users, events and SQLite sidecars together.
+Verify Maintainerr rules, settings and history. Start restored clones with
+network access denied and dummy media only. Reconcile pending cleanup and
+retention actions before connecting either service to a live client.
+
 ## Acceptance and rollback
 
 - After approved reconciliation check each ExternalSecret, the bound repository
@@ -61,7 +70,7 @@ remains separate.
   readiness alone cannot prove a backup. Verify the expected repository at
   `/mnt/repo/restic`, check Restic integrity and inspect aggregate error counts
   for unreadable files. Confirm no application restart or mount changes.
-- Check Prometheus for the six sources. Missing metrics warn after ten minutes.
+- Check Prometheus for the eight sources. Missing metrics warn after ten minutes.
   Two missed intervals warn and four page through the existing Alertmanager
   route. Test the rules offline with `tests/volsync/alerts.test.yaml`. Inspect
   freshness before the alert threshold during commissioning.

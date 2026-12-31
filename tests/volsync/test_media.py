@@ -15,6 +15,8 @@ SOURCES = {
     ("media", "plex-config"): (568, "10 */6 * * *", "10Gi"),
     ("media", "sonarr"): (568, "30 */6 * * *", "5Gi"),
     ("media", "radarr"): (568, "50 */6 * * *", "5Gi"),
+    ("media", "cleanuparr"): (1000, "10 4 * * *", "5Gi"),
+    ("media", "maintainerr"): (1000, "30 4 * * *", "5Gi"),
     ("media", "fileflows-config"): (1000, "10 3 * * *", "5Gi"),
     ("downloads", "qbittorrent"): (568, "30 3 * * *", "5Gi"),
     ("downloads", "sabnzbd"): (568, "50 3 * * *", "5Gi"),
