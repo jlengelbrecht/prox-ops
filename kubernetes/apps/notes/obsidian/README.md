@@ -15,7 +15,7 @@ The endpoint uses streamable HTTP with a per-client bearer token. It does not re
 | OpenCode | `OBSIDIAN_MCP_TOKEN_OPENCODE` | a `remote` MCP entry with the URL and an `Authorization` header |
 | Antigravity | `OBSIDIAN_MCP_TOKEN_ANTIGRAVITY` | an HTTP MCP server entry with the URL and an `Authorization` header |
 
-Each token is stored SOPS-encrypted in `app/secret-mcp.sops.yaml`. Keep a client's token in that machine's own secret store or environment. Never put it in a repository, a shell history or a chat. To rotate one token, re-encrypt only that key and let Flux reconcile. Reloader then restarts the pod so the gateway picks up the new value.
+Each token is a field of the 1Password item `obsidian-mcp-secret`. Keep a client's token in that machine's own secret store or environment. Never put it in a repository, a shell history or a chat. To rotate one token, change only that field. Within an hour the cluster picks it up and Reloader restarts the pod so the gateway picks up the new value.
 
 Client machines need neither the Obsidian app nor SSH.
 

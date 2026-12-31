@@ -4,5 +4,5 @@ kind: Kustomization
 resources:
   - ocirepository.yaml
   - helmrelease.yaml
-  - secret.sops.yaml
+  - externalsecret.yaml
   - networkpolicy.yaml

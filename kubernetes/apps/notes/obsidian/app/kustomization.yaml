@@ -9,7 +9,7 @@ resources:
   - ./securitypolicy.yaml
   - ./networkpolicy.yaml
   - ./configmap-mcp-registry.yaml
-  - ./secret-mcp.sops.yaml
+  - ./externalsecret.yaml
   - ./httproute-mcp.yaml
   - ./backendtrafficpolicy-mcp.yaml
   - ./backendtrafficpolicy-mcp-transfer.yaml
