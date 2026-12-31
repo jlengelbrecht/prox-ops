@@ -5,6 +5,13 @@ resources:
   - externalsecret.yaml
   - operator-externalsecret.yaml
   - entra.yaml
+  - entra-snapshot.yaml
   - networkpolicy.yaml
   - cluster.yaml
   - tls.yaml
+configMapGenerator:
+  - name: open-approval-entra-recovery
+    files:
+      - entra-recovery.sh
+generatorOptions:
+  disableNameSuffixHash: true

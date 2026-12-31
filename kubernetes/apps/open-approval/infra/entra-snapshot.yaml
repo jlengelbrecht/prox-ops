@@ -1,0 +1,14 @@
+---
+# One-time crash-consistent recovery point before sign-in moves to Entra. The old
+# sign-in can't be used again after that, so this is the full way back. The
+# primary stores PostgreSQL data and WAL on the same volume.
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: approval-db-pre-entra
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  volumeSnapshotClassName: ceph-block-snapshot-retain
+  source:
+    persistentVolumeClaimName: approval-db-1
