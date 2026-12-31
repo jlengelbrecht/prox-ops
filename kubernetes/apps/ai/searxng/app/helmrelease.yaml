@@ -18,13 +18,14 @@ spec:
   values:
     controllers:
       searxng:
+        replicas: 2
         strategy: RollingUpdate
         containers:
           app:
             image:
               repository: searxng/searxng
               # renovate: datasource=docker depName=searxng/searxng
-              tag: 2025.12.17-896863802
+              tag: 2026.12.29-66aa12c6f@sha256:98cd9865379b7e9140baffe5f2f6682a707ace5360c1f8dc4b47ae94f3790fa8
             env:
               # Instance configuration
               SEARXNG_BASE_URL: "http://searxng.ai.svc.cluster.local:8080/"
@@ -34,8 +35,8 @@ spec:
                   secretKeyRef:
                     name: searxng-secrets
                     key: secret-key
-              # Redis for rate limiting (Valkey with authentication)
-              SEARXNG_REDIS_URL:
+              # Valkey with authentication, for rate limiting
+              SEARXNG_VALKEY_URL:
                 valueFrom:
                   secretKeyRef:
                     name: searxng-secrets
@@ -91,6 +92,14 @@ spec:
         fsGroup: 977
         seccompProfile:
           type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: searxng
 
     # SearXNG settings.yaml mounted as ConfigMap
     configMaps:
@@ -151,8 +160,12 @@ spec:
                 shortcut: gh
                 disabled: false
 
+              # Stack Overflow is served by the stackexchange engine. Without "general"
+              # here it only answers searches that ask for the "it" category.
               - name: stackoverflow
-                engine: stackoverflow
+                engine: stackexchange
+                api_site: stackoverflow
+                categories: [general, it]
                 shortcut: so
                 disabled: false
 
