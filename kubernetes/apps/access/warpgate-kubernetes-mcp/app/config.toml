@@ -3,6 +3,9 @@ kubeconfig = "/etc/warpgate-kubernetes-mcp/kubeconfig.yaml"
 cluster_auth_mode = "kubeconfig"
 toolsets = ["core"]
 stateless = true
+# The server polls the cluster's API list to notice new API types, every 30s by
+# default. Warpgate records each full answer, which fills its disk.
+cluster_state_poll_interval = "1h"
 disabled_tools = ["configuration_view"]
 
 server_instructions = """
