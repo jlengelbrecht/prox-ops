@@ -1,0 +1,55 @@
+---
+# The node agent. It downloads the sandbox runtime and stores paused sandboxes. It
+# runs as root with folders of the node, so only on plain workers: not the GPU
+# nodes (4, 7, 8) and not the one with the YubiHSM (12). Keep the list the same as
+# in kagent-sandbox/workers/app/workerpool.yaml.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: substrate-atelet
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: substrate-atelet
+  interval: 1h
+  timeout: 10m
+  dependsOn:
+    - name: substrate
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    preview: [PerTemplateSnapshotLocation, GoldenEgressPolicy]
+    objectStore:
+      backend: s3
+      endpoint: http://rgw.object-store.svc.cluster.local
+      region: us-east-1
+      pathStyle: true
+      credentialsSecret: kagent-snapshots-s3
+  postRenderers:
+    - kustomize:
+        patches:
+          - target: {kind: DaemonSet, name: atelet}
+            patch: |
+              - op: add
+                path: /spec/template/spec/affinity
+                value:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        - matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: In
+                              values: [k8s-work-1, k8s-work-2, k8s-work-3, k8s-work-5, k8s-work-6, k8s-work-10, k8s-work-11]
+              # "system-cluster-critical" in the chart. This cluster refuses it outside
+              # the system namespaces (kube-system/priorityclasses).
+              - op: remove
+                path: /spec/template/spec/priorityClassName
+              # Without this, CoreDNS autopath answers a search-path name first, and
+              # the network rule for the download sites often doesn't match.
+              - op: add
+                path: /spec/template/spec/dnsConfig
+                value: {options: [{name: ndots, value: "1"}]}

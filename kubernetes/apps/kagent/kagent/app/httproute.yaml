@@ -1,0 +1,32 @@
+---
+# To the sign-in proxy only, never to the UI or the controller.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kagent
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: kagent.homelab0.org
+spec:
+  parentRefs:
+    - name: envoy-internal
+      namespace: network
+      sectionName: https
+  hostnames:
+    - kagent.homelab0.org
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      # An answer streams for as long as the agent works.
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: kagent-oauth2-proxy
+          port: 4180
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - {name: Strict-Transport-Security, value: max-age=31536000; includeSubDomains}
+              - {name: X-Frame-Options, value: DENY}
+              - {name: X-Content-Type-Options, value: nosniff}
+              - {name: Referrer-Policy, value: strict-origin-when-cross-origin}

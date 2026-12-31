@@ -1,0 +1,28 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: substrate
+spec:
+  interval: 1h
+  url: oci://ghcr.io/kagent-dev/substrate/helm/substrate
+  ref:
+    tag: 1.1.0
+    digest: sha256:a478096128d37e1e8539db75c7c2d9cf0a924d546a45973540b04d11d1308d47
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: substrate-atelet
+spec:
+  interval: 1h
+  url: oci://ghcr.io/kagent-dev/substrate/helm/substrate-atelet
+  ref:
+    tag: 1.1.0
+    digest: sha256:504dff06a4bda565e5da264618670747bead9ab22dcff70e3efba8113781aafc
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy

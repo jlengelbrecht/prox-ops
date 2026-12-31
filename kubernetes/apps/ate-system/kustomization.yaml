@@ -8,3 +8,4 @@ resources:
   - ./networkpolicy.yaml
   - ./crds/ks.yaml
   - ./secrets/ks.yaml
+  - ./substrate/ks.yaml

@@ -43,6 +43,15 @@ spec:
         - ports:
             - port: "4000"
               protocol: TCP
+    # kagent's agents. All their traffic leaves through this gateway.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
     # Allow ingress from other AI services (Open WebUI, etc.)
     - fromEndpoints:
         - matchLabels:

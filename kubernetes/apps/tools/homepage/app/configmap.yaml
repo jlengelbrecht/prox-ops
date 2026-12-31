@@ -475,6 +475,12 @@ data:
             description: Workflows and approvals
             namespace: mcp
             app: open-flow
+        - kagent:
+            icon: mdi-robot-outline
+            href: https://kagent.homelab0.org
+            description: AI agents that look at the cluster
+            namespace: kagent
+            app: kagent
         - Langfuse:
             icon: sh-langfuse
             href: https://langfuse.homelab0.org

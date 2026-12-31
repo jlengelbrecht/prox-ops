@@ -7,3 +7,4 @@ resources:
   - ./namespace.yaml
   - ./networkpolicy.yaml
   - ./secrets/ks.yaml
+  - ./controller/ks.yaml

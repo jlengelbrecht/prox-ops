@@ -1,0 +1,15 @@
+---
+# Settings and keys of one agent. No pod runs here: its runs are in kagent-sandbox.
+# One namespace per agent, because the certificate of a run names the namespace and
+# not the agent. Another agent in here would share this one's keys and access.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-cluster-check
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    kubernetes.io/metadata.name: agent-cluster-check
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,6 +1,7 @@
 ---
 # On top of the namespace's default-deny. The two apps, the nightly dump and the
-# database operator may call Postgres. Postgres itself only calls the API server.
+# database operator may call Postgres. Postgres itself only calls the API server and
+# its other copy.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -30,5 +31,21 @@ spec:
             app.kubernetes.io/name: cloudnative-pg
       toPorts:
         - ports: [{port: "5432", protocol: TCP}, {port: "8000", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: kagent-db
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}, {port: "8000", protocol: TCP}]
   egress:
     - toEntities: [kube-apiserver]
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: kagent-db
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}, {port: "8000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]

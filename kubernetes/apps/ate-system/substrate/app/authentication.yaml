@@ -1,0 +1,16 @@
+---
+# Service accounts that call Substrate's API with a token. Only its own command
+# line tool does; kagent uses a certificate. The issuer has to be exactly the one
+# Kubernetes puts in its tokens, which on Talos is the cluster endpoint.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ate-api-authentication
+data:
+  authentication.yaml: |
+    jwtProviders:
+      - name: kubernetes
+        issuer: https://10.20.67.20:6443
+        audiences: [api.ate-system.svc]
+        certificateAuthorityFile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        discoveryTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token

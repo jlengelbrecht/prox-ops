@@ -8,3 +8,4 @@ resources:
   - ./networkpolicy.yaml
   - ./crds/ks.yaml
   - ./database/ks.yaml
+  - ./kagent/ks.yaml

@@ -1,7 +1,7 @@
 ---
-# Will hold Agent Substrate's certificate controller, which signs the
-# certificates its parts use among themselves. It has its own namespace so that
-# nothing in ate-system can read the signing keys.
+# Agent Substrate's certificate controller, which signs the certificates its parts
+# use among themselves. It has its own namespace so that nothing in ate-system can
+# read the signing keys.
 apiVersion: v1
 kind: Namespace
 metadata:

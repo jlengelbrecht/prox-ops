@@ -1,0 +1,166 @@
+---
+# kagent runs AI agents: controller, web page, read-only cluster tools and the
+# sign-in proxy. The sandboxes are in ate-system and kagent-sandbox. Every agent
+# has its own namespace (agent-*), because that is all its certificate says about
+# which agent it is.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kagent
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: kagent
+  interval: 1h
+  timeout: 10m
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    # Where kagent may manage agents and read Secrets. Without this list it is the
+    # whole cluster. A new agent namespace goes here too.
+    rbac:
+      namespaces: [kagent, kagent-sandbox, agent-cluster-check]
+    config:
+      server:
+        grpcReflection: false
+        auth:
+          # Takes the token the sign-in proxy passes on, and does not check it. The
+          # network rules are what makes that safe (networkpolicy.yaml).
+          mode: trusted-proxy
+          # The person's fixed ID in Entra. Conversations are filed under it.
+          userIdClaim: oid
+      runtimeDefaults:
+        builtinTools:
+          # Agents get no shell. This only counts for agents prepared after it was
+          # set; an older agent keeps its shell until its own spec changes.
+          disableBash: true
+          disableAskUser: true
+    controller:
+      replicas: 2
+      # Shows Substrate a certificate instead of a token.
+      substrateClientCertificate:
+        enabled: true
+      pdb: &pdb
+        enabled: true
+        minAvailable: null
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/component: controller
+    ui:
+      replicas: 2
+      pdb: *pdb
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/component: ui
+    # Not from the chart: the model, sandbox workers and agents have their own
+    # manifests, each in the namespace it belongs to.
+    providers: null
+    examples:
+      enabled: false
+    harnesses:
+      enabled: false
+    substrateWorkerPool:
+      create: false
+    kagent-tools:
+      replicaCount: 2
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys: [pod-template-hash]
+      tools:
+        args: ["--read-only"]
+      rbac:
+        readOnly: true
+        # What agents may look at. Never Secrets. "kagent" has to be in the list.
+        namespaces: [ai, cache, downloads, kagent, media, observability, tools]
+    oauth2-proxy:
+      enabled: true
+      replicaCount: 2
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: oauth2-proxy
+      config:
+        existingSecret: kagent-entra
+      extraEnv:
+        - name: OIDC_ISSUER_URL
+          valueFrom:
+            secretKeyRef: {name: kagent-entra, key: issuer}
+      # A list replaces the chart's own flags as a whole. Those let kagent's login
+      # page, its assets and tokens sent by scripts past the proxy. Here nothing
+      # gets past it without signing in.
+      extraArgs:
+        # Upstream's advice for one tenant without groups, instead of "entra-id".
+        - --provider=oidc
+        - --oidc-issuer-url=$(OIDC_ISSUER_URL)
+        - --redirect-url=https://kagent.homelab0.org/oauth2/callback
+        - --upstream=http://kagent-ui:8080
+        - --scope=openid profile
+        - --code-challenge-method=S256
+        - --skip-provider-button=true
+        # Entra already refuses anyone without this role. kagent has no permissions
+        # of its own, so the proxy checks it as well.
+        - --oidc-groups-claim=roles
+        - --allowed-group=Kagent.User
+        - --email-domain=*
+        - --oidc-email-claim=preferred_username
+        - --skip-claims-from-profile-url=true
+        # Shorter than Entra's token (60 to 90 minutes), because kagent refuses an
+        # expired one. The next page load signs in again without asking.
+        - --cookie-expire=55m
+        - --cookie-name=__Host-kagent
+        - --cookie-secure=true
+        - --cookie-samesite=lax
+        # How kagent learns who it is.
+        - --pass-authorization-header=true
+        - --set-authorization-header=true
+        - --reverse-proxy=true
+        - --silence-ping-logging=true
+  postRenderers:
+    - kustomize:
+        patches:
+          # kagent's own API offered to agents as a tool. It never works behind the
+          # sign-in proxy, and agents may not drive kagent (networkpolicy.yaml).
+          - target: {kind: RemoteMCPServer, name: kagent-api}
+            patch: |
+              $patch: delete
+              apiVersion: api.kagent.dev/v1alpha3
+              kind: RemoteMCPServer
+              metadata:
+                name: kagent-api
+          # Each copy remembers its own callers in memory. Without this, a caller
+          # that lands on the other copy has no tools and carries on without them.
+          - target: {kind: Service, name: kagent-tools}
+            patch: |
+              - op: add
+                path: /spec/sessionAffinity
+                value: ClientIP
+          # Without this, CoreDNS autopath answers a search-path name first, and the
+          # network rule for login.microsoftonline.com often doesn't match.
+          - target: {kind: Deployment, name: kagent-oauth2-proxy}
+            patch: |
+              - op: add
+                path: /spec/template/spec/dnsConfig
+                value: {options: [{name: ndots, value: "1"}]}

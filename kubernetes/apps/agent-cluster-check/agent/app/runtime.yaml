@@ -1,0 +1,38 @@
+---
+# What the agent runs on and may reach: one model and one tool server. kagent turns
+# these into the agent's list at the outgoing gateway. Anything else is refused.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: kagent
+spec:
+  kagent: {}
+  substrate:
+    workerPoolRef:
+      name: kagent-default
+      namespace: kagent-sandbox
+    snapshotPolicy:
+      location: s3://kagent-snapshots/agent-cluster-check/
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: luna
+spec:
+  provider: OpenAI
+  model: chatgpt-gpt-6-luna
+  apiKeySecret: litellm
+  apiKeySecretKey: OPENAI_API_KEY
+  openAI:
+    apiFormat: chatCompletions
+    baseUrl: http://litellm.ai.svc.cluster.local:4000/v1
+---
+# Read-only, and only in the namespaces listed in kagent/kagent/app/helmrelease.yaml.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: cluster-tools
+spec:
+  description: Read-only view of part of the cluster
+  protocol: STREAMABLE_HTTP
+  url: http://kagent-tools.kagent.svc.cluster.local:8084/mcp

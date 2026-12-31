@@ -1,0 +1,43 @@
+---
+# The chart lets ate-controller write in every namespace. ate-system/substrate cuts
+# its ClusterRole down to reading; these are the writes it needs, in the one
+# namespace that holds sandbox workers.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ate-controller-workers
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create, delete, patch, update]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, delete, patch, update]
+  - apiGroups: [ate.dev]
+    resources: [workerpools]
+    verbs: [create, delete, patch, update]
+  - apiGroups: [ate.dev]
+    resources: [workerpools/finalizers]
+    verbs: [update]
+  - apiGroups: [ate.dev]
+    resources: [workerpools/status]
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ate-controller-workers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ate-controller-workers
+subjects:
+  - kind: ServiceAccount
+    name: ate-controller
+    namespace: ate-system
