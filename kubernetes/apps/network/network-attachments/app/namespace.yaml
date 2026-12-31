@@ -1,7 +1,13 @@
 ---
+# Duplicate of ../../namespace.yaml, which manages this namespace. The two kept
+# overwriting each other. Flux now leaves the live one alone here. Remove this
+# file once that is applied.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: network
   labels:
     pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
