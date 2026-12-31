@@ -28,11 +28,11 @@ is a placeholder.
 | V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; Observe-only list |
 | V9 | `crossplane-azuread-v9-principals` | No `useExisting`; a `Principal` names an `Application` by reference, not a client ID |
 | V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
-| V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only for a `Principal` in `identity-apps`, by reference |
+| V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only on Microsoft Graph (`graph-principal-id`), only for a `Principal` in `identity-apps`, by reference |
 | V12 | `crossplane-azuread-v12-passwords` | 90 days at most, only for an `Application` in `identity-apps`, by reference |
 | V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret; never deletes a field |
 
-V5, V7, V8 and V10 read `identity-system/identity-guard-params` and deny everything
+V5, V7, V8, V10 and V11 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
 
 ## Fixture to policy map
@@ -113,6 +113,7 @@ requests are skipped by design.
      create-names.invitations: guest-01,guest-02,guest-03
      observe-only-external-names: placeholder-admin-group-01
      breakglass-group-id: placeholder-breakglass-group
+     graph-principal-id: placeholder-graph-principal
    EOF
    ```
 
@@ -230,5 +231,6 @@ requests are skipped by design.
    admitted.yaml`. Every managed resource must now be denied by V8, and the
    AccessPolicy by V7 as well. The ProviderConfig is now denied by V5 too. The
    same goes for the managed resources in `composed.yaml` applied as Crossplane;
-   for the RoleAssignment the message may name V10 instead. The PushSecret stays
-   admitted, because V13 reads no settings.
+   for the RoleAssignment the message may name V10 instead, for the
+   PermissionGrant V11. The PushSecret stays admitted, because V13 reads no
+   settings.

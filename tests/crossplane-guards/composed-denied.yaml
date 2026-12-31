@@ -341,6 +341,60 @@ spec:
     resourceServicePrincipalObjectId: placeholder-graph-principal
     servicePrincipalObjectId: placeholder-principal-99
 ---
+# Expect: crossplane-azuread-v11-permission-grants (a sign-in scope name on another API)
+apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
+kind: PermissionGrant
+metadata:
+  name: v11-other-api
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    claimValues: ["openid"]
+    resourceServicePrincipalObjectId: placeholder-principal-99
+    servicePrincipalObjectIdRef:
+      name: composed-principal
+---
+# Expect: crossplane-azuread-v11-permission-grants (the API by reference)
+apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
+kind: PermissionGrant
+metadata:
+  name: v11-api-by-reference
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    claimValues: ["openid"]
+    resourceServicePrincipalObjectIdRef:
+      name: composed-principal
+    servicePrincipalObjectIdRef:
+      name: composed-principal
+---
+# Expect: crossplane-azuread-v11-permission-grants (a reference next to the right ID)
+apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
+kind: PermissionGrant
+metadata:
+  name: v11-api-and-reference
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    claimValues: ["openid"]
+    resourceServicePrincipalObjectId: placeholder-graph-principal
+    resourceServicePrincipalObjectIdRef:
+      name: composed-principal
+    servicePrincipalObjectIdRef:
+      name: composed-principal
+---
 # Expect: crossplane-azuread-v11-permission-grants (scopes through initProvider)
 apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
 kind: PermissionGrant

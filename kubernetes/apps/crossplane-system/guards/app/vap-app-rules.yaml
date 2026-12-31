@@ -150,8 +150,10 @@ spec:
     parameterNotFoundAction: Deny
 ---
 # V11: a PermissionGrant approves the sign-in scopes for an app managed here,
-# never access to mail, files or the directory. The resource is not checked: it
-# is Microsoft Graph in practice, and no other API here uses these scope names.
+# never access to mail, files or the directory. Scope names belong to an API, so
+# the same name on another API could mean something else: the resource must be
+# Microsoft Graph's service principal in this tenant (graph-principal-id in
+# identity-system/identity-guard-params). Without that key every grant is denied.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -160,6 +162,9 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
   matchConstraints:
     resourceRules:
       - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
@@ -172,6 +177,10 @@ spec:
     - name: spec-changed
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
   variables:
+    - name: graphId
+      expression: >-
+        has(params.data) && 'graph-principal-id' in params.data
+        ? params.data['graph-principal-id'].trim() : ''
     - name: appId
       expression: >-
         has(object.spec.forProvider.servicePrincipalObjectId)
@@ -189,6 +198,15 @@ spec:
         object.spec.forProvider.claimValues.all(c, c in ['openid', 'profile', 'email'])
       message: "claimValues may only contain openid, profile and email."
     - expression: >-
+        variables.graphId != '' &&
+        has(object.spec.forProvider.resourceServicePrincipalObjectId) &&
+        object.spec.forProvider.resourceServicePrincipalObjectId == variables.graphId &&
+        !has(object.spec.forProvider.resourceServicePrincipalObjectIdRef) &&
+        !has(object.spec.forProvider.resourceServicePrincipalObjectIdSelector)
+      message: >-
+        resourceServicePrincipalObjectId must be Microsoft Graph, listed as
+        graph-principal-id in identity-system/identity-guard-params.
+    - expression: >-
         has(object.spec.forProvider.servicePrincipalObjectIdRef) &&
         !has(object.spec.forProvider.servicePrincipalObjectIdSelector) &&
         (variables.appId == '' || variables.appId == variables.oldAppId)
@@ -205,6 +223,10 @@ metadata:
 spec:
   policyName: crossplane-azuread-v11-permission-grants
   validationActions: ["Deny"]
+  paramRef:
+    name: identity-guard-params
+    namespace: identity-system
+    parameterNotFoundAction: Deny
 ---
 # V12: a client secret belongs to an app managed here and lives at most 90 days
 # from the moment it is created. startDate and endDate are refused because a
