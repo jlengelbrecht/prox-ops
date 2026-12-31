@@ -1,0 +1,68 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: direct-tcp-8
+  namespace: sec05-net-sink
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: sec05-receiver
+    sec05-policy: tcp
+    sec05-worker: "8"
+  ports:
+    - name: http
+      port: 5678
+      targetPort: 5678
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: direct-tcp-12
+  namespace: sec05-net-sink
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: sec05-receiver
+    sec05-policy: tcp
+    sec05-worker: "12"
+  ports:
+    - name: http
+      port: 5678
+      targetPort: 5678
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: direct-http-8
+  namespace: sec05-net-sink
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: sec05-receiver
+    sec05-policy: http
+    sec05-worker: "8"
+  ports:
+    - name: http
+      port: 5678
+      targetPort: 5678
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: direct-http-12
+  namespace: sec05-net-sink
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: sec05-receiver
+    sec05-policy: http
+    sec05-worker: "12"
+  ports:
+    - name: http
+      port: 5678
+      targetPort: 5678
+      protocol: TCP
