@@ -46,10 +46,15 @@ get() {
   printf 'GET %s HTTP/1.1\r\nHost: approval.homelab0.org\r\nConnection: close\r\n\r\n' "$2" >&3
   cat <&3
 }
+ready=
 for _ in {1..30}; do
-  [[ $(get 9090 /readyz 2>/dev/null) != "HTTP/1.1 200"* ]] || break
+  if [[ $(get 9090 /readyz 2>/dev/null) == "HTTP/1.1 200"* ]]; then
+    ready=yes
+    break
+  fi
   sleep 1
 done
+[ "$ready" ]
 get 8080 /login >/work/login
 issuer=$(</recovery/issuer)
 grep -qi "^location: ${issuer%/v2.0}/oauth2/v2.0/authorize?" /work/login
