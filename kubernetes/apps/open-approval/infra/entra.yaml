@@ -21,15 +21,16 @@ spec:
       remoteRef: {key: open-approval-entra, property: clientId}
     - secretKey: oidc-client-secret
       remoteRef: {key: open-approval-entra, property: clientSecret}
-    # The operator's new sign-in, for the identity recovery at the switch.
+    # The operator's sign-in, as Entra knows it. The service doesn't read this.
     - secretKey: subject
       remoteRef: {key: open-approval-entra, property: subject}
     # So that the service needs only this Secret.
     - secretKey: database-url
       remoteRef: {key: open-approval-service, property: database-url}
 ---
-# The same Policy with the person's Entra sign-in filled in. This is
-# the Policy the service reads.
+# The Policy the service reads: the one from 1Password with the person's Entra
+# sign-in filled in. Refreshed often, because removing a person's access goes
+# through it.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -60,54 +61,6 @@ spec:
       remoteRef:
         key: open-approval-policy
         property: homelab.yaml
-    - secretKey: subject
-      remoteRef:
-        key: open-approval-entra
-        property: subject
----
-# Temporary: which sign-in the identity recovery replaces. entra-recovery.sh adds
-# the person's ID and revision from the database. The operation ID has to stay
-# the same, so that a repeated run continues the first one.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: open-approval-entra-recovery
-spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: onepassword-connect
-  target:
-    name: open-approval-entra-recovery
-    creationPolicy: Owner
-    template:
-      engineVersion: v2
-      data:
-        intent.json: |
-          {{- $people := (.policy | fromYaml).people }}
-          {{- if ne (len $people) 1 }}{{ fail "expected exactly one person" }}{{ end }}
-          {{- range $handle, $person := $people }}
-          {{- dict
-            "operation" "fcb0bcac-a215-41fd-90e3-2a1ef2f51f90"
-            "tenant" "homelab"
-            "handle" $handle
-            "current" (dict
-              "issuer" (get $person "issuer" | default "https://authentik.homelab0.org/application/o/open-approval/")
-              "subject" $person.subject)
-            "replacement" (dict "issuer" $.issuer "subject" $.subject)
-            "reason" "issuer-migration"
-            "change" "PR-2659"
-            "compromise" false | toJson }}
-          {{- end }}
-  data:
-    - secretKey: policy
-      remoteRef:
-        key: open-approval-policy
-        property: homelab.yaml
-    - secretKey: issuer
-      remoteRef:
-        key: open-approval-entra
-        property: issuer
     - secretKey: subject
       remoteRef:
         key: open-approval-entra
