@@ -1256,6 +1256,38 @@ data:
         state: absent
         identifiers:
           name: ai-browser-test-paperclip
+      # Open Approval tombstones, same ordering rule: application first. It signs
+      # in with Entra now. The Entra groups of the same names are separate.
+      - model: authentik_core.application
+        id: app-open-approval
+        state: absent
+        identifiers:
+          slug: open-approval
+      - model: authentik_providers_oauth2.oauth2provider
+        id: provider-open-approval
+        state: absent
+        identifiers:
+          name: Open Approval
+      - model: authentik_providers_oauth2.scopemapping
+        id: scope-open-approval-profile
+        state: absent
+        identifiers:
+          name: Open Approval Profile
+      - model: authentik_policies_expression.expressionpolicy
+        id: policy-open-approval
+        state: absent
+        identifiers:
+          name: open-approval-bootstrap
+      - model: authentik_core.group
+        id: group-open-approval-admins
+        state: absent
+        identifiers:
+          name: open-approval-admins
+      - model: authentik_core.group
+        id: group-open-approval-reviewers
+        state: absent
+        identifiers:
+          name: open-approval-reviewers
 
   # =============================================================
   # SOURCES BLUEPRINT
