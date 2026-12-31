@@ -22,6 +22,12 @@ spec:
         - name: wizarr
           port: 5690
       filters:
+        # Wizarr takes the second address from the right (PROXY_FIX_X_FOR). No
+        # tunnel adds one on this path, so that would be one the client sent.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Forwarded-For
         - type: ResponseHeaderModifier
           responseHeaderModifier:
             set:
