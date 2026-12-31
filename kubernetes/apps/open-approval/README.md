@@ -72,13 +72,11 @@ People sign in to the inbox through the Entra app registration `open-approval`, 
 - Sessions last about 10 minutes, not 15, because Entra backdates its tokens by 5 minutes.
 - `jlengelbrecht` is a database login with the owner role, for identity recovery only. Its password is generated in the cluster. The audit trail records its name. Never give it to the service.
 
-The switch itself is the Job `open-approval-entra-recovery` in `infra/`. It ran `infra/entra-recovery.sh` before the service changed over: `kubectl -n open-approval logs job/open-approval-entra-recovery`. If it fails, the service keeps running as before, but the person may already be locked out. Fix the cause. The Job retries by itself and continues where it stopped, within about 10 minutes. Don't delete it while it runs, or Flux waits 15 minutes for it.
-
-**Reverting doesn't bring Authentik back.** The old sign-in can't be reused. Going back needs a new Authentik subject and another recovery, or a restore of the snapshot `approval-db-pre-entra`.
+**Reverting doesn't bring Authentik back.** The old sign-in can't be reused. Going back needs a new Authentik subject and another recovery, or a restore of the snapshot `approval-db-pre-entra` with the Authentik app put back from git history (#2683) and the operator added to its two groups again. Keep the 1Password item `authentik-open-approval` as long as that snapshot.
 
 ## Operate
 
-- Two retained VolumeSnapshots of the primary are the way back from forward-only migrations: `approval-db-pre-oidc-roles` (before 16) and `approval-db-pre-0-3` (before 17 to 21, restored and migrated on a copy before the upgrade). Their manifests were removed with prune protection. Keep them until the upgrade is accepted and durable backups are proven. Restore only into an isolated environment and invalidate restored sessions before serving traffic. A restore loses every decision, spent grant and revocation made since.
+- Three VolumeSnapshots of the primary are kept as a way back: `approval-db-pre-oidc-roles` (before migration 16), `approval-db-pre-0-3` (before migrations 17 to 21, restored and migrated on a copy before the upgrade) and `approval-db-pre-entra` (before the move from Authentik to Entra). Their manifests were removed with prune protection. Keep them until the upgrade is accepted and durable backups are proven. Restore only into an isolated environment and invalidate restored sessions before serving traffic. A restore loses every decision, spent grant and revocation made since.
 - v0.2.0 still runs on the v0.3.0 schema, so Helm can roll back until the first protected Policy registration. After that, only roll forward. See the [upgrade guide](https://github.com/homelab-0/open-approval/blob/v0.3.0/docs/upgrade-recovery.md).
 
 - Check [release evidence](https://github.com/homelab-0/open-approval/actions/runs/52613741273) and verify the chart and image as a pair. Update both digest pins together. Render the new version with the Flux post-render patches. The Job and service must still mount only the public database CA, use verified TLS and have the network policy labels. Only the Job receives the owner URL.
