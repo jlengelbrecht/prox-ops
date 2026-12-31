@@ -69,12 +69,13 @@ spec:
             app: ate-idp-server
       toPorts:
         - ports: [{port: "8443", protocol: TCP}]
-    # Asks which tools there are.
+    # Asks Open Connector which tools an agent has.
     - toEndpoints:
         - matchLabels:
-            app.kubernetes.io/name: kagent-tools
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-connector
       toPorts:
-        - ports: [{port: "8084", protocol: TCP}]
+        - ports: [{port: "3000", protocol: TCP}]
     - toEndpoints:
         - matchLabels:
             app.kubernetes.io/name: kagent
@@ -111,6 +112,7 @@ spec:
       toPorts:
         - ports: [{port: "8083", protocol: TCP}]
 ---
+# It has no sign-in of its own. Open Connector is the only way to it, for agents too.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -122,14 +124,8 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
-            io.kubernetes.pod.namespace: ate-system
-            app: atenet-egress
-      toPorts:
-        - ports: [{port: "8084", protocol: TCP}]
-    - fromEndpoints:
-        - matchLabels:
-            app.kubernetes.io/name: kagent
-            app.kubernetes.io/component: controller
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-connector
       toPorts:
         - ports: [{port: "8084", protocol: TCP}]
   egress:

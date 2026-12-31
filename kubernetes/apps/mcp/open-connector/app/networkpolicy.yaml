@@ -30,6 +30,18 @@ spec:
             app.kubernetes.io/name: open-flow
       toPorts:
         - ports: [{port: "3000", protocol: TCP}]
+    # kagent's agents, which all leave through one gateway, and kagent itself,
+    # which looks up an agent's tools with that agent's key.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+        - matchLabels:
+            io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/name: kagent
+            app.kubernetes.io/component: controller
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]
     - fromEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: mcp
@@ -64,6 +76,12 @@ spec:
             app.kubernetes.io/name: k8sgpt-mcp
       toPorts:
         - ports: [{port: "8089", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/name: kagent-tools
+      toPorts:
+        - ports: [{port: "8084", protocol: TCP}]
     # The relay enforces POST /mcp on ingress. Use one HTTP proxy for this hop.
     - toEndpoints:
         - matchLabels:

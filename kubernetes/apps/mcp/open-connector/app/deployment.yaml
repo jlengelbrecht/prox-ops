@@ -72,7 +72,8 @@ spec:
             - {name: OOMOL_CONNECT_ALLOWED_ACTIONS, value: "*"}
             # For every client, whatever its token allows: k8sgpt may only be asked to
             # analyze. Its other tools read Secrets and logs or change its settings.
-            - {name: OOMOL_CONNECT_BLOCKED_ACTIONS, value: "k8sgpt_mcp.add-filters,k8sgpt_mcp.cluster-info,k8sgpt_mcp.config,k8sgpt_mcp.get-logs,k8sgpt_mcp.get-resource,k8sgpt_mcp.list-events,k8sgpt_mcp.list-filters,k8sgpt_mcp.list-integrations,k8sgpt_mcp.list-namespaces,k8sgpt_mcp.list-resources,k8sgpt_mcp.remove-filters"}
+            # kagent's tools may only read: no templates, no waiting, no API lists.
+            - {name: OOMOL_CONNECT_BLOCKED_ACTIONS, value: "k8sgpt_mcp.add-filters,k8sgpt_mcp.cluster-info,k8sgpt_mcp.config,k8sgpt_mcp.get-logs,k8sgpt_mcp.get-resource,k8sgpt_mcp.list-events,k8sgpt_mcp.list-filters,k8sgpt_mcp.list-integrations,k8sgpt_mcp.list-namespaces,k8sgpt_mcp.list-resources,k8sgpt_mcp.remove-filters,kagent_tools_mcp.k8s_generate_resource,kagent_tools_mcp.k8s_get_available_api_resources,kagent_tools_mcp.k8s_get_cluster_configuration,kagent_tools_mcp.k8s_wait"}
             - {name: OOMOL_CONNECT_ALLOWED_PROXIES, value: "*"}
             # Mixed mode requires runtime authentication even with an empty token
             # store. The gateway publishes neither the OAuth issuer nor registration.
@@ -81,7 +82,7 @@ spec:
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_DCR, value: "false"}
             - {name: OOMOL_CONNECT_OAUTH_ALLOW_CIMD, value: "false"}
             # The native provider rejects .local URLs. The pod DNS search path resolves the short Service name.
-            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: "onepassword-connect,onepassword-connect-lumose,hindsight-api.homelab0.org,obsidian-mcp.homelab0.org,unifi-mcp,n8n-mcp,proxmox-mcp,redfish-mcp,open-flow-approval,flux-read-mcp,warpgate-kubernetes-mcp,wazuh-read-mcp,k8sgpt-mcp"}
+            - {name: OOMOL_CONNECT_EGRESS_TRUSTED_HOSTS, value: "onepassword-connect,onepassword-connect-lumose,hindsight-api.homelab0.org,obsidian-mcp.homelab0.org,unifi-mcp,n8n-mcp,proxmox-mcp,redfish-mcp,open-flow-approval,flux-read-mcp,warpgate-kubernetes-mcp,wazuh-read-mcp,k8sgpt-mcp,kagent-tools-mcp"}
             - {name: NODE_EXTRA_CA_CERTS, value: /run/onepassword-connect/tls.crt}
             - name: OOMOL_CONNECT_ENCRYPTION_KEY
               valueFrom:

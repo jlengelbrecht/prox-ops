@@ -34,6 +34,30 @@ explained before takes about 2 seconds and Open Connector waits 30, so with many
 problems ask for one `namespace` or a few `filters`. If the model fails, ask
 again without `explain`.
 
+## Cluster reads for kagent's agents
+
+`kagent_tools_mcp` lets kagent's agents look at part of the cluster. It is the
+tool server that comes with kagent, in the `kagent` namespace. It is not
+privileged and needs no approval:
+
+- It runs with `--read-only` and only its Kubernetes tools. Its role covers the
+  namespaces listed in `kagent/kagent/app/helmrelease.yaml` and has no Secrets.
+  Pod logs and ConfigMaps are included, so don't give it to every key.
+- `OOMOL_CONNECT_BLOCKED_ACTIONS` leaves five usable tools for every client.
+  After a kagent update, compare the tool list before syncing the registration
+  and block anything new.
+- Only Open Connector can reach it.
+
+Register it as a custom MCP named exactly `kagent_tools_mcp`, because the block
+list and the agents use that name, at `http://kagent-tools-mcp:8084/mcp`. Use
+header authentication with `X-Open-Connector-Connection`, as for Flux above, and
+name the connection `default`, so that agents don't have to name it.
+
+Every agent gets its own key, stored in 1Password as
+`<agent>-open-connector`. Always fill in its allowed actions and its allowed
+connection: an empty list allows everything. kagent's gateway adds the key to
+the agent's calls, so the agent never sees it.
+
 ## UniFi Network diagnostics
 
 The existing `unifi_network` connection uses the five-minute Discord lease at
