@@ -1,8 +1,12 @@
 ---
 # The only managed resource kinds that get a served CRD. Everything else in the
-# package (users, role assignments, PIM schedules, application passwords and
-# certificates, federated credentials, synchronization secrets, and every legacy
-# cluster-scoped kind) stays inactive and cannot be created at all.
+# package (users, directory role assignments, PIM schedules, service principal
+# passwords, certificates, federated credentials, synchronization secrets, and
+# every legacy cluster-scoped kind) stays inactive and cannot be created at all.
+#
+# The last three build a complete sign-in app: a client secret, access for a
+# group, and approval of the sign-in scopes. The guards V9 to V13
+# (../../guards/app/vap-app-rules.yaml) hold each of them to exactly that.
 # Chart side: provider.defaultActivations is [] in ../../crossplane.
 apiVersion: apiextensions.crossplane.io/v1alpha1
 kind: ManagedResourceActivationPolicy
@@ -17,3 +21,6 @@ spec:
     - applications.applications.azuread.m.upbound.io
     - principals.serviceprincipals.azuread.m.upbound.io
     - accesspolicies.conditionalaccess.azuread.m.upbound.io
+    - passwords.applications.azuread.m.upbound.io
+    - roleassignments.app.azuread.m.upbound.io
+    - permissiongrants.serviceprincipaldelegated.azuread.m.upbound.io

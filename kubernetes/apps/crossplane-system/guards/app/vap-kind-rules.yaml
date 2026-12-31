@@ -56,8 +56,8 @@ spec:
   policyName: crossplane-azuread-v4-invitations
   validationActions: ["Deny"]
 ---
-# V6: no application passwords. The Application kind publishes password values
-# as connection details.
+# V6: no password inside an Application. A client secret is its own Password
+# object, held to 90 days by V12; one made here would escape that.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -81,7 +81,7 @@ spec:
     - expression: >-
         (!has(object.spec.forProvider) || !has(object.spec.forProvider.password)) &&
         (!has(object.spec.initProvider) || !has(object.spec.initProvider.password))
-      message: "Application passwords (client secrets) are not allowed."
+      message: "Use a Password object for a client secret, not the Application's password block."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

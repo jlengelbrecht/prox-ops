@@ -1,0 +1,102 @@
+# One complete sign-in app, the way Crossplane composes it. Every object here
+# must be ADMITTED when Crossplane's own ServiceAccount applies it, although no
+# name is on a create list. Applied by anyone else, V8 must DENY every managed
+# resource here (README.md, step 5). Placeholder values only.
+---
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: composed-app
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    preventDuplicateNames: true
+---
+apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
+kind: Principal
+metadata:
+  name: composed-principal
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    appRoleAssignmentRequired: true
+    clientIdRef:
+      name: composed-app
+---
+apiVersion: app.azuread.m.upbound.io/v1beta1
+kind: RoleAssignment
+metadata:
+  name: composed-assignment
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    appRoleId: 00000000-0000-0000-0000-000000000000
+    principalObjectId: placeholder-group-01
+    resourceObjectIdRef:
+      name: composed-principal
+---
+apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
+kind: PermissionGrant
+metadata:
+  name: composed-grant
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    claimValues: ["openid", "profile", "email"]
+    resourceServicePrincipalObjectId: placeholder-graph-principal
+    servicePrincipalObjectIdRef:
+      name: composed-principal
+---
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Password
+metadata:
+  name: composed-password
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  writeConnectionSecretToRef:
+    name: composed-password
+  forProvider:
+    displayName: Fixture secret
+    endDateRelative: 2160h
+    applicationIdRef:
+      name: composed-app
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: composed-push
+  namespace: identity-apps
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET

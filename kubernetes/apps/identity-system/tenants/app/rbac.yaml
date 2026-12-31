@@ -82,6 +82,39 @@ subjects:
     name: flux-identity-apps
     namespace: identity-system
 ---
+# The provider stores each client secret it creates in a Secret here, and reads
+# it back to compare. Only in this namespace, and without list or watch: it
+# fetches a Secret by name (--no-enable-secret-cache). The Role sits here and
+# not next to the provider's other rights, because this namespace is created
+# after the provider.
+#
+# flux-identity-apps above gets no rights on client secrets, role assignments or
+# permission grants: those come from Crossplane's own template, not from plain
+# files in the identity repository.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: provider-azuread-connection-secrets
+  namespace: identity-apps
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: provider-azuread-connection-secrets
+  namespace: identity-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: provider-azuread-connection-secrets
+subjects:
+  - kind: ServiceAccount
+    name: provider-azuread
+    namespace: crossplane-system
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

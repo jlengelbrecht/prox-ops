@@ -1,0 +1,342 @@
+---
+# Rules for the kinds that make up one Entra app. Same conventions as
+# ./vap-managed-resources.yaml: the provider's own requests are skipped, an
+# UPDATE that leaves spec unchanged is skipped, failurePolicy is Fail.
+#
+# The provider resolves a *Ref to an ID and writes it into the sibling field
+# (applicationIdRef fills applicationId). So where a rule asks for a reference,
+# the plain ID may be absent or stay as it was, but nobody else can set it.
+# Every referenced kind lives in identity-apps only (V3), so a reference can only
+# reach an app that is managed here.
+#
+# initProvider is refused on the new kinds: its values are used at creation too,
+# and would need every check twice.
+
+# V9: a Principal never takes over an existing service principal by itself.
+# useExisting adopts whatever service principal belongs to the client ID,
+# Microsoft Graph included, without an external name for V8 to check. A new
+# Principal therefore names an Application managed here; only one adopted
+# through the V8 list may carry a client ID.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v9-principals
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["principals"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: adopted
+      expression: >-
+        has(object.metadata.annotations) &&
+        'crossplane.io/external-name' in object.metadata.annotations &&
+        object.metadata.annotations['crossplane.io/external-name'] != ''
+    - name: clientId
+      expression: >-
+        has(object.spec.forProvider) && has(object.spec.forProvider.clientId)
+        ? object.spec.forProvider.clientId : ''
+    - name: oldClientId
+      expression: >-
+        request.operation == 'UPDATE' &&
+        has(oldObject.spec.forProvider) && has(oldObject.spec.forProvider.clientId)
+        ? oldObject.spec.forProvider.clientId : ''
+  validations:
+    - expression: >-
+        (!has(object.spec.forProvider) || !has(object.spec.forProvider.useExisting)) &&
+        (!has(object.spec.initProvider) || !has(object.spec.initProvider.useExisting))
+      message: "useExisting is not allowed; adopt a service principal by its external name (V8)."
+    - expression: >-
+        variables.adopted || variables.clientId == '' ||
+        variables.clientId == variables.oldClientId
+      message: "A new Principal must use clientIdRef, not a literal clientId."
+    - expression: >-
+        (!has(object.spec.forProvider) || !has(object.spec.forProvider.clientIdSelector)) &&
+        (!has(object.spec.initProvider) ||
+        (!has(object.spec.initProvider.clientId) &&
+        !has(object.spec.initProvider.clientIdRef) &&
+        !has(object.spec.initProvider.clientIdSelector)))
+      message: "Set the client ID through forProvider.clientIdRef only."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v9-principals
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v9-principals
+  validationActions: ["Deny"]
+---
+# V10: a RoleAssignment gives a listed group access to an app managed here,
+# nothing else.
+# - The target is a Principal in identity-apps. Microsoft Graph cannot be one,
+#   because it is never on the V8 list and V9 blocks the other ways in. So this
+#   kind cannot hand out directory permissions.
+# - The one who gets access must be on external-names.groups. Admission cannot
+#   ask Entra what an object ID is; a list of group IDs keeps users and service
+#   principals out. The provider's own references for this field can only name a
+#   service principal, so they are refused.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v10-role-assignments
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["app.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["roleassignments"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: groups
+      expression: >-
+        has(params.data) && 'external-names.groups' in params.data
+        ? params.data['external-names.groups'].split(',').map(s, s.trim()).filter(s, s != '')
+        : []
+    - name: resourceId
+      expression: >-
+        has(object.spec.forProvider.resourceObjectId)
+        ? object.spec.forProvider.resourceObjectId : ''
+    - name: oldResourceId
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.spec.forProvider.resourceObjectId)
+        ? oldObject.spec.forProvider.resourceObjectId : ''
+  validations:
+    - expression: "!has(object.spec.initProvider)"
+      message: "initProvider is not allowed on a RoleAssignment."
+    - expression: >-
+        has(object.spec.forProvider.resourceObjectIdRef) &&
+        !has(object.spec.forProvider.resourceObjectIdSelector) &&
+        (variables.resourceId == '' || variables.resourceId == variables.oldResourceId)
+      message: >-
+        The app must be named through resourceObjectIdRef (a Principal in
+        identity-apps), not by a literal ID or a selector.
+    - expression: >-
+        has(object.spec.forProvider.principalObjectId) &&
+        object.spec.forProvider.principalObjectId in variables.groups &&
+        !has(object.spec.forProvider.principalObjectIdRef) &&
+        !has(object.spec.forProvider.principalObjectIdSelector)
+      message: >-
+        principalObjectId must be a group listed under external-names.groups in
+        identity-system/identity-guard-params.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v10-role-assignments
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v10-role-assignments
+  validationActions: ["Deny"]
+  paramRef:
+    name: identity-guard-params
+    namespace: identity-system
+    parameterNotFoundAction: Deny
+---
+# V11: a PermissionGrant approves the sign-in scopes for an app managed here,
+# never access to mail, files or the directory. The resource is not checked: it
+# is Microsoft Graph in practice, and no other API here uses these scope names.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v11-permission-grants
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["permissiongrants"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: appId
+      expression: >-
+        has(object.spec.forProvider.servicePrincipalObjectId)
+        ? object.spec.forProvider.servicePrincipalObjectId : ''
+    - name: oldAppId
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.spec.forProvider.servicePrincipalObjectId)
+        ? oldObject.spec.forProvider.servicePrincipalObjectId : ''
+  validations:
+    - expression: "!has(object.spec.initProvider)"
+      message: "initProvider is not allowed on a PermissionGrant."
+    - expression: >-
+        has(object.spec.forProvider.claimValues) &&
+        object.spec.forProvider.claimValues.size() > 0 &&
+        object.spec.forProvider.claimValues.all(c, c in ['openid', 'profile', 'email'])
+      message: "claimValues may only contain openid, profile and email."
+    - expression: >-
+        has(object.spec.forProvider.servicePrincipalObjectIdRef) &&
+        !has(object.spec.forProvider.servicePrincipalObjectIdSelector) &&
+        (variables.appId == '' || variables.appId == variables.oldAppId)
+      message: >-
+        The app must be named through servicePrincipalObjectIdRef (a Principal
+        in identity-apps), not by a literal ID or a selector.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v11-permission-grants
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v11-permission-grants
+  validationActions: ["Deny"]
+---
+# V12: a client secret belongs to an app managed here and lives at most 90 days
+# from the moment it is created. startDate and endDate are refused because a
+# policy cannot read the clock, so it cannot tell how far away a date is.
+# rotateWhenChanged is refused because the provider cannot replace a secret in
+# place; a new secret is a new Password object.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v12-passwords
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["applications.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["passwords"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: appId
+      expression: >-
+        has(object.spec.forProvider.applicationId)
+        ? object.spec.forProvider.applicationId : ''
+    - name: oldAppId
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.spec.forProvider.applicationId)
+        ? oldObject.spec.forProvider.applicationId : ''
+  validations:
+    - expression: "!has(object.spec.initProvider)"
+      message: "initProvider is not allowed on a Password."
+    - expression: >-
+        has(object.spec.forProvider.endDateRelative) &&
+        object.spec.forProvider.endDateRelative.matches('^[1-9][0-9]{0,3}h$') &&
+        duration(object.spec.forProvider.endDateRelative) <= duration('2160h')
+      message: "endDateRelative must be set in whole hours, 2160h (90 days) at most."
+    - expression: >-
+        !has(object.spec.forProvider.startDate) &&
+        !has(object.spec.forProvider.endDate) &&
+        !has(object.spec.forProvider.rotateWhenChanged)
+      message: "startDate, endDate and rotateWhenChanged are not allowed; use endDateRelative."
+    - expression: >-
+        has(object.spec.forProvider.applicationIdRef) &&
+        !has(object.spec.forProvider.applicationIdSelector) &&
+        (variables.appId == '' || variables.appId == variables.oldAppId)
+      message: >-
+        The app must be named through applicationIdRef (an Application in
+        identity-apps), not by a literal ID or a selector.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v12-passwords
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v12-passwords
+  validationActions: ["Deny"]
+---
+# V13: what identity-apps may write to the password manager. An app keeps its
+# client secret in the same item as its other secrets, and the password manager
+# cannot limit a token to certain fields, so this rule does: only a field whose
+# name ends in "client ID" or "client secret" (clientSecret, OIDC_CLIENT_SECRET,
+# oidc-client-secret, client_id). A database password or cookie key in the same
+# item stays out of reach.
+# - property must be set: without it External Secrets writes the field
+#   "password".
+# - deletionPolicy Delete would remove the field when the PushSecret goes.
+# - A template or generator could put anything in the field, so the value must
+#   come from one named Secret in this namespace.
+# There is no provider exception: External Secrets only writes finalizers and
+# status, which leave spec unchanged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v13-push-secrets
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: identity-apps
+    resourceRules:
+      - apiGroups: ["external-secrets.io"]
+        apiVersions: ["*"]
+        resources: ["pushsecrets"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  validations:
+    - expression: >-
+        has(object.spec.data) && object.spec.data.size() > 0 &&
+        object.spec.data.all(d,
+        has(d.match.secretKey) && has(d.match.remoteRef.property) &&
+        d.match.remoteRef.property.matches('(?i)client[-_]?(id|secret)$'))
+      message: >-
+        Every data entry must name its secretKey and a property that ends in
+        client ID or client secret.
+    - expression: "object.spec.data.all(d, !has(d.metadata))"
+      message: "data[].metadata is not allowed."
+    - expression: >-
+        has(object.spec.selector.secret) && has(object.spec.selector.secret.name) &&
+        !has(object.spec.selector.secret.selector) &&
+        !has(object.spec.selector.generatorRef)
+      message: "selector must name one Secret; no label selector, no generator."
+    - expression: "!has(object.spec.template)"
+      message: "template is not allowed."
+    - expression: "!has(object.spec.deletionPolicy) || object.spec.deletionPolicy == 'None'"
+      message: "deletionPolicy must be absent or None."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v13-push-secrets
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v13-push-secrets
+  validationActions: ["Deny"]

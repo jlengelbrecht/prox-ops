@@ -10,22 +10,29 @@ is a placeholder.
 | `admitted.yaml` | Every object admitted (positive controls) |
 | `denied.yaml` | Every object denied, by the policy in its `Expect:` comment |
 | `after-setup.yaml` | Every object denied, after step 4 below |
-| `deleting.yaml` | Every object admitted, then held in the deleting state by step 6 below |
+| `deleting.yaml` | Every object admitted, then held in the deleting state by step 7 below |
+| `composed.yaml` | Every object admitted when Crossplane applies it (step 5); every managed resource denied for anyone else |
+| `composed-denied.yaml` | Every object denied when Crossplane applies it, by the policy in its `Expect:` comment (step 5) |
 
 ## Policies
 
 | ID | Policy | Rule |
 |---|---|---|
 | V1 | `crossplane-azuread-v1-no-cluster-providerconfig` | No `ClusterProviderConfig`, no legacy `azuread.upbound.io` `ProviderConfig` |
-| V2 | `crossplane-azuread-v2-managed-resources` | Namespaced `ProviderConfig` ref; no `*`, `Delete` or `LateInitialize` (absent field counts as `*`); no connection secret; Observe-only needs an external name |
-| V3 | `crossplane-azuread-v3-namespaces` | Invitations and groups in `identity-people`, applications and principals in `identity-apps`, access policies in `identity-ca` |
+| V2 | `crossplane-azuread-v2-managed-resources` | Namespaced `ProviderConfig` ref; no `*`, `Delete` or `LateInitialize` (absent field counts as `*`); no connection secret, except on a `Password`; Observe-only needs an external name |
+| V3 | `crossplane-azuread-v3-namespaces` | Invitations and groups in `identity-people`, applications, principals, passwords, role assignments and permission grants in `identity-apps`, access policies in `identity-ca` |
 | V4 | `crossplane-azuread-v4-invitations` | Guest only; no `message.additionalRecipients`; `forProvider`/`initProvider` immutable |
 | V5 | `crossplane-azuread-v5-providerconfig` | Identity namespaces only; `source: OIDCTokenFile` naming this namespace's own assertion file; `tenantID`/`clientID` matching `identity-guard-params`; no spec field outside an allowlist (so no `msiEndpoint`, `environment`, `secretRef`, `env`, `fs`); metadata-only updates are not re-checked |
-| V6 | `crossplane-azuread-v6-applications` | No application `password` |
+| V6 | `crossplane-azuread-v6-applications` | No `password` block inside an `Application` |
 | V7 | `crossplane-azuread-v7-conditional-access` | Observe-only unless `identity-ca` is labelled `identity.homelab0.org/ca-write=enabled`; then break-glass exclusion, report-only on create, review annotation to enforce |
-| V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names; Observe-only list |
+| V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; Observe-only list |
+| V9 | `crossplane-azuread-v9-principals` | No `useExisting`; a new `Principal` names an `Application` by reference, not a client ID |
+| V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
+| V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only for a `Principal` in `identity-apps`, by reference |
+| V12 | `crossplane-azuread-v12-passwords` | 90 days at most, only for an `Application` in `identity-apps`, by reference |
+| V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret; never deletes a field |
 
-V5, V7 and V8 read `identity-system/identity-guard-params` and deny everything
+V5, V7, V8 and V10 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
 
 ## Fixture to policy map
@@ -66,6 +73,8 @@ while it is missing.
 | `grp-observe-01` (deleting, annotation patch) | deleting | V8 |
 | `grp-admin-observe-01` (deleting, made writable) | deleting | V8 |
 
+The names in `composed-denied.yaml` start with the policy that must deny them.
+
 Each fixture breaks one rule. If a denial message names a different policy too,
 the fixture is wrong, not the policy.
 
@@ -76,7 +85,8 @@ requests are skipped by design.
 
 1. Install Crossplane and the provider from `kubernetes/apps/crossplane-system`
    (rendered with `kustomize build` and the HelmRelease values), and wait until
-   the five managed resource CRDs are served. Then create the namespaces and the
+   the eight managed resource CRDs are served. Install the External Secrets
+   CRDs as well. Then create the namespaces and the
    params ConfigMap. The namespaces matter: without them the API server rejects
    a fixture before admission policy runs, which would look like a pass.
 
@@ -124,11 +134,42 @@ requests are skipped by design.
    kubectl label namespace identity-ca identity.homelab0.org/ca-write-
    ```
 
-5. Finalizers are never stranded: `kubectl delete -f admitted.yaml` must
+5. Composed apps. Crossplane writes these under its own ServiceAccount, so
+   impersonate it:
+
+   ```bash
+   as_crossplane="--as=system:serviceaccount:crossplane-system:crossplane --as-group=system:masters"
+   as_provider="--as=system:serviceaccount:crossplane-system:provider-azuread --as-group=system:masters"
+
+   kubectl apply --server-side --dry-run=server $as_crossplane -f composed.yaml         # all admitted
+   kubectl apply --server-side --dry-run=server $as_crossplane -f composed-denied.yaml  # all denied
+   kubectl apply --server-side --dry-run=server -f composed.yaml
+     # every managed resource denied by V8; only the PushSecret is admitted
+
+   # After the provider has recorded an ID and resolved a reference, Crossplane
+   # may still update the object, but nobody can point it at another app.
+   kubectl apply --server-side $as_crossplane -f composed.yaml
+   kubectl patch password.applications.azuread.m.upbound.io composed-password -n identity-apps \
+     --type merge $as_provider \
+     -p '{"metadata":{"annotations":{"crossplane.io/external-name":"placeholder-key-01"}},"spec":{"forProvider":{"applicationId":"/applications/placeholder-app-02"}}}'
+
+   patch() { kubectl patch password.applications.azuread.m.upbound.io composed-password -n identity-apps \
+     --type merge --dry-run=server "$@"; }
+   patch $as_crossplane -p '{"spec":{"forProvider":{"endDateRelative":"720h"}}}'                              # admitted
+   patch $as_crossplane -p '{"spec":{"forProvider":{"applicationId":"/applications/placeholder-app-99"}}}'   # denied by V12
+   patch $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":"placeholder-key-99"}}}' # denied by V8
+   patch $as_crossplane -p '{"metadata":{"annotations":{"crossplane.io/external-name":null}}}'               # denied by V8
+   patch -p '{"spec":{"forProvider":{"endDateRelative":"720h"}}}'   # denied by V8: not Crossplane
+   patch -p '{"metadata":{"labels":{"placeholder":"label"}}}'       # admitted: spec and external name unchanged
+
+   kubectl delete -f composed.yaml
+   ```
+
+6. Finalizers are never stranded: `kubectl delete -f admitted.yaml` must
    complete. The provider removes its own finalizers, and its requests are not
    matched.
 
-6. Deleting state: a finalizer or other metadata-only change must still be
+7. Deleting state: a finalizer or other metadata-only change must still be
    allowed while a spec change must not. There is no fixture for V1 here: a
    `ClusterProviderConfig` is denied on create, so it can never reach the
    deleting state.
@@ -175,7 +216,10 @@ requests are skipped by design.
    # No resources found
    ```
 
-7. Fail-closed: `kubectl -n identity-system delete configmap
+8. Fail-closed: `kubectl -n identity-system delete configmap
    identity-guard-params`, then `kubectl apply --dry-run=server -f
    admitted.yaml`. Every managed resource must now be denied by V8, and the
-   AccessPolicy by V7 as well. The ProviderConfig is now denied by V5 too.
+   AccessPolicy by V7 as well. The ProviderConfig is now denied by V5 too. The
+   same goes for the managed resources in `composed.yaml` applied as Crossplane;
+   for the RoleAssignment the message may name V10 instead. The PushSecret stays
+   admitted, because V13 reads no settings.
