@@ -181,9 +181,9 @@ spec:
 # app kinds (applications, principals, passwords, roleassignments,
 # permissiongrants) under any name. It only does so from a Composition, and
 # those live in this repository. A plain manifest, applied by Flux or by hand,
-# still needs the list. Nobody can adopt an existing Entra object off the list,
-# Crossplane included: the external name must be listed, or be the one the
-# provider recorded.
+# still needs the list, and cannot change an object once Crossplane composes it.
+# Nobody can adopt an existing Entra object off the list, Crossplane included:
+# the external name must be listed, or be the one the provider recorded.
 #
 # ConfigMap keys, each a comma-separated list (<kind> is the plural resource:
 # invitations, groups, applications, principals, passwords, roleassignments,
@@ -199,6 +199,10 @@ spec:
 # the Observe-only list: a policy cannot see the object a reference points at. So
 # never list Microsoft Graph, any other Microsoft service principal, or the
 # provider's own apps.
+#
+# Leave the app kinds out of create-names. An app that Flux creates from a plain
+# manifest is not a composed object, so V14 does not stop Flux from deleting and
+# creating it again, which makes a second app in Entra.
 #
 # A created object keeps passing after the provider records its new external
 # name, as long as that annotation never changes or disappears afterwards.
@@ -252,8 +256,9 @@ spec:
     # finalizer orphans the Entra object rather than deleting it. A spec
     # change, or a change to the external-name annotation, is denied like any
     # other update. If the params ConfigMap is missing, the binding denies
-    # before this condition is evaluated; restore the ConfigMap, or delete
-    # this binding by hand (prune is disabled) and re-apply it after.
+    # before any condition is evaluated, also for the provider, so nothing can
+    # finish deleting. Restore the ConfigMap: V5 to V11 all read it, so deleting
+    # this one binding does not help.
     - name: not-a-metadata-only-update-while-deleting
       expression: >-
         request.operation == 'CREATE' ||
@@ -306,6 +311,15 @@ spec:
         'system:serviceaccount:kube-system:generic-garbage-collector',
         'system:serviceaccount:kube-system:storage-version-migrator-controller'] &&
         request.operation == 'UPDATE' && object.spec == oldObject.spec))
+    # True once Crossplane has composed the object, or has taken over one that
+    # was imported from a plain manifest. The marks are the ones V14 uses.
+    - name: alreadyComposed
+      expression: >-
+        request.operation == 'UPDATE' &&
+        ((has(oldObject.metadata.ownerReferences) &&
+        oldObject.metadata.ownerReferences.exists(r, has(r.controller) && r.controller)) ||
+        (has(oldObject.metadata.labels) &&
+        'crossplane.io/composite' in oldObject.metadata.labels))
     - name: observeOnlyNames
       expression: >-
         'observe-only-external-names' in variables.data
@@ -325,6 +339,8 @@ spec:
       message: >-
         This managed resource's external name (or, for a new object, its
         name) is not on the allowlist in identity-system/identity-guard-params.
+    - expression: "!variables.alreadyComposed || variables.composedAppKind"
+      message: "This object is composed by Crossplane; change the object it is composed from instead."
     - expression: "!(variables.externalName in variables.observeOnlyNames) || variables.observeOnly"
       message: "This external name is listed as Observe-only; spec.managementPolicies must be exactly Observe."
 ---

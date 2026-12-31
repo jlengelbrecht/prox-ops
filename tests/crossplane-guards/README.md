@@ -23,16 +23,17 @@ is a placeholder.
 | V3 | `crossplane-azuread-v3-namespaces` | Invitations and groups in `identity-people`, applications, principals, passwords, role assignments and permission grants in `identity-apps`, access policies in `identity-ca` |
 | V4 | `crossplane-azuread-v4-invitations` | Guest only; no `message.additionalRecipients`; `forProvider`/`initProvider` immutable |
 | V5 | `crossplane-azuread-v5-providerconfig` | Identity namespaces only; `source: OIDCTokenFile` naming this namespace's own assertion file; `tenantID`/`clientID` matching `identity-guard-params`; no spec field outside an allowlist (so no `msiEndpoint`, `environment`, `secretRef`, `env`, `fs`); metadata-only updates are not re-checked |
-| V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; no `password` block |
+| V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; no `password` block, no gallery template |
 | V7 | `crossplane-azuread-v7-conditional-access` | Observe-only unless `identity-ca` is labelled `identity.homelab0.org/ca-write=enabled`; then break-glass exclusion, report-only on create, review annotation to enforce |
-| V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; Observe-only list |
+| V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; a composed object is only changed by Crossplane; Observe-only list |
 | V9 | `crossplane-azuread-v9-principals` | No `useExisting`; names an `Application` by reference, not a client ID; assignment required; the provider is the only owner |
 | V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
 | V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only on Microsoft Graph (`graph-principal-id`), only for a `Principal` in `identity-apps`, by reference |
 | V12 | `crossplane-azuread-v12-passwords` | 90 days at most, only for an `Application` in `identity-apps`, by reference; names the Secret for its value |
 | V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret; never deletes a field |
-| V14 | `crossplane-azuread-v14-composed-deletes` | An app object with a controller owner is only deleted by Crossplane, the garbage collector or the namespace controller |
+| V14 | `crossplane-azuread-v14-composed-deletes` | An app object with a controller owner or the label `crossplane.io/composite` is only deleted by Crossplane, the garbage collector or the namespace controller |
 | V15 | `crossplane-azuread-v15-app-status` | Only the provider writes the status of an app object |
+| V16 | `crossplane-azuread-v16-identity-namespaces` | `identity-people`, `identity-apps` and `identity-ca` can't be deleted |
 
 V5 to V11 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
@@ -211,8 +212,12 @@ requests are skipped by design.
    try $principal composed-principal --subresource=status -p '{"status":{"atProvider":{"objectId":"placeholder-id-99"}}}'                # V15
    try $principal composed-principal --subresource=status $as_provider -p '{"status":{"atProvider":{"objectId":"placeholder-id-02"}}}'   # admitted
 
-   # Crossplane sets a controller owner on everything it composes. From then on
-   # nobody else can delete the object.
+   # Crossplane sets a controller owner and a label on everything it composes.
+   # Either one is enough: nobody else can delete the object.
+   kubectl patch $grant composed-grant -n identity-apps --type merge $as_crossplane \
+     -p '{"metadata":{"labels":{"crossplane.io/composite":"placeholder"}}}'
+   kubectl delete $grant composed-grant -n identity-apps --dry-run=server                        # denied by V14
+   try $grant composed-grant -p '{"metadata":{"labels":{"crossplane.io/composite":null}}}'       # denied by V8
    kubectl create configmap placeholder-owner -n identity-apps
    uid=$(kubectl get configmap placeholder-owner -n identity-apps -o jsonpath='{.metadata.uid}')
    kubectl patch $password composed-password -n identity-apps --type merge $as_crossplane \
@@ -223,7 +228,18 @@ requests are skipped by design.
    kubectl delete configmap placeholder-owner -n identity-apps
    kubectl wait --for=delete $password/composed-password -n identity-apps --timeout=30s          # the garbage collector may
 
-   kubectl delete -f composed.yaml --ignore-not-found
+   # The list does not help either once Crossplane has taken over an imported
+   # object: application-observe-01 has a listed external name.
+   application=application.applications.azuread.m.upbound.io
+   kubectl apply -f admitted.yaml
+   try $application application-observe-01 -p '{"metadata":{"labels":{"placeholder":"label"}}}'  # admitted: still a plain import
+   kubectl patch $application application-observe-01 -n identity-apps --type merge $as_crossplane \
+     -p '{"metadata":{"labels":{"crossplane.io/composite":"placeholder"}}}'
+   try $application application-observe-01 -p '{"metadata":{"labels":{"placeholder":"label"}}}'  # denied by V8
+   try $application application-observe-01 -p '{"spec":{"forProvider":{"notes":"placeholder"}}}' # denied by V8
+   kubectl delete -f composed.yaml -f admitted.yaml --ignore-not-found $as_crossplane
+
+   kubectl delete namespace identity-people identity-apps identity-ca --dry-run=server           # each denied by V16
    ```
 
 6. Finalizers are never stranded: `kubectl delete -f admitted.yaml` must

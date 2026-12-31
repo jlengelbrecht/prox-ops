@@ -1,5 +1,5 @@
 ---
-# ValidatingAdmissionPolicies for provider-azuread (V1-V15). All cluster-scoped,
+# ValidatingAdmissionPolicies for provider-azuread (V1-V16). All cluster-scoped,
 # so no namespace transformer. Negative fixtures live outside the Flux path, in
 # tests/crossplane-guards/.
 apiVersion: kustomize.config.k8s.io/v1beta1

@@ -1,7 +1,9 @@
 ---
 # Rules for the kinds that make up one Entra app. Same conventions as
 # ./vap-managed-resources.yaml: the provider's own requests are skipped, an
-# UPDATE that leaves spec unchanged is skipped, failurePolicy is Fail.
+# UPDATE that leaves spec unchanged is skipped, failurePolicy is Fail. One
+# exception: while the params ConfigMap is missing, V6 and V9 to V11 deny every
+# request for their kind, the provider's too (see V8).
 #
 # The provider resolves a *Ref to an ID and writes it into the sibling field
 # (applicationIdRef fills applicationId). So where a rule asks for a reference,
@@ -27,6 +29,8 @@
 #   nothing, but one click on "Grant admin consent" would approve all of it.
 # - No password block: a client secret is its own Password object, held to 90
 #   days by V12, and one made here would escape that.
+# - No gallery template: Entra would add a service principal along with the app,
+#   and V9 never sees that one.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -69,6 +73,8 @@ spec:
       message: "initProvider must be empty on an Application."
     - expression: "!has(object.spec.forProvider.password)"
       message: "Use a Password object for a client secret, not the Application's password block."
+    - expression: "!has(object.spec.forProvider.templateId)"
+      message: "templateId is not allowed; it creates a service principal outside these rules."
     - expression: >-
         !has(object.spec.forProvider.signInAudience) ||
         object.spec.forProvider.signInAudience == 'AzureADMyOrg'
@@ -497,8 +503,13 @@ spec:
 # deletes by itself when an apply is refused and the manifest carries
 # kustomize.toolkit.fluxcd.io/force, so a refusal by V8 alone is not enough.
 #
-# To remove an app, remove the object it is composed from. In an emergency a
-# cluster admin can delete this policy's binding; Flux puts it back.
+# A composed object is recognised by its controller owner or by the label
+# Crossplane puts on everything it composes. The label stays when the owner is
+# deleted with --cascade=orphan, and V8 lets nobody else remove it.
+#
+# To remove an app, remove the object it is composed from. In an emergency, or to
+# clean up an orphan, a cluster admin can delete this policy's binding; Flux puts
+# it back.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -527,8 +538,10 @@ spec:
         operations: ["DELETE"]
   validations:
     - expression: >-
-        !has(oldObject.metadata.ownerReferences) ||
-        !oldObject.metadata.ownerReferences.exists(r, has(r.controller) && r.controller) ||
+        ((!has(oldObject.metadata.ownerReferences) ||
+        !oldObject.metadata.ownerReferences.exists(r, has(r.controller) && r.controller)) &&
+        (!has(oldObject.metadata.labels) ||
+        !('crossplane.io/composite' in oldObject.metadata.labels))) ||
         request.userInfo.username in [
         'system:serviceaccount:crossplane-system:crossplane',
         'system:serviceaccount:kube-system:generic-garbage-collector',
@@ -586,4 +599,38 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: crossplane-azuread-v15-app-status
+  validationActions: ["Deny"]
+---
+# V16: the identity namespaces stay. Deleting one deletes every object in it,
+# with the recorded IDs and the stored client secrets, and V14 has to let the
+# namespace controller do that. A Role with every right inside the namespace is
+# enough to delete it. In an emergency a cluster admin can delete this policy's
+# binding; Flux puts it back.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v16-identity-namespaces
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["namespaces"]
+        operations: ["DELETE"]
+        resourceNames: ["identity-people", "identity-apps", "identity-ca"]
+  validations:
+    - expression: "false"
+      message: "This namespace holds the recorded IDs of Entra objects and must not be deleted."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v16-identity-namespaces
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v16-identity-namespaces
   validationActions: ["Deny"]
