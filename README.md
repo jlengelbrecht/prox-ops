@@ -51,7 +51,7 @@ The design goals are:
 - **Reproducibility** — every node, network, and workload is declared in Git. The cluster can be rebuilt from a clean Proxmox install.
 - **Immutable nodes, upgraded in place** — Talos nodes are immutable and API-driven. [tuppr](https://github.com/home-operations/tuppr) upgrades Talos and Kubernetes one node at a time from versions committed here; Image Factory schematics are the single source of truth for kernel args and drivers.
 - **GitOps end-to-end** — Flux v2 reconciles every workload from `main`. Direct cluster mutation is reserved for emergency rollback.
-- **Encrypted by default** — secrets live in Git as SOPS+age ciphertext, fed into the cluster via External Secrets Operator + 1Password Connect.
+- **App secrets stay out of Git** — External Secrets Operator reads them, mostly from 1Password through 1Password Connect. The few files the cluster needs before that works are in Git, encrypted with SOPS and age.
 
 ## ✨ Features
 
@@ -299,7 +299,7 @@ task --list
 
 ## 🔐 Security Posture
 
-- All secrets committed to Git are encrypted with [SOPS](https://github.com/getsops/sops) using age. Plaintext secret values never reach `main`.
+- App secrets never go into Git, not even encrypted. The few files the cluster needs to start (Talos, the 1Password Connect logins and the age key) are encrypted with [SOPS](https://github.com/getsops/sops) using age. Plaintext secret values never reach `main`.
 - Runtime secrets are fetched from 1Password via the External Secrets Operator + 1Password Connect — application manifests reference `existingSecret`, never literals.
 - WAN ingress is exclusively via Cloudflare Tunnel; the homelab has no inbound ports open to the internet.
 - Authentik provides SSO for internal services. cert-manager issues TLS for everything via Let's Encrypt.
