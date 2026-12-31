@@ -1,0 +1,157 @@
+---
+# Agent Substrate: starts agent runs in sandboxes, gives each run its own
+# certificate, and lets it out only through one gateway that checks it.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: substrate
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: substrate
+  interval: 1h
+  timeout: 10m
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    # Its own release, in atelet.yaml.
+    atelet:
+      enabled: false
+    # Paused sandboxes go to the cluster's object store instead.
+    rustfs:
+      enabled: false
+    # kagent needs both.
+    preview: [PerTemplateSnapshotLocation, GoldenEgressPolicy]
+    ateApi:
+      snapshotLocation: s3://kagent-snapshots/
+      authorization:
+        bootstrapOwners:
+          - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+          - system:serviceaccount:ate-system:ate-client
+    atenetRouter:
+      ingressAllowedSPIFFEIDs:
+        - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+    credentialProvider:
+      # An agent only gets keys from its own namespace.
+      namespacePolicies:
+        - atespace: agent-cluster-check
+          allowedNamespaces: [agent-cluster-check]
+    objectStorePlugin:
+      extraEnv:
+        - name: AWS_ENDPOINT_URL
+          value: http://rgw.object-store.svc.cluster.local
+        - name: AWS_REGION
+          value: us-east-1
+        - name: AWS_S3_USE_PATH_STYLE
+          value: "true"
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef: {name: kagent-snapshots-s3, key: AWS_ACCESS_KEY_ID}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef: {name: kagent-snapshots-s3, key: AWS_SECRET_ACCESS_KEY}
+  postRenderers:
+    - kustomize:
+        patches:
+          # Rights. The writes that are left out here are in
+          # kagent-sandbox/workers and agent-cluster-check/agent.
+          - target: {kind: ClusterRoleBinding, name: k8s-credential-provider-secret-reader}
+            patch: |
+              $patch: delete
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: ClusterRoleBinding
+              metadata:
+                name: k8s-credential-provider-secret-reader
+          - target: {kind: ClusterRole, name: ate-controller}
+            patch: |
+              - op: replace
+                path: /rules
+                value:
+                  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+                  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, watch]}
+                  - {apiGroups: [apps], resources: [replicasets], verbs: [get]}
+                  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch]}
+                  - {apiGroups: [ate.dev], resources: [sandboxconfigs], verbs: [get, list, patch, watch]}
+                  - {apiGroups: [ate.dev], resources: [workerpools], verbs: [get, list, watch]}
+                  - {apiGroups: [certificates.k8s.io], resources: [clustertrustbundles], verbs: [create, delete, get, list, patch, update, watch]}
+                  - {apiGroups: [certificates.k8s.io], resources: [signers], resourceNames: ["egress-mitm.ate.dev/*"], verbs: [attest]}
+                  - {apiGroups: [events.k8s.io], resources: [events], verbs: [create, patch]}
+          # The chart opens the router to every pod. networkpolicy.yaml has its own
+          # rule, for kagent only.
+          - target: {kind: NetworkPolicy, name: atenet-router}
+            patch: |
+              $patch: delete
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: atenet-router
+          # The chart fixes these three at one copy. Two were tested, including the
+          # loss of a node. ate-controller stays at one: agents run without it.
+          - target: {kind: Deployment, name: atenet-router|atenet-egress|k8s-credential-provider}
+            patch: |
+              - op: replace
+                path: /spec/replicas
+                value: 2
+          # Copies on different Proxmox hosts. The pods are told apart by "app".
+          - target: {kind: Deployment, name: ate-api-server}
+            patch: |
+              - op: add
+                path: /spec/template/spec/topologySpreadConstraints
+                value:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    matchLabelKeys: [pod-template-hash]
+                    labelSelector: {matchLabels: {app: ate-api-server}}
+          - target: {kind: Deployment, name: ate-idp-server}
+            patch: |
+              - op: add
+                path: /spec/template/spec/topologySpreadConstraints
+                value:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    matchLabelKeys: [pod-template-hash]
+                    labelSelector: {matchLabels: {app: ate-idp-server}}
+          - target: {kind: Deployment, name: atenet-router}
+            patch: |
+              - op: add
+                path: /spec/template/spec/topologySpreadConstraints
+                value:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    matchLabelKeys: [pod-template-hash]
+                    labelSelector: {matchLabels: {app: atenet-router}}
+          - target: {kind: Deployment, name: atenet-egress}
+            patch: |
+              - op: add
+                path: /spec/template/spec/topologySpreadConstraints
+                value:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    matchLabelKeys: [pod-template-hash]
+                    labelSelector: {matchLabels: {app: atenet-egress}}
+          - target: {kind: Deployment, name: k8s-credential-provider}
+            patch: |
+              - op: add
+                path: /spec/template/spec/topologySpreadConstraints
+                value:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    matchLabelKeys: [pod-template-hash]
+                    labelSelector: {matchLabels: {app: k8s-credential-provider}}
+          # Each copy of the cluster tools remembers its own callers, so one sandbox
+          # worker has to keep reaching the same gateway, and that gateway the same
+          # tools (see kagent/app). Without this, runs silently start without tools.
+          - target: {kind: Service, name: atenet-egress}
+            patch: |
+              - op: add
+                path: /spec/sessionAffinity
+                value: ClientIP

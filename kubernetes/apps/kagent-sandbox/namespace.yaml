@@ -1,0 +1,15 @@
+---
+# The pods that hold running agents. They need SYS_ADMIN and NET_ADMIN to build a
+# sandbox around each run, so they are on their own here, away from kagent's
+# database logins and sign-in secret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kagent-sandbox
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    kubernetes.io/metadata.name: kagent-sandbox
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged

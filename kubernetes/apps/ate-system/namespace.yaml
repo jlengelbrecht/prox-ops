@@ -1,7 +1,7 @@
 ---
-# Agent Substrate, the sandbox system under kagent. Only its definitions and
-# Secrets are here; nothing runs yet. Its node agent needs root and host folders,
-# so lift "restricted" only in the change that adds it.
+# Agent Substrate, the sandbox system under kagent. "privileged" is for one
+# workload, the node agent (atelet), which needs root and folders of the node.
+# The other parts run without either.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -10,6 +10,6 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     kubernetes.io/metadata.name: ate-system
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged

@@ -1,0 +1,39 @@
+---
+# Signs the certificates Substrate's parts use among themselves. Every Substrate
+# pod waits for its certificate, so nothing starts without this.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: substrate-podcert
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: substrate-podcert
+  interval: 1h
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  postRenderers:
+    - kustomize:
+        patches:
+          # The chart fixes one copy, although copies share the work by lease. It
+          # also leaves out the seccomp profile that "restricted" asks for.
+          - target: {kind: Deployment, name: podcertificate-controller}
+            patch: |
+              - op: replace
+                path: /spec/replicas
+                value: 2
+              - op: add
+                path: /spec/template/spec/securityContext
+                value: {seccompProfile: {type: RuntimeDefault}}
+              - op: add
+                path: /spec/template/spec/topologySpreadConstraints
+                value:
+                  - maxSkew: 1
+                    topologyKey: topology.kubernetes.io/zone
+                    whenUnsatisfiable: DoNotSchedule
+                    matchLabelKeys: [pod-template-hash]
+                    labelSelector: {matchLabels: {app: podcertificate-controller}}

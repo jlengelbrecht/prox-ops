@@ -1,0 +1,30 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app kagent
+  namespace: flux-system
+spec:
+  targetNamespace: kagent
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  path: ./kubernetes/apps/kagent/kagent/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: true
+  interval: 1h
+  retryInterval: 2m
+  timeout: 10m
+  dependsOn:
+    - name: kagent-crds
+    - name: kagent-database
+    - name: substrate
+      namespace: ate-system
+    - name: external-secrets-operator
+      namespace: flux-system
+    - name: 1password-connect
+      namespace: flux-system

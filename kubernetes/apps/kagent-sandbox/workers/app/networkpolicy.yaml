@@ -1,0 +1,31 @@
+---
+# Agents run in here. The network they see ends at Substrate's gateway: no
+# internet, no Kubernetes API and no other pod.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: worker
+spec:
+  endpointSelector:
+    matchLabels:
+      ate.dev/worker-pool: kagent-default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ate-system
+            app: atenet-router
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}, {port: "8443", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]

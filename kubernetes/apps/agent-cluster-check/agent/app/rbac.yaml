@@ -1,0 +1,16 @@
+---
+# The part that adds keys to an agent's calls may read Secrets in the agent
+# namespaces only. The chart's cluster-wide binding is removed in
+# ate-system/substrate, so every agent namespace needs its own binding.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agent-secret-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8s-credential-provider-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: k8s-credential-provider
+    namespace: ate-system

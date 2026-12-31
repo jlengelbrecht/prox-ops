@@ -9,10 +9,11 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  instances: 1
-  # With one instance the disruption budget would block every node drain, and so
-  # every Talos upgrade of the node it runs on.
-  enablePDB: false
+  instances: 2
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
   # The default waits up to 180 seconds for the apps to hang up, which holds up a
   # drain for nothing: they never do.
   smartShutdownTimeout: 15

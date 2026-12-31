@@ -50,6 +50,18 @@
     },
     {
       "customType": "regex",
+      "description": "Track the sandbox worker image of Agent Substrate, which the WorkerPool names itself",
+      "managerFilePatterns": [
+        "/^kubernetes/apps/kagent-sandbox/workers/app/workerpool\\.yaml$/"
+      ],
+      "matchStrings": [
+        "workerImage: (?<depName>ghcr\\.io/kagent-dev/substrate/ateworker-gvisor):(?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       "description": "Track Nyctr image release and digest without adding an image tag value",
       "managerFilePatterns": [
         "/^kubernetes/apps/security/nyctr/app/helmrelease\\.yaml$/"
