@@ -25,7 +25,7 @@ metadata:
   name: grp-observe-01
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-group-01
+    crossplane.io/external-name: /groups/placeholder-group-01
   finalizers:
     - test.example.org/hold
 spec:
@@ -43,7 +43,7 @@ metadata:
   name: grp-admin-observe-01
   namespace: identity-people
   annotations:
-    crossplane.io/external-name: placeholder-admin-group-01
+    crossplane.io/external-name: /groups/placeholder-admin-group-01
   finalizers:
     - test.example.org/hold
 spec:

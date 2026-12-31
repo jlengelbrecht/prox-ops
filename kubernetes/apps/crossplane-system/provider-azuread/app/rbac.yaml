@@ -4,14 +4,17 @@
 # this pod "*" on every Secret, ConfigMap, Event and Lease in the cluster.
 #
 # What the provider gets, and where:
-#   cluster-wide  the five activated managed resource kinds (no create, no
+#   cluster-wide  the eight activated managed resource kinds (no create, no
 #                 delete), their status and finalizers; the provider-config
 #                 and usage kinds; read on CRDs (SafeStart gates controllers on
 #                 them); create/patch on Events (recorded in the MR namespace).
 #   this namespace leader-election Leases (the provider uses a Lease lock, not ConfigMaps).
-#   identity-*     nothing: the provider authenticates with an HSM-signed
-#                 assertion file, not a Secret, so it reads no Secret
-#                 anywhere.
+#   identity-apps Secrets, to store the client secrets it creates. That Role is
+#                 in ../../../identity-system/tenants/app/rbac.yaml, next to the
+#                 namespace it needs.
+#   other identity-* namespaces: nothing. The provider authenticates with an
+#                 HSM-signed assertion file, not a Secret, so it reads no Secret
+#                 outside identity-apps.
 #
 # A provider upgrade that adds or renames a kind must be checked against this
 # file; nothing regenerates it.
@@ -29,7 +32,7 @@ rules:
     resources: ["groups", "groups/status"]
     verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["applications.azuread.m.upbound.io"]
-    resources: ["applications", "applications/status"]
+    resources: ["applications", "applications/status", "passwords", "passwords/status"]
     verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
     resources: ["principals", "principals/status"]
@@ -37,12 +40,20 @@ rules:
   - apiGroups: ["conditionalaccess.azuread.m.upbound.io"]
     resources: ["accesspolicies", "accesspolicies/status"]
     verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["app.azuread.m.upbound.io"]
+    resources: ["roleassignments", "roleassignments/status"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+    resources: ["permissiongrants", "permissiongrants/status"]
+    verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups:
       - invitations.azuread.m.upbound.io
       - groups.azuread.m.upbound.io
       - applications.azuread.m.upbound.io
       - serviceprincipals.azuread.m.upbound.io
       - conditionalaccess.azuread.m.upbound.io
+      - app.azuread.m.upbound.io
+      - serviceprincipaldelegated.azuread.m.upbound.io
     resources: ["*/finalizers"]
     verbs: ["update"]
   # Namespaced provider configs. The usage tracker records a

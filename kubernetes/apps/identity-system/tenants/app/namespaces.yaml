@@ -2,9 +2,11 @@
 # These three namespaces hold Crossplane-managed Entra resources and one
 # ProviderConfig each: invitations/groups in identity-people, applications/
 # service principals in identity-apps, conditional-access policies in
-# identity-ca. Nothing else runs here - no credential Secrets, since the
-# provider authenticates with the HSM-signed assertion file its own sidecar
-# writes, not a per-namespace credential.
+# identity-ca. Nothing else runs here. The provider authenticates with the
+# HSM-signed assertion file its own sidecar writes, not a per-namespace
+# credential, so the only Secrets are in identity-apps: the client secrets the
+# provider creates for apps. Put no other Secret there, because the provider can
+# read and change every Secret in that namespace.
 #
 # Prune is disabled on all three: deleting a namespace would delete every
 # managed resource in it, and each managed resource's finalizer blocks that

@@ -1,7 +1,7 @@
 ---
 # Shared shape of the managed resource policies below:
 #
-# - They match the five activated kinds only.
+# - They match the eight activated kinds only.
 # - Requests from the provider's own ServiceAccount are skipped. The provider
 #   writes finalizers, the external-name annotation after a create, and
 #   resolved references; it already holds the Graph credential, so these
@@ -14,8 +14,9 @@
 # - failurePolicy Fail on every policy: an evaluation error denies.
 
 # V2: every MR names a namespaced ProviderConfig, never allows Delete, "*" or
-# LateInitialize, writes no connection secret, and an Observe-only MR carries an
-# external name.
+# LateInitialize, and an Observe-only MR carries an external name. Only a client
+# secret (applications Password) may write a connection secret: that Secret is
+# the one place the value exists after Entra creates it.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -36,11 +37,19 @@ spec:
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications"]
+        resources: ["applications", "passwords"]
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
         resources: ["principals"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["app.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["roleassignments"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["permissiongrants"]
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["conditionalaccess.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -74,8 +83,11 @@ spec:
       message: >-
         spec.providerConfigRef must name a namespaced ProviderConfig
         (the CRD default is ClusterProviderConfig/default).
-    - expression: "!has(object.spec.writeConnectionSecretToRef)"
-      message: "spec.writeConnectionSecretToRef is not allowed."
+    - expression: >-
+        !has(object.spec.writeConnectionSecretToRef) ||
+        (request.resource.group == 'applications.azuread.m.upbound.io' &&
+        request.resource.resource == 'passwords')
+      message: "spec.writeConnectionSecretToRef is only allowed on an applications Password."
     - expression: "!variables.observeOnly || variables.externalName != ''"
       message: "An Observe-only managed resource must carry the crossplane.io/external-name annotation."
 ---
@@ -111,11 +123,19 @@ spec:
         operations: ["CREATE"]
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications"]
+        resources: ["applications", "passwords"]
         operations: ["CREATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
         resources: ["principals"]
+        operations: ["CREATE"]
+      - apiGroups: ["app.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["roleassignments"]
+        operations: ["CREATE"]
+      - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["permissiongrants"]
         operations: ["CREATE"]
       - apiGroups: ["conditionalaccess.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -126,15 +146,17 @@ spec:
       expression: >-
         {'invitations': 'identity-people', 'groups': 'identity-people',
         'applications': 'identity-apps', 'principals': 'identity-apps',
-        'accesspolicies': 'identity-ca'}
+        'passwords': 'identity-apps', 'roleassignments': 'identity-apps',
+        'permissiongrants': 'identity-apps', 'accesspolicies': 'identity-ca'}
   validations:
     - expression: >-
         request.resource.resource in variables.home &&
         variables.home[request.resource.resource] == request.namespace
       message: >-
         Wrong namespace for this kind: invitations and groups belong in
-        identity-people, applications and principals in identity-apps,
-        accesspolicies in identity-ca.
+        identity-people, applications, principals, passwords,
+        roleassignments and permissiongrants in identity-apps, accesspolicies
+        in identity-ca.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -155,16 +177,35 @@ spec:
 # write identity-system, so a bad commit there cannot widen the lists. Until that
 # ConfigMap exists every request is denied (parameterNotFoundAction: Deny).
 #
+# One exception to create-names: Crossplane itself may create new objects of the
+# app kinds (applications, principals, passwords, roleassignments,
+# permissiongrants) under any name. It only does so from a Composition, and
+# those live in this repository. A plain manifest, applied by Flux or by hand,
+# still needs the list, and cannot change an object once Crossplane composes it.
+# Nobody can adopt an existing Entra object off the list, Crossplane included:
+# the external name must be listed, or be the one the provider recorded.
+#
 # ConfigMap keys, each a comma-separated list (<kind> is the plural resource:
-# invitations, groups, applications, principals, accesspolicies):
+# invitations, groups, applications, principals, passwords, roleassignments,
+# permissiongrants, accesspolicies):
 #   external-names.<kind>         external names an MR of that kind may carry
 #   create-names.<kind>           metadata.name values that may create a new
 #                                 object (no external name yet)
 #   observe-only-external-names   external names whose MR must be Observe-only
 #                                 (admin-type groups, at least)
 #
+# An app on external-names.applications or external-names.principals can be given
+# a client secret, access for a group and a scope approval, also when it is on
+# the Observe-only list: a policy cannot see the object a reference points at. So
+# never list Microsoft Graph, any other Microsoft service principal, or the
+# provider's own apps.
+#
+# Leave the app kinds out of create-names. An app that Flux creates from a plain
+# manifest is not a composed object, so V14 does not stop Flux from deleting and
+# creating it again, which makes a second app in Entra.
+#
 # A created object keeps passing after the provider records its new external
-# name, as long as that annotation never changes afterwards.
+# name, as long as that annotation never changes or disappears afterwards.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -188,11 +229,19 @@ spec:
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications"]
+        resources: ["applications", "passwords"]
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
         resources: ["principals"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["app.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["roleassignments"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["permissiongrants"]
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["conditionalaccess.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -207,8 +256,9 @@ spec:
     # finalizer orphans the Entra object rather than deleting it. A spec
     # change, or a change to the external-name annotation, is denied like any
     # other update. If the params ConfigMap is missing, the binding denies
-    # before this condition is evaluated; restore the ConfigMap, or delete
-    # this binding by hand (prune is disabled) and re-apply it after.
+    # before any condition is evaluated, also for the provider, so nothing can
+    # finish deleting. Restore the ConfigMap: V5 to V11 all read it, so deleting
+    # this one binding does not help.
     - name: not-a-metadata-only-update-while-deleting
       expression: >-
         request.operation == 'CREATE' ||
@@ -246,6 +296,36 @@ spec:
         ('create-names.' + variables.kind) in variables.data
         ? variables.data['create-names.' + variables.kind].split(',').map(s, s.trim()).filter(s, s != '')
         : []
+    - name: appKind
+      expression: >-
+        variables.kind in ['applications', 'principals', 'passwords',
+        'roleassignments', 'permissiongrants']
+    # True for an app kind written by Crossplane itself. Two Kubernetes
+    # controllers may update such an object without changing its spec: the
+    # garbage collector, to drop an owner reference, and the storage version
+    # migrator, to store it in a new API version. Nobody else may: with an
+    # unchanged copy of the object in Git, Flux would count it as its own (see
+    # V14 for deletes).
+    - name: composedAppKind
+      expression: >-
+        variables.appKind &&
+        (request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane' ||
+        (request.userInfo.username in [
+        'system:serviceaccount:kube-system:generic-garbage-collector',
+        'system:serviceaccount:kube-system:storage-version-migrator-controller'] &&
+        request.operation == 'UPDATE' && object.spec == oldObject.spec))
+    # True for an app kind that carries a mark of a composed object, before or
+    # after the request. The marks are the ones V14 uses. Before: Crossplane has
+    # composed the object, or has taken over one imported from a plain manifest.
+    # After: nobody else may set a mark, because the object could then no longer
+    # be changed or removed by the one who manages it.
+    - name: markedAsComposed
+      expression: >-
+        variables.appKind &&
+        (request.operation == 'UPDATE' ? [object, oldObject] : [object]).exists(o,
+        (has(o.metadata.ownerReferences) &&
+        o.metadata.ownerReferences.exists(r, has(r.controller) && r.controller)) ||
+        (has(o.metadata.labels) && 'crossplane.io/composite' in o.metadata.labels))
     - name: observeOnlyNames
       expression: >-
         'observe-only-external-names' in variables.data
@@ -259,12 +339,17 @@ spec:
     - expression: >-
         (variables.externalName != '' &&
         variables.externalName in variables.allowedExternalNames) ||
-        (object.metadata.name in variables.allowedCreateNames &&
-        (variables.externalName == '' ||
-        (request.operation == 'UPDATE' && variables.externalName == variables.oldExternalName)))
+        (variables.externalName == variables.oldExternalName &&
+        (object.metadata.name in variables.allowedCreateNames ||
+        variables.composedAppKind))
       message: >-
         This managed resource's external name (or, for a new object, its
         name) is not on the allowlist in identity-system/identity-guard-params.
+    - expression: "!variables.markedAsComposed || variables.composedAppKind"
+      message: >-
+        Only Crossplane may write an app object with a controller owner or the
+        label crossplane.io/composite; change the object it is composed from
+        instead.
     - expression: "!(variables.externalName in variables.observeOnlyNames) || variables.observeOnly"
       message: "This external name is listed as Observe-only; spec.managementPolicies must be exactly Observe."
 ---
