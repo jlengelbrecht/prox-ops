@@ -393,7 +393,9 @@ data:
           intercept_header_auth: true
           internal_host_ssl_validation: true
       # Wizarr - Forward Auth. The skip paths are the public invite pages.
-      # /setup stays out of them because it holds admin pages.
+      # /setup stays out of them because it holds admin pages. Of /plex only the
+      # page Plex sends people back to is public; on phones it finishes the
+      # sign-in for the invite page.
       - model: authentik_providers_proxy.proxyprovider
         id: proxy-wizarr
         identifiers:
@@ -417,6 +419,7 @@ data:
           skip_path_regex: |
             ^/join($|/.*)
             ^/j($|/.*)
+            ^/plex/callback$
             ^/static($|/.*)
             ^/wizard($|/.*)
             ^/image-proxy($|/.*)

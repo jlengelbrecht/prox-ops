@@ -36,9 +36,9 @@ class WizarrAccess(unittest.TestCase):
         def is_open(path):
             return any(p.search(path) for p in patterns)
 
-        for path in ("/j/abc123", "/join", "/wizard/", "/static/js/app.js", "/image-proxy", "/cinema-posters"):
+        for path in ("/j/abc123", "/join", "/wizard/", "/static/js/app.js", "/image-proxy", "/cinema-posters", "/plex/callback"):
             self.assertTrue(is_open(path), path)
-        for path in ("/", "/login", "/admin", "/setup", "/setup/", "/setup/invite", "/settings/servers", "/api/users"):
+        for path in ("/", "/login", "/admin", "/setup", "/setup/", "/setup/invite", "/settings/servers", "/api/users", "/plex", "/plex/scan", "/plex/scan-specific", "/plex/callback/x"):
             self.assertFalse(is_open(path), path)
 
     def test_plex_source_stays_removed(self):
