@@ -16,7 +16,7 @@
 4. **Flux Dependency Impacts**: [HelmRelease/Kustomization dependencies affected]
 5. **Resource Changes**: [CPU/memory/storage changes]
 
-**Key Items**: [Flag Talos constraints, SOPS encryption, ExternalSecrets prominently]
+**Key Items**: [Flag Talos constraints, ExternalSecrets and any new SOPS file prominently]
 ```
 
 **Review Profile**: Be assertive. Flag all issues clearly. Prioritize security, reliability, and GitOps compliance. Do not approve PRs with unresolved critical or high-severity issues.
@@ -53,7 +53,7 @@ When reviewing PRs, focus on these critical aspects:
 
 **✅ MUST CHECK:**
 - No plaintext secrets, passwords, API tokens, or credentials
-- Secrets encrypted with SOPS (files ending in `.sops.yaml`)
+- App secrets come through an ExternalSecret, normally from 1Password. Flag any new `.sops.yaml` file
 - No exposure of internal IPs, private infrastructure details
 - CiliumNetworkPolicy uses least-privilege networking
 - Pod Security Standards appropriate for workload
@@ -186,7 +186,7 @@ When reviewing PRs, focus on these critical aspects:
 
 ### 4. Security Oversights
 **Wrong**: Ignoring plaintext secrets in ConfigMap
-**Right**: Flag any credentials not using SOPS or ExternalSecret
+**Right**: Flag any credentials not using an ExternalSecret
 
 ### 5. Incomplete Testing Plans
 **Wrong**: "Deploy and verify it works"
@@ -228,20 +228,20 @@ Rate issues by severity:
 ## Summary
 1. **Services/Namespaces Affected**: media/plex, media/tautulli
 2. **Breaking Changes**: None
-3. **Security Implications**: SOPS encryption verified for DB credentials ✅
+3. **Security Implications**: DB credentials come from 1Password through an ExternalSecret ✅
 4. **Flux Dependency Impacts**: HelmRelease depends on rook-ceph StorageClass
 5. **Resource Changes**: +500m CPU request, +1Gi memory limit
 
 **Key Items**:
 - ✅ ExternalSecret references valid 1Password item
 - ✅ Talos compatible (no host filesystem writes)
-- ✅ SOPS encrypted secrets only
+- ✅ No new SOPS files
 
 ---
 
 ## Detailed Review
 
-**Security**: ✅ SOPS encryption verified for DB credentials
+**Security**: ✅ DB credentials come from 1Password through an ExternalSecret
 **Kubernetes**: ✅ PodSecurityStandard set to 'restricted'
 **GitOps**: ✅ HelmRelease properly references cilium-charts repo
 **Talos**: ✅ Uses modern_ebpf driver (compatible with Talos 1.11.3)
@@ -257,22 +257,22 @@ Rate issues by severity:
 
 ### Secrets Management (FLAG PROMINENTLY)
 
-**This repo uses a dual-layer secrets approach:**
+**App secrets normally live in 1Password, never in Git.** Some come from OpenBao or are generated in the cluster, which is fine too.
 
-1. **ExternalSecrets Operator** (v1 API - `external-secrets.io/v1`)
+1. **ExternalSecrets Operator**, for every app secret (v1 API - `external-secrets.io/v1`)
    - Syncs secrets from 1Password to Kubernetes
    - All ExternalSecret resources MUST use `apiVersion: external-secrets.io/v1` (NOT v1beta1)
    - SecretStore references 1Password Connect in `external-secrets` namespace
 
-2. **SOPS Encryption**
-   - For secrets that must be in Git (bootstrap, etc.)
-   - Files end in `.sops.yaml`
-   - Encrypted with age key
+2. **SOPS Encryption**, only for the files that already exist
+   - Needed before the cluster can read 1Password: `talos/talsecret.sops.yaml`, `bootstrap/sops-age.sops.yaml` and the two 1Password Connect logins
+   - `kubernetes/components/sops/cluster-secrets.sops.yaml` holds only the cluster's domain name. Don't suggest removing it: public DNS, the tunnel and the gateways fill in the domain from it
+   - Don't suggest SOPS for new secrets
 
 **Review Checklist for Secrets:**
 - [ ] No plaintext secrets in HelmRelease values
 - [ ] ExternalSecret uses v1 API (not v1beta1)
-- [ ] SOPS files have `ENC[AES256_GCM,...]` encrypted values
+- [ ] No new `.sops.yaml` files. Changed ones have `ENC[AES256_GCM,...]` encrypted values
 - [ ] Stakater Reloader annotation present for secret rotation
 - [ ] `existingSecret` pattern used (not inline credentials)
 
