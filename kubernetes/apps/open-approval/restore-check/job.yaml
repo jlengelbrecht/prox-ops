@@ -24,18 +24,16 @@ spec:
         fsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       initContainers:
-        # Same logins as the live database, pointed at the copy.
-        - name: urls
+        # The service's login for the live database, pointed at the copy.
+        - name: url
           image: docker.io/library/busybox@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
           command:
             - sh
             - -ceu
             - |
               umask 077
-              for role in service owner; do
-                sed 's/approval-db-rw/approval-db-restore-rw/' "/live/$role" > "/db/$role"
-                grep -q '@approval-db-restore-rw[.:/]' "/db/$role"
-              done
+              sed 's/approval-db-rw/approval-db-restore-rw/' /live/service > /db/service
+              grep -q '@approval-db-restore-rw[.:/]' /db/service
               until nc -z -w 2 approval-db-restore-rw 5432; do sleep 3; done
           securityContext: &locked
             allowPrivilegeEscalation: false
@@ -54,7 +52,7 @@ spec:
             - {name: OA_DATABASE_URL_FILE, value: /db/service}
           securityContext: *locked
           resources: *small
-          volumeMounts: &mounts
+          volumeMounts:
             - {name: db, mountPath: /db, readOnly: true}
             - {name: database-ca, mountPath: /database-ca, readOnly: true}
       containers:
@@ -64,32 +62,39 @@ spec:
             - bash
             - -ceu
             - |
-              result=$(PGOPTIONS='-c default_transaction_read_only=on' \
-                psql "$(cat /db/owner)" -XAtq -v ON_ERROR_STOP=1 <<'SQL'
+              result=$(psql -XAtq -v ON_ERROR_STOP=1 <<'SQL'
               SELECT (SELECT max(version_id) FROM goose_db_version WHERE is_applied),
                 (SELECT count(*) FROM people WHERE member AND NOT suspended),
-                -- The pilot read approved after the v0.3.1 upgrade.
-                EXISTS (SELECT FROM decisions WHERE verdict = 'approve'
-                  AND decided_at BETWEEN '2027-01-01 04:29:00+00' AND '2027-01-01 04:30:00+00'),
+                -- The pilot read approved after the v0.3.1 upgrade, with its audit
+                -- event. An empty audit trail would verify too.
+                EXISTS (SELECT FROM decisions d JOIN audit_events a USING (approval_request_id)
+                  WHERE d.verdict = 'approve' AND a.type = 'decision.recorded'
+                  AND d.decided_at BETWEEN '2027-01-01 04:29:00+00' AND '2027-01-01 04:30:00+00'),
                 (SELECT count(*) FROM protected_integrations);
               SQL
               )
               echo "schema|active people|newest pilot approval|protected integrations: $result"
               [ "$result" = "21|1|t|0" ] || { echo "FAIL expected 21|1|t|0"; exit 1; }
               echo PASS
+          env:
+            - {name: PGHOST, value: approval-db-restore-rw}
+            - {name: PGDATABASE, value: open_approval}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /database-ca/ca.crt}
+            - {name: PGOPTIONS, value: -c default_transaction_read_only=on}
+            - name: PGUSER
+              valueFrom: {secretKeyRef: {name: open-approval-login, key: username}}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: open-approval-login, key: password}}
           securityContext: *locked
           resources: *small
-          volumeMounts: *mounts
+          volumeMounts:
+            - {name: database-ca, mountPath: /database-ca, readOnly: true}
       volumes:
         - name: live
-          projected:
-            sources:
-              - secret:
-                  name: open-approval-entra
-                  items: [{key: database-url, path: service}]
-              - secret:
-                  name: open-approval-owner
-                  items: [{key: database-url, path: owner}]
+          secret:
+            secretName: open-approval-entra
+            items: [{key: database-url, path: service}]
         - name: db
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         # Exists once the restored cluster does, so the pod waits for it.
