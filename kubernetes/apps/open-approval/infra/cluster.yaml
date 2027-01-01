@@ -70,7 +70,7 @@ spec:
     pg_hba:
       - hostssl open_approval oa_owner,oa_service,jlengelbrecht all scram-sha-256
       # Also the database "postgres", for the list of roles.
-      - hostssl all approval_dump all scram-sha-256
+      - hostssl open_approval,postgres approval_dump all scram-sha-256
       - host all oa_owner,oa_service,jlengelbrecht,approval_dump all reject
   storage:
     size: 5Gi

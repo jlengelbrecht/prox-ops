@@ -77,7 +77,8 @@ People sign in to the inbox through the Entra app registration `open-approval`, 
 ## Operate
 
 - **Daily backup:** `approval-db-dbdump` dumps the database at 07:27 UTC into an encrypted restic repository on the UNAS, outside Ceph. It keeps 7 daily, 5 weekly and 3 monthly copies, and an alert fires when none has succeeded for 26 hours. The restic password is the 1Password item `volsync-restic`.
-- Its login `approval_dump` can read every table, bypasses row-level security and can't write. Without the bypass, the dump fails as a whole.
+- Its login `approval_dump` can read every table, bypasses row-level security and can't change any table. Without the bypass, the dump fails as a whole.
+- The job fails, and keeps the older copies, if the database is missing or has lost its tables.
 - The dump holds no login passwords. On a restore, CloudNativePG sets them again from the Secrets.
 - When the protected Gate can't reach the service, look for `protected service call failed` in its log. `reason` says whether DNS, the connection, TLS, the identity or a timeout failed. An agent that gets `result_unavailable` must not retry: the tool may already have run, so check the provider first.
 - To go back to v0.3.0, revert the whole upgrade PR. The image digest in the SPIRE identities has to match, and the older chart rejects the `dnsConfig` values.
