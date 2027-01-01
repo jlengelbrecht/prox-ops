@@ -27,6 +27,13 @@ spec:
     # renovate: datasource=docker depName=zabbix/zabbix-server-pgsql versioning=regex:^ubuntu-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
     zabbixImageTag: ubuntu-7.0.16
 
+    # Zabbix only needs the Kubernetes API for its high availability, which is off
+    # here.
+    rbac:
+      create: false
+    serviceAccount:
+      automountServiceAccountToken: false
+
     # ============================================================
     # PostgreSQL - DISABLED (using shared CNPG cluster)
     # Database managed via Database CRD in database namespace

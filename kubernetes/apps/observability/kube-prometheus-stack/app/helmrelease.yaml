@@ -45,6 +45,37 @@ spec:
     kube-state-metrics:
       metricLabelsAllowlist:
         - "pods=[app.kubernetes.io/name,app.kubernetes.io/instance,app.kubernetes.io/controller]"
+      # The chart's own list without secrets. Each entry also gives the right to
+      # read that kind in every namespace, and no dashboard or alert uses Secret
+      # metrics.
+      collectors:
+        - certificatesigningrequests
+        - configmaps
+        - cronjobs
+        - daemonsets
+        - deployments
+        - endpointslices
+        - horizontalpodautoscalers
+        - ingresses
+        - jobs
+        - leases
+        - limitranges
+        - mutatingwebhookconfigurations
+        - namespaces
+        - networkpolicies
+        - nodes
+        - persistentvolumeclaims
+        - persistentvolumes
+        - poddisruptionbudgets
+        - pods
+        - replicasets
+        - replicationcontrollers
+        - resourcequotas
+        - services
+        - statefulsets
+        - storageclasses
+        - validatingwebhookconfigurations
+        - volumeattachments
       rbac:
         extraRules:
           - apiGroups: ["cilium.io"]
@@ -449,10 +480,16 @@ spec:
           # PDU dashboard uses ConfigMap (dashboards/unpoller-pdu-dashboard.yaml)
           # due to datasource variable format incompatibility with gnetId provisioning
 
+      # Dashboards only come from ConfigMaps, so grafana-rbac.yaml has a role for
+      # just those.
+      rbac:
+        create: false
+
       # Sidecar for dashboard discovery
       sidecar:
         dashboards:
           enabled: true
+          resource: configmap
           defaultFolderName: "General"
           label: grafana_dashboard
           labelValue: "1"
