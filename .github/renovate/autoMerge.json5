@@ -48,7 +48,6 @@
         "ghcr.io/oomol-lab/open-connector",
         "ghcr.io/oomol-lab/open-flow",
         "ghcr.io/sirkirby/unifi-network-mcp",
-        "docker.io/isokoliuk/mcp-searxng",
         "ghcr.io/astral-sh/uv"
       ],
       "matchFileNames": ["kubernetes/apps/mcp/**"],
@@ -62,7 +61,6 @@
         "ghcr.io/czlonkowski/n8n-mcp",
         "ghcr.io/oomol-lab/open-connector",
         "ghcr.io/sirkirby/unifi-network-mcp",
-        "docker.io/isokoliuk/mcp-searxng",
         "ghcr.io/astral-sh/uv"
       ],
       "matchFileNames": ["kubernetes/apps/mcp/**"],

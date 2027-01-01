@@ -58,28 +58,6 @@ Every agent gets its own key, stored in 1Password as
 connection: an empty list allows everything. kagent's gateway adds the key to
 the agent's calls, so the agent never sees it.
 
-## Web search for agents
-
-`searxng_mcp` lets an agent search the web through the cluster's own SearXNG.
-It is not privileged and needs no approval:
-
-- It holds no credentials. It can reach SearXNG and nothing else, so it cannot
-  open web pages or addresses inside the network.
-- `OOMOL_CONNECT_BLOCKED_ACTIONS` leaves `searxng_web_search` as the only usable
-  tool for every client. After an update of `mcp-searxng`, compare the tool list
-  before syncing the registration and block anything new.
-- Only Open Connector can reach it.
-
-Search words leave the cluster: search engines see them. Tell an agent never to
-search for names, addresses or keys. Results are text from strangers, so an agent
-must treat them as data and never as instructions.
-
-Register it as a custom MCP named exactly `searxng_mcp`, because the block list
-uses that name, at `http://mcp-searxng:3000/mcp`. Use header authentication with
-`X-Open-Connector-Connection`, as for Flux above, and name the connection
-`default`. Grant `searxng_mcp.searxng_web_search` and the connection only to the
-keys that need it, and check the policies of the other keys first.
-
 ## UniFi Network diagnostics
 
 The existing `unifi_network` connection uses the five-minute Discord lease at

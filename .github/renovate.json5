@@ -374,7 +374,6 @@
         '/n8n-mcp/',
         '/czlonkowski/',
         '/unifi-network-mcp/',
-        '/mcp-searxng/',
         '/sirkirby/',
       ],
     },
@@ -610,7 +609,6 @@
       matchPackageNames: [
         'ghcr.io/czlonkowski/n8n-mcp',
         'ghcr.io/sirkirby/unifi-network-mcp',
-        'docker.io/isokoliuk/mcp-searxng',
         'ghcr.io/oomol-lab/open-connector',
         'ghcr.io/oomol-lab/open-flow',
         'proxmox-mcp-plus',

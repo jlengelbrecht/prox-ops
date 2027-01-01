@@ -16,10 +16,6 @@ spec:
     - fromEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: ai
-        # Web search for agents, which reach it through Open Connector
-        - matchLabels:
-            io.kubernetes.pod.namespace: mcp
-            app.kubernetes.io/name: mcp-searxng
       toPorts:
         - ports:
             - port: "8080"
