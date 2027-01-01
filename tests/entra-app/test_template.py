@@ -834,7 +834,7 @@ def run_all(names):
         start = time.monotonic()
         out = subprocess.run([sys.executable, __file__, name], env=env, capture_output=True, text=True)
         print(f"{'ok  ' if out.returncode == 0 else 'FAIL'} {name} ({time.monotonic() - start:.0f} s)", flush=True)
-        return "" if out.returncode == 0 else out.stderr
+        return "" if out.returncode == 0 else out.stderr or f"{name} stopped with {out.returncode}\n"
 
     container = docker("run", "--rm", "-d", "-p", "127.0.0.1::9443", IMAGE, "--insecure")
     try:

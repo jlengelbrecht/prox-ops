@@ -29,7 +29,7 @@ id+='(?!14dad69e-099b-42c9-810b-d002981feec1)'
 id+='(?!64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0)'
 id+='[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b'
 tenant='(?i)[\w-]+\.onmicrosoft\.com'
-email='(?i)[\w.+-]+@(?!example\.(?:com|org|net)\b)(?!github\.com/)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}'
+email='(?i)[\w.+-]+@(?!example\.(?:com|org|net)(?![.-]?\w))(?!github\.com/)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}'
 declare -A patterns=([id]=$id [tenant]=$tenant [email]=$email)
 
 commits=()
