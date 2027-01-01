@@ -131,6 +131,12 @@ spec:
             {{- end }}
             {{- if and $problem (not $observed) }}{{ fail $problem }}{{ end }}
             {{- $keepAccess := ne $problem "" }}
+            {{- /* An app that is off stays off meanwhile: the people who should no longer
+                   have access could sign in again. */}}
+            {{- $enabled := $spec.enabled }}
+            {{- if $keepAccess }}
+            {{- $enabled = and $enabled (dig "principal" "resource" "spec" "forProvider" "accountEnabled" true $observed) }}
+            {{- end }}
 
             {{- $application := dig "application" "resource" dict $observed }}
             {{- $applicationId := dig "status" "atProvider" "id" "" $application }}
@@ -376,7 +382,7 @@ spec:
               forProvider:
                 clientIdRef:
                   name: {{ $name | toJson }}
-                accountEnabled: {{ $spec.enabled }}
+                accountEnabled: {{ $enabled }}
                 appRoleAssignmentRequired: true
                 owners: [{{ $owner | toJson }}]
             ---

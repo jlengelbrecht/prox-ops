@@ -771,6 +771,7 @@ class TemplateTest(unittest.TestCase):
         w.run(HOUR)
         self.assertEqual({n: o["spec"] for n, o in w.kinds("RoleAssignment").items()}, before)
         self.assertIn("access entry friends", w.status["problem"])
+        self.assertIs(w.observed["principal"][0]["spec"]["forProvider"]["accountEnabled"], True)
         self.assertEqual([n for n, r in w.ready.items() if r != fnv1.READY_TRUE], [""])
 
     def test_group_taken_off_the_list(self):
@@ -786,8 +787,13 @@ class TemplateTest(unittest.TestCase):
         self.assertIs(w.observed["principal"][0]["spec"]["forProvider"]["accountEnabled"], False)
         self.assertNotIn(leaked, w.entra)
         self.assertEqual([n for n, r in w.ready.items() if r != fnv1.READY_TRUE], [""])
+        # Switching it on again has to wait: the old access is still there.
+        w.composite["spec"]["enabled"] = True
+        w.run(HOUR)
+        self.assertIs(w.observed["principal"][0]["spec"]["forProvider"]["accountEnabled"], False)
         w.settings = SETTINGS
         w.run(HOUR)
+        self.assertIs(w.observed["principal"][0]["spec"]["forProvider"]["accountEnabled"], True)
         self.assertEqual(w.status["problem"], "")
         self.assertAllReady(w)
 
