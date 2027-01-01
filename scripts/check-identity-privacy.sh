@@ -4,7 +4,10 @@
 # private identity repository. This check looks for them in the identity folders.
 #
 # It prints only the file and line, never the value: the CI log is public too.
-# Run it before you push: scripts/check-identity-privacy.sh
+# Run it before you push. With a range it also looks at every commit in there,
+# because a value that a later commit removes stays public:
+#
+#   scripts/check-identity-privacy.sh [origin/main..HEAD]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -28,17 +31,27 @@ tenant='(?i)[\w-]+\.onmicrosoft\.com'
 email='(?i)[\w.+-]+@(?!example\.(?:com|org|net)\b)(?!github\.com/)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}'
 declare -A patterns=([id]=$id [tenant]=$tenant [email]=$email)
 
+commits=()
+if [[ -n ${1:-} ]]; then
+  list=$(git rev-list "$1") # fails on a range that does not exist
+  mapfile -t commits < <(printf '%s' "$list")
+fi
+
 status=0
 for kind in "${!patterns[@]}"; do
-  # git grep: 0 = found, 1 = nothing found, anything else = the check itself failed.
-  rc=0
-  found=$(git grep --untracked -nIP -e "${patterns[$kind]}" -- "${folders[@]}") || rc=$?
-  ((rc <= 1)) || { echo "The check for '$kind' did not run." >&2; exit 2; }
-  ((rc == 0)) || continue
-  status=1
-  while IFS=: read -r file line _; do
-    echo "$file:$line: looks like a real $kind; keep it in 1Password or the private repository"
-  done <<<"$found"
+  for commit in "" "${commits[@]}"; do
+    where=(--untracked)
+    [[ -z $commit ]] || where=("$commit")
+    # git grep: 0 = found, 1 = nothing found, anything else = the check itself failed.
+    rc=0
+    found=$(git grep -nIP -e "${patterns[$kind]}" "${where[@]}" -- "${folders[@]}") || rc=$?
+    ((rc <= 1)) || { echo "The check for '$kind' did not run." >&2; exit 2; }
+    ((rc == 0)) || continue
+    status=1
+    while IFS=: read -r file line _; do
+      echo "${commit:+commit ${commit:0:8}, }$file:$line: looks like a real $kind; keep it in 1Password or the private repository"
+    done <<<"${found//"$commit:"/}"
+  done
 done
 ((status)) || echo "No real IDs, tenant names or email addresses in the identity folders."
 exit "$status"

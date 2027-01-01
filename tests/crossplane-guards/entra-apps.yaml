@@ -12,6 +12,8 @@ spec:
   access: []
   credential:
     item: placeholder-item
+  crossplane:
+    compositionUpdatePolicy: Automatic
 ---
 apiVersion: identity.homelab0.org/v1alpha1
 kind: EntraApp
@@ -36,5 +38,5 @@ spec:
   roles:
     - value: Reader
       displayName: Reader
-      description: Placeholder
+      description: "Looks, doesn't touch: café & co. (read-only)"
   enabled: false

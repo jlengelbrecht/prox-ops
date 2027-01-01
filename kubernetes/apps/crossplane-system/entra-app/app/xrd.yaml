@@ -114,14 +114,18 @@ spec:
                         type: string
                         maxLength: 60
                         pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+                      # Printable text only: YAML refuses other characters, and that
+                      # would stop the template, renewals included.
                       displayName:
                         type: string
                         minLength: 1
                         maxLength: 80
+                        pattern: '^[\p{L}\p{M}\p{N}\p{P}\p{S} ]*$'
                       description:
                         type: string
                         minLength: 1
                         maxLength: 200
+                        pattern: '^[\p{L}\p{M}\p{N}\p{P}\p{S} ]*$'
                 access:
                   description: Groups that may sign in. Nobody else can.
                   type: array
@@ -133,7 +137,7 @@ spec:
                     required: ["name", "groupId"]
                     properties:
                       name:
-                        description: A short name for this entry, used in object names only.
+                        description: A short name for this entry, for whoever reads the file.
                         type: string
                         maxLength: 40
                         pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
@@ -151,7 +155,7 @@ spec:
                   required: ["item"]
                   properties:
                     item:
-                      description: Title of the app's item in the 1Password vault Automation. Made when it does not exist.
+                      description: Title of the app's item in the 1Password vault Automation. Made when it does not exist. An item belongs to one EntraApp.
                       type: string
                       minLength: 1
                       maxLength: 100
@@ -190,10 +194,25 @@ spec:
                   type: object
                   properties:
                     current:
-                      description: The client secret that is in 1Password now.
+                      description: The newest client secret that 1Password took.
                       type: string
                     expiresAt:
                       type: string
                     deliveredAt:
                       description: When 1Password took it.
                       type: string
+                    pending:
+                      description: The client secret that 1Password has yet to take. Empty most of the time.
+                      type: string
+                    deliveries:
+                      description: What 1Password took and when. The template needs this to never go back to an older one.
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          keyId:
+                            type: string
+                          at:
+                            type: string

@@ -1,7 +1,8 @@
 ---
 # The template function sees client secrets and needs nobody: Crossplane calls it
-# on 9443 (mutual TLS), and it never opens a connection itself. `egress: []`
-# turns on default-deny for that direction with no rule at all, DNS included.
+# on 9443 (mutual TLS), and it never opens a connection itself. The empty rule
+# under egress blocks everything, DNS included. An empty list (egress: []) would not:
+# Cilium only denies by default in a direction that has a rule.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -24,4 +25,5 @@ spec:
         - ports:
             - port: "9443"
               protocol: TCP
-  egress: []
+  egress:
+    - {}

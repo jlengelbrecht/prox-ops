@@ -75,6 +75,53 @@ spec:
     compositionRef:
       name: placeholder-composition
 ---
+# Expect: crossplane-azuread-v18-entra-apps (stays on an old version of the template)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-pinned-template
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+  crossplane:
+    compositionUpdatePolicy: Manual
+---
+# Expect: crossplane-azuread-v18-entra-apps (the template would run once a month)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-template-interval
+  namespace: identity-apps
+  annotations:
+    gotemplating.fn.crossplane.io/ttl: 720h
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (not plain text on one line)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-line-break
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+  roles:
+    - value: Reader
+      displayName: Reader
+      description: "Place\nholder"
+---
 # Expect: the definition (address outside our domain)
 apiVersion: identity.homelab0.org/v1alpha1
 kind: EntraApp

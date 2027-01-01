@@ -12,6 +12,8 @@
 #   belong to the app: Crossplane reads the client secrets of everything on that
 #   list and deletes what the template does not print. It also says which template
 #   is used.
+# - Annotations for the template function are refused. One of them sets how often the
+#   template runs; time alone moves a renewal forward, so that must not change.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -48,14 +50,23 @@ spec:
     - expression: >-
         request.operation != 'CREATE' || variables.crossplane ||
         !has(object.spec.crossplane) ||
-        object.spec.crossplane.all(k, k == 'compositionUpdatePolicy')
-      message: "spec.crossplane is set by Crossplane."
+        object.spec.crossplane.all(k, k == 'compositionUpdatePolicy' &&
+        object.spec.crossplane[k] == 'Automatic')
+      message: >-
+        spec.crossplane is set by Crossplane. Only the default may be there, or the
+        app would stay on an old version of the template.
     - expression: >-
         request.operation != 'UPDATE' || variables.crossplane ||
         (has(object.spec.crossplane) == has(oldObject.spec.crossplane) &&
         (!has(object.spec.crossplane) ||
         object.spec.crossplane == oldObject.spec.crossplane))
       message: "spec.crossplane is set by Crossplane."
+    - expression: >-
+        request.operation == 'DELETE' || !has(object.metadata.annotations) ||
+        !object.metadata.annotations.exists(k, k.startsWith('gotemplating.fn.crossplane.io/'))
+      message: >-
+        gotemplating.fn.crossplane.io annotations change how often the template runs,
+        and with that whether client secrets are renewed in time.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

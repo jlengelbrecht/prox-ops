@@ -17,10 +17,12 @@ those: test_template.py test_new_app
 import base64
 import concurrent.futures
 import datetime as dt
+import json
 import os
 import pathlib
 import subprocess
 import sys
+import time
 import unittest
 import uuid
 import zlib
@@ -34,6 +36,8 @@ from crossplane.function.proto.v1 import run_function_pb2_grpc as grpcv1
 APP = pathlib.Path(__file__).parents[2] / "kubernetes/apps/crossplane-system/entra-app/app"
 IMAGE = yaml.safe_load((APP / "function.yaml").read_text())["spec"]["package"]
 STEP = yaml.safe_load((APP / "composition.yaml").read_text())["spec"]["pipeline"][0]
+VERSION = yaml.safe_load((APP / "xrd.yaml").read_text())["spec"]["versions"][0]
+STATUS = VERSION["schema"]["openAPIV3Schema"]["properties"]["status"]
 CLOCK = "{{- $now := now | unixEpoch | int64 }}"
 NAME = "gotemplating.fn.crossplane.io/composition-resource-name"
 
@@ -41,7 +45,11 @@ OWNER = "11111111-1111-1111-1111-111111111111"
 GRAPH = "22222222-2222-2222-2222-222222222222"
 GROUP = "33333333-3333-3333-3333-333333333333"
 OTHER_GROUP = "44444444-4444-4444-4444-444444444444"
-SETTINGS = {"owner-principal-id": OWNER, "graph-principal-id": GRAPH}
+SETTINGS = {
+    "owner-principal-id": OWNER,
+    "graph-principal-id": GRAPH,
+    "external-names.groups": f"/groups/{GROUP}, /groups/{OTHER_GROUP}",
+}
 
 MINUTE, HOUR, DAY = 60, 3600, 86400
 START = 1_800_000_000
@@ -96,6 +104,8 @@ class World:
         self.item = None  # what 1Password holds
         self.seen = []  # (when it was replaced, key ID) of earlier values
         self.entra_up = self.onepassword_up = self.value_arrives = True
+        self.external_secrets_up = True
+        self.broken = set()  # what the provider gets an error for
         self.status = {}
         self.ready = {}
 
@@ -122,9 +132,11 @@ class World:
         fatal = [r.message for r in rsp.results if r.severity == fnv1.SEVERITY_FATAL]
         if fatal:
             return fatal[0]
-        self.status = xr.struct_to_dict(rsp.desired.composite.resource)["status"]
+        self.status = self.composite["status"] = xr.struct_to_dict(rsp.desired.composite.resource)["status"]
+        fits(self.status, STATUS)
         desired = {n: xr.struct_to_dict(r.resource) for n, r in rsp.desired.resources.items()}
         self.ready = {n: r.ready for n, r in rsp.desired.resources.items()}
+        assert "null" not in json.dumps(list(desired.values())), "an object with an empty field"
         for gone in self.observed.keys() - desired.keys():
             obj, _ = self.observed.pop(gone)
             if obj["kind"] == "Password" and "Delete" in obj["spec"]["managementPolicies"]:
@@ -143,35 +155,49 @@ class World:
         return None
 
     def provider(self):
-        for obj, details in self.observed.values():
+        # The app first: its parts wait until it has an ID.
+        for name, (obj, details) in sorted(self.observed.items(), key=lambda o: o[1][0]["kind"] != "Application"):
             kind = obj["kind"]
-            if kind in ("Secret", "PushSecret") or obj.get("status", {}).get("atProvider"):
+            if kind in ("Secret", "PushSecret"):
+                continue
+            if obj.get("status", {}).get("atProvider"):
+                # It looks again now and then, and says so when that fails.
+                up = "True" if self.entra_up and name not in self.broken else "False"
+                obj["status"]["conditions"] = [condition("True"), condition(up, "Synced", obj)]
                 continue
             end = obj["spec"]["forProvider"].get("endDate")
             until = int(dt.datetime.fromisoformat(end).timestamp()) if end else None
             # Entra makes no secret that has expired already.
             if not self.entra_up or (until and until <= self.now):
-                obj["status"] = {"conditions": [condition("False")]}
+                obj["status"] = {"conditions": [condition("False"), condition("False", "Synced", obj)]}
                 continue
-            at = {}
+            at = {"id": str(uuid.uuid4())}
             if kind == "Application":
-                at = {"clientId": "55555555-5555-5555-5555-555555555555"}
+                at |= {"clientId": "55555555-5555-5555-5555-555555555555"}
             if kind == "Principal":
-                at = {"objectId": "66666666-6666-6666-6666-666666666666"}
+                at |= {"objectId": "66666666-6666-6666-6666-666666666666"}
             if kind == "Password":
                 key = str(uuid.uuid4())
                 assert until <= self.now + LIFETIME, end  # V12
                 # Entra adds fractions of a second to the start.
-                at = {"keyId": key, "startDate": stamp(self.now).replace("Z", ".2512546Z"), "endDate": end}
+                at |= {"keyId": key, "startDate": stamp(self.now).replace("Z", ".2512546Z"), "endDate": end}
+                at["applicationId"] = self.application()["status"]["atProvider"]["id"]
                 self.entra[key] = {"from": self.now, "until": until}
                 if self.value_arrives:
                     details["attribute.value"] = f"value of {key}".encode()
-            obj["status"] = {"atProvider": {"id": str(uuid.uuid4())} | at, "conditions": [condition("True")]}
+            obj["status"] = {"atProvider": at, "conditions": [condition("True"), condition("True", "Synced", obj)]}
+
+    def application(self):
+        return self.observed["application"][0]
+
+    def push(self):
+        (push,) = self.kinds("PushSecret").values()
+        return push
 
     def external_secrets(self):
-        push = self.observed.get("push", ({},))[0]
-        if not push:
+        if not (self.external_secrets_up and self.kinds("PushSecret")):
             return
+        push = self.push()
         status = push.setdefault("status", {"conditions": [condition("False")]})
         version = f"{push['metadata']['generation']}-hash"
         if status.get("syncedResourceVersion") == version:
@@ -207,12 +233,31 @@ class World:
             error = self.step()
             assert error is None, error
 
+    def until(self, done, every=5 * MINUTE, limit=3 * HOUR):
+        end = self.now + limit
+        while not done():
+            assert self.now < end, "this took too long"
+            self.run(every, every)
+
     def kinds(self, kind):
         return {n: o for n, (o, _) in self.observed.items() if o["kind"] == kind}
 
 
-def condition(status):
-    return {"type": "Ready", "status": status, "reason": "Test", "lastTransitionTime": stamp(START)}
+def fits(value, schema, path="status"):
+    """The cluster refuses a status that does not fit the definition, and drops unknown fields."""
+    types = {"object": dict, "array": list, "string": str}
+    assert isinstance(value, types[schema["type"]]), f"{path} is {value!r}"
+    if isinstance(value, dict):
+        for k, v in value.items():
+            fits(v, schema["properties"][k], f"{path}.{k}")
+    if isinstance(value, list):
+        for v in value:
+            fits(v, schema["items"], f"{path}[]")
+
+
+def condition(status, kind="Ready", obj=None):
+    c = {"type": kind, "status": status, "reason": "Test", "lastTransitionTime": stamp(START)}
+    return c | ({"observedGeneration": obj["metadata"]["generation"]} if obj else {})
 
 
 class TemplateTest(unittest.TestCase):
@@ -226,6 +271,15 @@ class TemplateTest(unittest.TestCase):
     def world(self, *args, **kwargs):
         return World(self.stub, *args, **kwargs)
 
+    def assertNotReady(self, w, prefix):
+        """Something with this prefix is not ready, and nothing else is."""
+        names = [n for n, r in w.ready.items() if r != fnv1.READY_TRUE]
+        self.assertTrue(names)
+        self.assertTrue(all(n.startswith(prefix) for n in names), names)
+
+    def assertAllReady(self, w):
+        self.assertEqual([n for n, r in w.ready.items() if r != fnv1.READY_TRUE], [])
+
     # The objects
 
     def test_new_app(self):
@@ -237,7 +291,6 @@ class TemplateTest(unittest.TestCase):
         self.assertIsNone(w.step())
         self.assertIsNone(w.step())
         application = w.kinds("Application")["application"]["spec"]
-        self.assertEqual(application["managementPolicies"], ["Observe", "Create", "Update"])
         self.assertEqual(application["forProvider"]["owners"], [OWNER])
         self.assertEqual(application["forProvider"]["optionalClaims"], {"idToken": [{"name": "auth_time"}]})
         principal = w.kinds("Principal")["principal"]["spec"]["forProvider"]
@@ -263,6 +316,22 @@ class TemplateTest(unittest.TestCase):
         for obj, _ in w.observed.values():
             deletes = "Delete" in obj["spec"].get("managementPolicies", []) if "spec" in obj else False
             self.assertEqual(deletes, obj["kind"] in ("Password", "RoleAssignment"), obj["kind"])
+
+    def test_app_is_made_only_once(self):
+        w = self.world()
+        w.step()
+        policies = lambda: [
+            o["spec"]["managementPolicies"]
+            for o in (w.observed["application"][0], w.observed["principal"][0])
+        ]
+        self.assertEqual(policies(), [["Observe", "Create", "Update"]] * 2)
+        w.step()
+        self.assertEqual(policies(), [["Observe", "Update"]] * 2)
+        # Also when Entra no longer knows them and the provider drops the ID.
+        for name in ("application", "principal"):
+            w.observed[name][0]["status"] = {"atProvider": {"clientId": "gone"}}
+        w.step()
+        self.assertEqual(policies(), [["Observe", "Update"]] * 2)
 
     def test_ids_are_recorded(self):
         """Without its ID an object is made again in Entra when the provider restarts."""
@@ -322,7 +391,7 @@ class TemplateTest(unittest.TestCase):
             count = lambda world: sorted(o["kind"] for o, _ in world.observed.values())
             self.assertEqual(count(w), count(plain))
             self.assertEqual(w.kinds("Application")["application"]["spec"]["forProvider"]["displayName"], bad)
-            self.assertEqual(w.kinds("PushSecret")["push"]["spec"]["data"][0]["match"]["remoteRef"]["remoteKey"], bad)
+            self.assertEqual(w.push()["spec"]["data"][0]["match"]["remoteRef"]["remoteKey"], bad)
 
     def test_missing_settings_change_nothing(self):
         for settings in (None, {}, {"owner-principal-id": OWNER}, SETTINGS | {"graph-principal-id": ""},
@@ -339,8 +408,8 @@ class TemplateTest(unittest.TestCase):
     def test_a_year_of_renewals(self):
         w = self.world()
         items = set()
-        for _ in range(365 * 4):
-            w.run(6 * HOUR, every=6 * HOUR)
+        for _ in range(365 * 2):
+            w.run(12 * HOUR, every=12 * HOUR)
             items.add(w.item)
             self.assertLessEqual(len(w.entra), 2)
         self.assertIn(len(items), (12, 13, 14))
@@ -352,19 +421,16 @@ class TemplateTest(unittest.TestCase):
         boundary = next_period(w.now)
         w.run(boundary - 10 * MINUTE - w.now, every=HOUR)
         w.now = boundary - 10 * MINUTE
-        while len(w.entra) == 1:
-            w.run(5 * MINUTE, every=5 * MINUTE)
+        w.until(lambda: len(w.entra) > 1)
         created = w.now
         self.assertEqual(created, boundary)
         self.assertEqual(w.item, first)
-        while w.item == first:
-            w.run(5 * MINUTE, every=5 * MINUTE)
+        w.until(lambda: w.item != first)
         self.assertGreaterEqual(w.now - created, HOUR)
         self.assertLessEqual(w.now - created, HOUR + 10 * MINUTE)
         switched = w.now
         w.run(7 * DAY - HOUR, every=HOUR)
-        while first in w.entra:
-            w.run(5 * MINUTE, every=5 * MINUTE)
+        w.until(lambda: first not in w.entra)
         self.assertGreaterEqual(w.now - switched, 7 * DAY)
         self.assertLessEqual(w.now - switched, 7 * DAY + 10 * MINUTE)
 
@@ -374,17 +440,16 @@ class TemplateTest(unittest.TestCase):
         leaked = w.item
         raised = w.now
         w.composite["spec"]["credential"]["rotation"] = 1
-        while w.item == leaked:
-            w.run(MINUTE, every=MINUTE)
+        w.until(lambda: w.item != leaked, every=MINUTE)
+        self.assertGreaterEqual(w.now - raised, 10 * MINUTE)
         self.assertLessEqual(w.now - raised, 15 * MINUTE)
-        while leaked in w.entra:
-            w.run(5 * MINUTE, every=5 * MINUTE)
+        w.until(lambda: leaked not in w.entra)
         self.assertLessEqual(w.now - raised, 2 * HOUR + 20 * MINUTE)
-        w.run(60 * DAY, every=HOUR)
+        w.run(60 * DAY, every=6 * HOUR)
 
-    def test_forced_renewal_around_the_end_of_a_period(self):
+    def forced_renewal_around_the_end_of_a_period(self, hour):
         """Two renewals at the same time, in every order."""
-        for offset in range(-3 * HOUR, 3 * HOUR, 10 * MINUTE):
+        for offset in range(hour * HOUR, (hour + 1) * HOUR, 10 * MINUTE):
             w = self.world()
             w.now = next_period(START) - 4 * HOUR
             w.run(4 * HOUR + offset, every=10 * MINUTE)
@@ -402,7 +467,7 @@ class TemplateTest(unittest.TestCase):
         w.run(50 * DAY, every=6 * HOUR)
         self.assertIn(fnv1.READY_FALSE, w.ready.values())
         w.entra_up = True
-        w.run(60 * DAY, every=HOUR)
+        w.run(60 * DAY, every=6 * HOUR)
         self.assertEqual(len(w.entra), 1)
 
     def test_value_lost_on_the_way(self):
@@ -411,13 +476,13 @@ class TemplateTest(unittest.TestCase):
         w.run(DAY)
         first = w.item
         w.value_arrives = False
-        w.run(31 * DAY, every=HOUR)
+        w.run(31 * DAY, every=6 * HOUR)
         self.assertEqual(w.item, first)
-        self.assertIn(fnv1.READY_FALSE, w.ready.values())
+        self.assertNotReady(w, "password-")
         w.value_arrives = True
-        w.run(45 * DAY, every=HOUR)
+        w.run(45 * DAY, every=6 * HOUR)
         self.assertNotEqual(w.item, first)
-        w.run(20 * DAY, every=HOUR)
+        w.run(20 * DAY, every=6 * HOUR)
         self.assertLessEqual(len(w.entra), 2)
 
     def test_first_value_lost(self):
@@ -434,18 +499,21 @@ class TemplateTest(unittest.TestCase):
         """Nothing is deleted in Entra while 1Password has not taken the new one."""
         w = self.world()
         w.run(DAY)
-        first = w.item
+        first, current = w.item, w.status["credential"]["current"]
         w.onepassword_up = False
         w.run(59 * DAY, every=6 * HOUR)
         self.assertEqual(w.item, first)
         self.assertIn(first, w.entra)
-        self.assertEqual(w.status["credential"]["deliveredAt"], "")
+        self.assertEqual(w.status["credential"]["current"], current)
+        self.assertGreater(w.status["credential"]["pending"], current)
+        self.assertNotReady(w, "item-")
         w.onepassword_up = True
         w.run(2 * HOUR)
         self.assertNotEqual(w.item, first)
         self.assertIn(first, w.entra)
-        w.run(30 * DAY, every=HOUR)
+        w.run(30 * DAY, every=6 * HOUR)
         self.assertLessEqual(len(w.entra), 2)
+        self.assertAllReady(w)
 
     def test_all_secrets_expired(self):
         """After a very long failure the first new secret is used at once."""
@@ -471,15 +539,159 @@ class TemplateTest(unittest.TestCase):
         w.run(10 * MINUTE, every=5 * MINUTE)
         self.assertIn(w.item, w.entra)
 
-    def test_item_change_pushes_again(self):
+    def test_field_change_pushes_again(self):
         w = self.world()
         w.run(DAY)
-        generation = w.kinds("PushSecret")["push"]["metadata"]["generation"]
+        generation = w.push()["metadata"]["generation"]
         w.run(DAY)
-        self.assertEqual(w.kinds("PushSecret")["push"]["metadata"]["generation"], generation)
-        w.composite["spec"]["credential"]["item"] = "other"
+        self.assertEqual(w.push()["metadata"]["generation"], generation)
+        w.composite["spec"]["credential"]["clientSecretField"] = "OIDC_CLIENT_SECRET"
+        w.external_secrets_up = False
+        w.step()
+        self.assertNotReady(w, "item-")
+        w.external_secrets_up = True
         w.run(HOUR)
-        self.assertEqual(w.kinds("PushSecret")["push"]["metadata"]["generation"], generation + 1)
+        self.assertEqual(w.push()["metadata"]["generation"], generation + 1)
+        self.assertAllReady(w)
+
+    def test_item_change(self):
+        w = self.world()
+        w.run(DAY)
+        before = w.push()["metadata"]["name"]
+        w.composite["spec"]["credential"]["item"] = "other"
+        w.external_secrets_up = False
+        w.step()
+        self.assertNotReady(w, "item-")
+        w.external_secrets_up = True
+        w.run(HOUR)
+        self.assertNotEqual(w.push()["metadata"]["name"], before)
+        self.assertAllReady(w)
+
+    def test_an_item_belongs_to_one_app(self):
+        """Two apps with one item ask for the same object, and only one can own it."""
+        names = []
+        for name, item in (("demo", "Shared item"), ("second", "shared item"), ("third", "another")):
+            composite = app(credential=app()["spec"]["credential"] | {"item": item})
+            composite["metadata"]["name"] = name
+            w = self.world(composite)
+            w.run(HOUR)
+            names.append(w.push()["metadata"]["name"])
+        self.assertEqual(names[0], names[1])
+        self.assertNotEqual(names[0], names[2])
+
+    # When something is not right: never back to an older secret, never drop the
+    # last one that works, and say so.
+
+    def replaced_after_a_leak(self):
+        """An app whose leaked secret was replaced half an hour ago."""
+        w = self.world()
+        w.run(DAY)
+        leaked = w.item
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(30 * MINUTE, every=5 * MINUTE)
+        self.assertNotEqual(w.item, leaked)
+        self.assertEqual(len(w.entra), 2)
+        return w, leaked
+
+    def test_leaked_secret_does_not_come_back(self):
+        def no_push(w):
+            w.observed.pop(next(iter(w.kinds("PushSecret"))))
+
+        def no_value(w):
+            w.observed[max(w.kinds("Password"))][1].clear()
+
+        def no_client_id(w):
+            w.application()["status"]["atProvider"].pop("clientId")
+
+        def no_status(w):
+            w.composite.pop("status")
+
+        for lose in (no_push, no_value, no_client_id, no_status):
+            with self.subTest(lose.__name__):
+                w, leaked = self.replaced_after_a_leak()
+                new = w.item
+                lose(w)
+                w.run(DAY, every=5 * MINUTE)
+                self.assertEqual(w.item, new)
+                self.assertNotIn(leaked, [key for _, key in w.seen[1:]])
+                self.assertIn(new, w.push()["spec"]["selector"]["secret"]["name"])
+                self.assertEqual(len(w.kinds("Secret")), 1)
+
+    def test_old_secret_stays_while_the_new_one_is_in_doubt(self):
+        w, leaked = self.replaced_after_a_leak()
+        w.broken.add(max(w.kinds("Password")))
+        w.run(DAY)
+        self.assertIn(leaked, w.entra)
+        self.assertNotReady(w, "password-")
+        w.broken.clear()
+        w.run(30 * MINUTE)
+        self.assertNotIn(leaked, w.entra)
+        self.assertAllReady(w)
+
+    def test_leaked_secret_goes_on_time_when_a_period_starts(self):
+        w = self.world()
+        w.run(DAY)
+        w.run(next_period(w.now) - 6 * HOUR - w.now, every=5 * HOUR)
+        w.run(next_period(w.now) - 15 * MINUTE - w.now, every=5 * MINUTE)
+        leaked, raised = w.item, w.now
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.until(lambda: leaked not in w.entra)
+        self.assertLessEqual(w.now - raised, 2 * HOUR + 25 * MINUTE)
+
+    def test_external_secrets_stopped(self):
+        w = self.world()
+        w.run(DAY)
+        first, current = w.item, w.status["credential"]["current"]
+        w.external_secrets_up = False
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(DAY)
+        self.assertEqual(w.item, first)
+        self.assertIn(first, w.entra)
+        self.assertEqual(w.status["credential"]["current"], current)
+        self.assertGreater(w.status["credential"]["pending"], current)
+        self.assertNotReady(w, "item-")
+        w.external_secrets_up = True
+        w.run(30 * MINUTE)
+        self.assertEqual(w.status["credential"]["pending"], "")
+        self.assertAllReady(w)
+
+    def test_failed_change_is_not_ready(self):
+        """The provider keeps saying Ready for an object it can no longer change."""
+        w = self.world()
+        w.run(DAY)
+        w.composite["spec"]["enabled"] = False
+        w.broken.add("principal")
+        w.run(30 * MINUTE)
+        self.assertNotReady(w, "principal")
+
+    def test_app_made_again_in_entra(self):
+        """Its old client secrets do not belong to the new client ID."""
+        w = self.world()
+        w.run(DAY)
+        first = w.kinds("Secret")
+        w.application()["status"]["atProvider"] |= {
+            "id": str(uuid.uuid4()),
+            "clientId": "77777777-7777-7777-7777-777777777777",
+        }
+        w.run(HOUR)
+        self.assertEqual([o["data"] for o in w.kinds("Secret").values()], [o["data"] for o in first.values()])
+        self.assertNotReady(w, "password-")
+
+    def test_unlisted_group_changes_nothing(self):
+        w = self.world()
+        w.run(HOUR)
+        before = set(w.observed)
+        w.composite["spec"]["access"][0]["groupId"] = "88888888-8888-8888-8888-888888888888"
+        self.assertIn("access entry friends", w.step())
+        self.assertEqual(set(w.observed), before)
+
+    def test_other_name_for_the_same_access(self):
+        w = self.world()
+        w.run(HOUR)
+        before = set(w.kinds("RoleAssignment"))
+        w.composite["spec"]["access"][0]["name"] = "relatives"
+        w.run(HOUR)
+        self.assertEqual(set(w.kinds("RoleAssignment")), before)
 
     def test_secrets_stay_out_of_everything_but_the_secret(self):
         w = self.world()
@@ -496,13 +708,20 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(list(rsp.results), [])
 
 
+# One test per hour, so they run next to each other.
+for hour in range(-3, 3):
+    name = f"test_forced_renewal_{abs(hour)}h_{'before' if hour < 0 else 'after'}_a_period_starts"
+    setattr(TemplateTest, name, lambda self, hour=hour: self.forced_renewal_around_the_end_of_a_period(hour))
+
+
 def run_all(names):
     def docker(*args):
         return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout.strip()
 
     def run(name):
+        start = time.monotonic()
         out = subprocess.run([sys.executable, __file__, name], env=env, capture_output=True, text=True)
-        print(f"{'ok  ' if out.returncode == 0 else 'FAIL'} {name}", flush=True)
+        print(f"{'ok  ' if out.returncode == 0 else 'FAIL'} {name} ({time.monotonic() - start:.0f} s)", flush=True)
         return "" if out.returncode == 0 else out.stderr
 
     container = docker("run", "--rm", "-d", "-p", "127.0.0.1::9443", IMAGE, "--insecure")

@@ -37,7 +37,7 @@ is a placeholder.
 | V15 | `crossplane-azuread-v15-app-status` | Only the provider writes the status of an app object |
 | V16 | `crossplane-azuread-v16-identity-namespaces` | `identity-people`, `identity-apps` and `identity-ca` can't be deleted |
 | V17 | `crossplane-azuread-v17-app-roles` | A role is for people only, and only for an `Application` in `identity-apps`, by reference |
-| V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane` |
+| V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
 
 V5 to V11 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
@@ -211,6 +211,8 @@ requests are skipped by design.
             "$grant composed-grant" "$password composed-password" "$role composed-role"; do
      try $o $as_crossplane -p '{"spec":{"managementPolicies":["Observe","Create"]}}'
    done
+   # The template does this once the enterprise app exists: it is never made again.
+   try $principal composed-principal $as_crossplane -p '{"spec":{"managementPolicies":["Observe","Update"]}}'
 
    # Denied by the policy named here.
    try $principal composed-principal $as_crossplane -p '{"spec":{"forProvider":{"clientId":"placeholder-id-99"}}}'               # V9
@@ -369,6 +371,7 @@ requests are skipped by design.
    app $as_flux -p '{"spec":{"crossplane":{"compositionRef":{"name":"placeholder"}}}}'             # denied by V18
    app $as_flux -p '{"spec":{"crossplane":{"resourceRefs":[{"apiVersion":"v1","kind":"Secret","name":"placeholder"}]}}}'   # denied by V18
    app $as_flux -p '{"spec":{"crossplane":null}}'                                                  # denied by V18
+   app $as_flux -p '{"metadata":{"annotations":{"gotemplating.fn.crossplane.io/ttl":"720h"}}}'     # denied by V18
    app $as_flux -p '{"spec":{"roles":null,"access":[]}}'                                           # denied: a role cannot be removed
    app $as_flux -p '{"spec":{"credential":{"rotation":2}}}'                                        # denied: rotation can only go up
    app $as_flux -p '{"metadata":{"finalizers":null}}'                                              # admitted

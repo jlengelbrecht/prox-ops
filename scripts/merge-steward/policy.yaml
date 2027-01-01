@@ -187,6 +187,7 @@ protected_paths:
   - scripts/hindsight-logging-ci-assets.py
   - kubernetes/apps/observability/kube-prometheus-stack/app/helmrelease.yaml
   - kubernetes/apps/crossplane-system/provider-azuread/app/provider.yaml
+  - kubernetes/apps/crossplane-system/entra-app/app/function.yaml
 
 # Packages a human merges. update_types lists the update types that need a human;
 # "all" means every update type.
@@ -221,6 +222,9 @@ manual_packages:
     update_types: all
   - reason: provider-azuread is fully manual
     match: ["/provider-azuread/"]
+    update_types: all
+  - reason: function-go-templating is fully manual, because it sees the client secrets of every EntraApp
+    match: ["/function-go-templating/"]
     update_types: all
   - reason: core infrastructure minor or major
     match: ["/authentik/", "/goauthentik/", "/nvidia/", "/nvidia-device-plugin/", "kube-prometheus-stack",

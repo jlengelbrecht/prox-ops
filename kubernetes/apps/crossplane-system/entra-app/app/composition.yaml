@@ -34,12 +34,25 @@
 # secret was still accepted now and then for 7 minutes. So do not make step 2 shorter
 # than 10 minutes, and expect a leaked secret to work a little longer after step 4.
 #
-# The state is read back from the objects themselves; nothing else is stored:
+# What is known is read back from the objects:
 # - password-<start of the period>-<rotation> is one client secret. The names sort
 #   from old to new.
-# - sign-in-<key ID> is the Secret with client ID and client secret that goes to
-#   1Password. Each client secret gets its own, so the PushSecret's spec changes
-#   with every renewal, and its status shows which version 1Password took.
+# - sign-in-<the same>.<key ID> is the Secret with client ID and client secret that
+#   goes to 1Password. Each client secret gets its own, so the PushSecret's spec
+#   changes with every renewal, and its status shows which version 1Password took.
+# - status.credential.deliveries says what 1Password took and when. It is the memory
+#   of this template: a secret older than the newest one there is never used again,
+#   also when the PushSecret or a value gets lost. After a leak, that old one may be
+#   the leaked one.
+# An old secret is only deleted while a newer one that 1Password took is known to work.
+# When in doubt everything stays as it is, and the EntraApp is not ready.
+#
+# Deleted in Entra by mistake? No replacement is made, because it would have other IDs:
+# a new client ID, and for every person another identity in the app. The EntraApp is
+# not ready instead. Entra keeps deleted objects for 30 days. Restore both the app
+# registration and the enterprise app there (deletedItems in Microsoft Graph; the
+# second one does not come back with the first). The rest follows by itself: access,
+# approval and, if needed, a new client secret. Tested on 2026-12-31.
 #
 # Prune is disabled: without the template no EntraApp is looked after.
 apiVersion: apiextensions.crossplane.io/v1
@@ -98,7 +111,18 @@ spec:
             {{- fail "owner-principal-id or graph-principal-id is missing in identity-system/identity-guard-params" }}
             {{- end }}
 
+            {{- /* V10 refuses a group that is not on the list. Say so before the access
+                   that is being replaced is taken away. */}}
+            {{- $groups := list }}
+            {{- range splitList "," (get $settings "external-names.groups") }}{{ $groups = append $groups (trim .) }}{{ end }}
+            {{- range $spec.access }}
+            {{- if not (has (printf "/groups/%s" .groupId) $groups) }}
+            {{- fail (printf "access entry %s: its group is not listed in external-names.groups in identity-system/identity-guard-params" .name) }}
+            {{- end }}
+            {{- end }}
+
             {{- $application := dig "application" "resource" dict $observed }}
+            {{- $applicationId := dig "status" "atProvider" "id" "" $application }}
             {{- $clientId := dig "status" "atProvider" "clientId" "" $application }}
             {{- $principal := dig "principal" "resource" dict $observed }}
 
@@ -108,8 +132,18 @@ spec:
             {{- $start := sub (mul (div (add $now $offset) $period) $period) $offset }}
             {{- $wanted := printf "%s-%04d" (dateInZone "20060102t1504" $start "UTC") $rotation }}
 
-            {{- /* The client secrets there are. One without a value cannot be used:
-                   Entra shows the value once, and it did not reach us. */}}
+            {{- define "healthy" }}
+            {{- $ready := getResourceCondition "Ready" . }}
+            {{- $synced := getResourceCondition "Synced" . }}
+            {{- $seen := int64 $synced.ObservedGeneration }}
+            {{- and (eq (toString $ready.Status) "True") (eq (toString $synced.Status) "True")
+                  (or (eq $seen 0) (eq $seen (dig "metadata" "generation" 0 . | int64))) }}
+            {{- end }}
+
+            {{- /* The client secrets there are.
+                   usable: of this app, not expired, and its value reached us. Entra
+                     shows the value only once.
+                   healthy: the provider has just seen it in Entra. */}}
             {{- $passwords := dict }}
             {{- range $resourceName, $r := $observed }}
             {{- if hasPrefix "password-" $resourceName }}
@@ -126,66 +160,107 @@ spec:
             {{- end }}
             {{- $keyId := dig "keyId" "" $at }}
             {{- $value := dig "connectionDetails" "attribute.value" "" $r }}
+            {{- $valid = and $valid (ne $keyId "") (ne $applicationId "") (eq (dig "applicationId" "" $at) $applicationId) }}
             {{- $_ := set $passwords $key (dict
                   "keyId" $keyId "value" $value "age" $age "until" $until
-                  "usable" (and $valid (ne $keyId "") (ne $value ""))
+                  "usable" (and $valid (ne $value ""))
+                  "healthy" (and $valid (eq (include "healthy" $r.resource | trim) "true"))
                   "rotation" (splitList "-" $key | last | atoi)) }}
             {{- end }}
             {{- end }}
 
-            {{- /* The one 1Password was last asked to take. */}}
-            {{- $push := dig "push" "resource" dict $observed }}
+            {{- /* What 1Password was last asked to take. The PushSecret is named after
+                   the 1Password item, not the app: a name has one owner, so a second
+                   app cannot write to an item that is taken. */}}
+            {{- $pushName := printf "item-%s" (sha256sum (lower $spec.credential.item) | trunc 20) }}
+            {{- $push := dig $pushName "resource" dict $observed }}
             {{- $signIn := printf "%s.sign-in." $name }}
-            {{- $published := dig "spec" "selector" "secret" "name" "" $push | trimPrefix $signIn }}
-            {{- $publishedRotation := $rotation }}
-            {{- range $passwords }}
-            {{- if and (ne $published "") (eq .keyId $published) }}{{ $publishedRotation = .rotation }}{{ end }}
+            {{- $askedSecret := dig "spec" "selector" "secret" "name" "" $push }}
+            {{- $asked := "" }}
+            {{- $askedId := "" }}
+            {{- if hasPrefix $signIn $askedSecret }}
+            {{- $asked = trimPrefix $signIn $askedSecret | splitList "." | first }}
+            {{- $askedId = trimPrefix $signIn $askedSecret | splitList "." | last }}
             {{- end }}
 
-            {{- /* The one to use: the newest that has waited long enough, and never
-                   one older than what 1Password has. If there is nothing else, as
-                   for a new app, the newest. */}}
+            {{- /* Did it take that, in the fields the file names now? External Secrets
+                   records which version it finished, as <generation>-<hash>. */}}
+            {{- $refs := list
+                  (dict "remoteKey" $spec.credential.item "property" $spec.credential.clientIdField)
+                  (dict "remoteKey" $spec.credential.item "property" $spec.credential.clientSecretField) }}
+            {{- $askedRefs := list }}
+            {{- range dig "spec" "data" list $push }}{{ $askedRefs = append $askedRefs (dig "match" "remoteRef" dict .) }}{{ end }}
+            {{- $version := printf "%d-" (dig "metadata" "generation" 0 $push | int64) }}
+            {{- $took := and (ne $asked "") (eq (toJson $askedRefs) (toJson $refs))
+                  (eq (toString (getResourceCondition "Ready" $push).Status) "True")
+                  (hasPrefix $version (dig "status" "syncedResourceVersion" "" $push)) }}
+
+            {{- $before := dig "status" "credential" dict $app }}
+            {{- $deliveries := dict }}
+            {{- range dig "deliveries" list $before }}{{ $_ := set $deliveries .name . }}{{ end }}
+            {{- if and $took (ne (dig $asked "keyId" "" $deliveries) $askedId) }}
+            {{- $_ := set $deliveries $asked (dict "name" $asked "keyId" $askedId "at" $push.status.refreshTime) }}
+            {{- end }}
+            {{- $current := "" }}
+            {{- range keys $deliveries | sortAlpha }}{{ $current = . }}{{ end }}
+
+            {{- /* The one to use: the newest that has waited long enough, and never one
+                   older than what 1Password has or was asked to take. If there is
+                   nothing else, as for a new app, the newest. */}}
+            {{- $oldest := list $current $asked | sortAlpha | last }}
+            {{- $oldestRotation := $rotation }}
+            {{- with $oldest }}{{ $oldestRotation = splitList "-" . | last | atoi }}{{ end }}
             {{- $active := "" }}
             {{- range $key := keys $passwords | sortAlpha | reverse }}
             {{- $p := get $passwords $key }}
-            {{- if and $p.usable (eq $active "") }}
-            {{- $needed := ternary $waitForced $wait (gt $p.rotation $publishedRotation) }}
-            {{- if or (eq $p.keyId $published) (ge (int64 $p.age) (int64 $needed)) }}{{ $active = $key }}{{ end }}
+            {{- if and $p.usable (ge $key $oldest) (eq $active "") }}
+            {{- $needed := ternary $waitForced $wait (gt $p.rotation $oldestRotation) }}
+            {{- if or (eq $key $oldest) (and $p.healthy (ge (int64 $p.age) (int64 $needed))) }}{{ $active = $key }}{{ end }}
             {{- end }}
             {{- end }}
             {{- if eq $active "" }}
             {{- range $key := keys $passwords | sortAlpha }}
-            {{- if (get $passwords $key).usable }}{{ $active = $key }}{{ end }}
+            {{- $p := get $passwords $key }}
+            {{- if and $p.usable $p.healthy (ge $key $oldest) }}{{ $active = $key }}{{ end }}
             {{- end }}
             {{- end }}
 
-            {{- /* When 1Password took the one in use. External Secrets records which
-                   version of the PushSecret it finished, as <generation>-<hash>. */}}
-            {{- $deliveredAt := "" }}
-            {{- if and (ne $active "") (eq $published (get $passwords $active).keyId) }}
-            {{- $version := printf "%d-" (dig "metadata" "generation" 0 $push | int64) }}
-            {{- if and
-                  (eq (toString (getResourceCondition "Ready" $push).Status) "True")
-                  (hasPrefix $version (dig "status" "syncedResourceVersion" "" $push)) }}
-            {{- $deliveredAt = dig "status" "refreshTime" "" $push }}
+            {{- /* What goes to 1Password. Nothing to use? Then what was asked before stays. */}}
+            {{- $secretName := $askedSecret }}
+            {{- $signInData := dig (printf "sign-in-%s" (trimPrefix $signIn $askedSecret)) "resource" "data" dict $observed }}
+            {{- if and (ne $active "") (ne $clientId "") }}
+            {{- $p := get $passwords $active }}
+            {{- $secretName = printf "%s%s.%s" $signIn $active $p.keyId }}
+            {{- $signInData = dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
             {{- end }}
-            {{- end }}
+            {{- $delivered := and $took (eq $secretName $askedSecret) }}
 
-            {{- /* Keep the wanted one, the one in use and everything newer. An older
-                   one goes when its time is up. */}}
+            {{- /* Keep the wanted one and everything else, until a newer one that works
+                   has been in 1Password long enough. */}}
             {{- $keepKeys := list $wanted }}
             {{- range $key, $p := $passwords }}
             {{- $expired := false }}
-            {{- if and (ne $active "") (lt $key $active) (ne $deliveredAt "") }}
-            {{- $since := sub $now (toDate "2006-01-02T15:04:05Z07:00" $deliveredAt | unixEpoch) }}
-            {{- $expired = ge $since (ternary $keepForced $keep (gt (get $passwords $active).rotation $p.rotation) | int64) }}
+            {{- range $deliveries }}
+            {{- $newer := get $passwords .name | default dict }}
+            {{- if and (gt .name $key) (dig "healthy" false $newer) (eq (dig "keyId" "" $newer) .keyId) }}
+            {{- $since := sub $now (toDate "2006-01-02T15:04:05Z07:00" .at | unixEpoch) }}
+            {{- if ge $since (ternary $keepForced $keep (gt $newer.rotation $p.rotation) | int64) }}{{ $expired = true }}{{ end }}
+            {{- end }}
             {{- end }}
             {{- if not $expired }}{{ $keepKeys = append $keepKeys $key }}{{ end }}
             {{- end }}
 
+            {{- /* An app and its enterprise app are made once, never a second time. See
+                   "Deleted in Entra by mistake" above. */}}
+            {{- define "once" }}
+            {{- $object := dig .name "resource" dict .observed }}
+            {{- $made := or (dig "status" "atProvider" "id" "" $object) (dig "metadata" "annotations" "crossplane.io/external-name" "" $object) }}
+            {{- ne $made "" | ternary (list "Observe" "Update") (list "Observe" "Create" "Update") | toJson }}
+            {{- end }}
+
             {{- define "annotations" }}
             {{- $object := dig .name "resource" dict .observed }}
-            {{- $ready := toString (getResourceCondition "Ready" $object).Status }}
+            {{- $ready := ternary "True" "False" (eq (include "healthy" $object | trim) "true") }}
             {{- $recorded := dig "metadata" "annotations" "crossplane.io/external-name" "" $object }}
             gotemplating.fn.crossplane.io/composition-resource-name: {{ .name | toJson }}
             gotemplating.fn.crossplane.io/ready: {{ get . "ready" | default $ready | toJson }}
@@ -200,9 +275,16 @@ spec:
               clientId: {{ $clientId | toJson }}
               servicePrincipalId: {{ dig "status" "atProvider" "objectId" "" $principal | toJson }}
               credential:
-                current: {{ $active | toJson }}
-                expiresAt: {{ dig $active "until" "" $passwords | toJson }}
-                deliveredAt: {{ $deliveredAt | toJson }}
+                current: {{ $current | toJson }}
+                {{- $until := ternary (dig "expiresAt" "" $before) "" (eq $current (dig "current" "" $before)) }}
+                expiresAt: {{ dig $current "until" "" $passwords | default $until | toJson }}
+                deliveredAt: {{ dig $current "at" "" $deliveries | toJson }}
+                pending: {{ ternary "" (trimPrefix $signIn $secretName | splitList "." | first) $delivered | toJson }}
+                {{- $remember := list }}
+                {{- range $deliveries }}
+                {{- if or (eq .name $current) (has .name $keepKeys) }}{{ $remember = append $remember . }}{{ end }}
+                {{- end }}
+                deliveries: {{ $remember | toJson }}
             ---
             apiVersion: applications.azuread.m.upbound.io/v1beta1
             kind: Application
@@ -211,7 +293,7 @@ spec:
               annotations:
                 {{- include "annotations" (dict "name" "application" "observed" $observed) | nindent 4 }}
             spec:
-              managementPolicies: ["Observe", "Create", "Update"]
+              managementPolicies: {{ include "once" (dict "name" "application" "observed" $observed) }}
               providerConfigRef:
                 kind: ProviderConfig
                 name: apps
@@ -255,7 +337,7 @@ spec:
               annotations:
                 {{- include "annotations" (dict "name" "principal" "observed" $observed) | nindent 4 }}
             spec:
-              managementPolicies: ["Observe", "Create", "Update"]
+              managementPolicies: {{ include "once" (dict "name" "principal" "observed" $observed) }}
               providerConfigRef:
                 kind: ProviderConfig
                 name: apps
@@ -311,12 +393,12 @@ spec:
                 allowedMemberTypes: ["User"]
             {{- end }}
 
-            {{- /* Access. Group and role are part of the name, because an assignment
-                   cannot be changed: another group or role is another object. */}}
+            {{- /* Access. An assignment cannot be changed, so group and role make the
+                   name: another group or role is another object, another name is not. */}}
             {{- range $spec.access }}
             {{- $roleId := "00000000-0000-0000-0000-000000000000" }}
             {{- with get . "role" }}{{ $roleId = get $roleIds . }}{{ end }}
-            {{- $id := printf "%s-%s" .name (printf "%s/%s" .groupId $roleId | sha256sum | trunc 8) }}
+            {{- $id := printf "%s/%s" .groupId $roleId | sha256sum | trunc 20 }}
             ---
             apiVersion: app.azuread.m.upbound.io/v1beta1
             kind: RoleAssignment
@@ -345,7 +427,10 @@ spec:
             metadata:
               name: {{ $password | toJson }}
               annotations:
-                {{- $ready := dig $key "usable" false $passwords | ternary "True" "False" }}
+                {{- /* An older one is on its way out. A newer one without its value is no use. */}}
+                {{- $works := dig $key "healthy" false $passwords }}
+                {{- if gt $key $current }}{{ $works = and $works (dig $key "usable" false $passwords) }}{{ end }}
+                {{- $ready := or (lt $key $current) $works | ternary "True" "False" }}
                 {{- include "annotations" (dict "name" (printf "password-%s" $key) "ready" $ready "observed" $observed) | nindent 4 }}
             spec:
               managementPolicies: ["Observe", "Create", "Update", "Delete"]
@@ -361,21 +446,19 @@ spec:
                 endDate: {{ dateInZone "2006-01-02T15:04:05Z" $end "UTC" | toJson }}
             {{- end }}
 
-            {{- if and (ne $active "") (ne $clientId "") }}
-            {{- $p := get $passwords $active }}
-            {{- $secretName := print $signIn $p.keyId }}
+            {{- if ne $secretName "" }}
+            {{- if $signInData }}
             ---
             apiVersion: v1
             kind: Secret
             metadata:
               name: {{ $secretName | toJson }}
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "sign-in-%s" $p.keyId | toJson }}
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "sign-in-%s" (trimPrefix $signIn $secretName) | toJson }}
                 gotemplating.fn.crossplane.io/ready: "True"
             type: Opaque
-            data:
-              clientId: {{ $clientId | b64enc | toJson }}
-              clientSecret: {{ $p.value | toJson }}
+            data: {{ $signInData | toJson }}
+            {{- end }}
             ---
             # refreshInterval 0: push only when this object changes. A push writes the
             # whole 1Password item, other fields included, so a push every hour could
@@ -384,9 +467,9 @@ spec:
             apiVersion: external-secrets.io/v1alpha1
             kind: PushSecret
             metadata:
-              name: {{ $name | toJson }}
+              name: {{ $pushName | toJson }}
               annotations:
-                {{- include "annotations" (dict "name" "push" "observed" $observed) | nindent 4 }}
+                {{- include "annotations" (dict "name" $pushName "ready" (ternary "True" "False" $delivered) "observed" $observed) | nindent 4 }}
             spec:
               refreshInterval: 0s
               updatePolicy: Replace
@@ -400,12 +483,8 @@ spec:
               data:
                 - match:
                     secretKey: clientId
-                    remoteRef:
-                      remoteKey: {{ $spec.credential.item | toJson }}
-                      property: {{ $spec.credential.clientIdField | toJson }}
+                    remoteRef: {{ index $refs 0 | toJson }}
                 - match:
                     secretKey: clientSecret
-                    remoteRef:
-                      remoteKey: {{ $spec.credential.item | toJson }}
-                      property: {{ $spec.credential.clientSecretField | toJson }}
+                    remoteRef: {{ index $refs 1 | toJson }}
             {{- end }}
