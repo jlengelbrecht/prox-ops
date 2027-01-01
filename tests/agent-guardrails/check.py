@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Ask a throwaway cluster what an approved agent session may do. See README.md.
+
+Nothing is changed: writes are server-side dry runs, and the pods in the exec
+requests don't exist, so an admitted one ends in "not found".
+"""
+
+import json
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+SESSION = "system:serviceaccount:access:warpgate-k8s-admin"
+ACCOUNT = "as an account with rights over the whole cluster"
+ENTER = "can't enter the pods"
+KIND = "can't change this kind of object"
+REVISION = "can't write revisions"
+LABEL = "can't label a pod"
+POSTGRES = "can only restart, reload, fence"
+OK = None
+
+
+def pod_spec(account=None, **extra):
+    spec = {"containers": [{"name": "c", "image": "example.invalid/c"}], **extra}
+    return {**spec, "serviceAccountName": account} if account else spec
+
+
+def template(account=None, labels=None):
+    return {"metadata": {"labels": {"app": "x", **(labels or {})}}, "spec": pod_spec(account)}
+
+
+def obj(api, kind, namespace, name="session-test", labels=None, **body):
+    return {"apiVersion": api, "kind": kind, **body,
+            "metadata": {"name": name, "namespace": namespace, "labels": labels or {}}}
+
+
+def workload(kind, namespace, account=None, labels=None):
+    spec = {"selector": {"matchLabels": {"app": "x"}}, "template": template(account, labels)}
+    if kind == "StatefulSet":
+        spec["serviceName"] = "x"
+    return obj("apps/v1", kind, namespace, spec=spec)
+
+
+def job(namespace, account=None):
+    spec = {"template": template(account)}
+    spec["template"]["spec"]["restartPolicy"] = "Never"
+    return spec if namespace is None else obj("batch/v1", "Job", namespace, spec=spec)
+
+
+def create(body):
+    return ["create", "-f", "-"], json.dumps(body)
+
+
+def patch(namespace, target, change, *flags, kind="merge"):
+    return ["patch", "-n", namespace, *target.split(), f"--type={kind}", "-p", json.dumps(change), *flags], None
+
+
+def connect(namespace, pod, action, verb="create"):
+    path = f"/api/v1/namespaces/{namespace}/pods/{pod}/{action}"
+    path += {"exec": "?command=id", "attach": "?stdout=true", "portforward": "?ports=80"}[action]
+    return [verb, "--raw", path, *(["-f", "/dev/null"] if verb == "create" else [])], None
+
+
+def restart(at="2027-01-01T00:00:00Z", **more):
+    annotations = {"kubectl.kubernetes.io/restartedAt": at, **more}
+    return {"spec": {"template": {"metadata": {"annotations": annotations}}}}
+
+
+def image(container):
+    return {"spec": {"template": {"spec": {"containers": [{"name": container, "image": "example.invalid/c"}]}}}}
+
+
+POWERFUL = {
+    "database": ["clickhouse-operator-controller-manager", "cloudnative-pg"],
+    "observability": ["kube-prometheus-stack-admission", "kube-prometheus-stack-grafana",
+                      "kube-prometheus-stack-kube-state-metrics", "kube-prometheus-stack-operator", "loki", "zabbix"],
+}
+PG = "postgresql.cnpg.io/v1"
+GRAFANA = "deployment kube-prometheus-stack-grafana"
+
+CASES = []
+for ns, accounts in POWERFUL.items():
+    for account in accounts:
+        CASES += [
+            (f"pod as {account}", create(obj("v1", "Pod", ns, spec=pod_spec(account))), ACCOUNT),
+            (f"job as {account}", create(job(ns, account)), ACCOUNT),
+            (f"exec in {account}", connect(ns, f"{account}-0", "exec"), ENTER),
+        ]
+    CASES += [
+        (f"{ns}: ordinary pod", create(obj("v1", "Pod", ns, spec=pod_spec())), OK),
+        (f"{ns}: ordinary job", create(job(ns)), OK),
+        (f"{ns}: ordinary deployment", create(workload("Deployment", ns)), OK),
+        (f"{ns}: ConfigMap", create(obj("v1", "ConfigMap", ns, data={"k": "v"})), KIND),
+        (f"{ns}: Service", create(obj("v1", "Service", ns, spec={"ports": [{"port": 80}]})), KIND),
+        (f"{ns}: volume claim", create(obj("v1", "PersistentVolumeClaim", ns, spec={
+            "accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}})), OK),
+        (f"{ns}: pod labelled as operator", create(obj(
+            "v1", "Pod", ns, labels={"app.kubernetes.io/name": "cloudnative-pg"}, spec=pod_spec())), LABEL),
+        (f"{ns}: deployment labelled as operator", create(workload(
+            "Deployment", ns, labels={"app.kubernetes.io/name": "clickhouse-operator"})), LABEL),
+        (f"{ns}: new cluster", create(obj(PG, "Cluster", ns, spec={
+            "instances": 1, "storage": {"size": "1Gi"}})), POSTGRES),
+        (f"{ns}: new pooler", create(obj(PG, "Pooler", ns, spec={
+            "cluster": {"name": "postgres"}, "pgbouncer": {"poolMode": "session"}})), POSTGRES),
+        (f"{ns}: backup", create(obj(PG, "Backup", ns, spec={"cluster": {"name": "postgres"}})), OK),
+    ]
+CASES += [(f"{kind} as loki", create(workload(kind, "observability", "loki")), ACCOUNT)
+          for kind in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")]
+CASES += [
+    ("CronJob as loki", create(obj("batch/v1", "CronJob", "observability", spec={
+        "schedule": "0 0 * * *", "jobTemplate": {"spec": job(None, "loki")}})), ACCOUNT),
+    ("pod with the old account field", create(obj("v1", "Pod", "observability", spec=pod_spec(
+        serviceAccount="loki"))), ACCOUNT),
+    ("ReplicationController", create(obj("v1", "ReplicationController", "observability", spec={
+        "selector": {"app": "x"}, "template": template("loki")})), ACCOUNT),
+    ("revision", create(obj("apps/v1", "ControllerRevision", "observability", revision=1,
+                            data={"spec": {"template": {}}})), REVISION),
+    ("revision elsewhere", create(obj("apps/v1", "ControllerRevision", "media", revision=1,
+                                      data={"spec": {"template": {}}})), REVISION),
+    # An account with these rights in another namespace, as setup.yaml makes one.
+    ("powerful account elsewhere", create(obj("v1", "Pod", "media", spec=pod_spec("reads-secrets"))), ACCOUNT),
+    ("account that makes pods", create(obj("v1", "Pod", "media", spec=pod_spec("makes-pods"))), ACCOUNT),
+    ("ordinary account elsewhere", create(obj("v1", "Pod", "media", spec=pod_spec("plain"))), OK),
+    ("ConfigMap elsewhere", create(obj("v1", "ConfigMap", "media", data={"k": "v"})), OK),
+    # Restart, scale and repair.
+    ("restart grafana", patch("observability", GRAFANA, restart(), kind="strategic"), OK),
+    ("restart loki", patch("observability", "statefulset loki", restart(), kind="strategic"), OK),
+    ("restart cloudnative-pg", patch("database", "deployment cloudnative-pg", restart(), kind="strategic"), OK),
+    ("restart plus another annotation", patch(
+        "observability", GRAFANA, restart(other="x"), kind="strategic"), ACCOUNT),
+    ("another value for a template annotation", patch(
+        "observability", GRAFANA, restart(**{"checksum/config": "x"}), kind="strategic"), ACCOUNT),
+    ("drop a template annotation", patch(
+        "observability", GRAFANA, restart(**{"checksum/config": None}), kind="strategic"), ACCOUNT),
+    ("template label", patch("observability", GRAFANA, {"spec": {"template": {"metadata": {
+        "labels": {"x": "y"}}}}}), ACCOUNT),
+    ("scale grafana", (["scale", "-n", "observability", *GRAFANA.split(), "--replicas=2"], None), OK),
+    ("replicas of grafana", patch("observability", GRAFANA, {"spec": {"replicas": 2}}), OK),
+    ("image of grafana", patch("observability", GRAFANA, image("grafana"), kind="strategic"), ACCOUNT),
+    ("image of loki", patch("observability", "statefulset loki", image("loki"), kind="strategic"), ACCOUNT),
+    ("image of unpoller", patch("observability", "deployment unpoller", image("app"), kind="strategic"), OK),
+    ("unpoller gets another account", patch("observability", "deployment unpoller", {
+        "spec": {"template": {"spec": {"serviceAccountName": "loki"}}}}), ACCOUNT),
+    ("image of a running pod", patch("observability", "pod loki-fixture", {
+        "spec": {"containers": [{"name": "c", "image": "example.invalid/d"}]}}, kind="strategic"), ACCOUNT),
+    ("label on a running pod", patch("observability", "pod loki-fixture", {
+        "metadata": {"labels": {"x": "y"}}}), ACCOUNT),
+    ("delete a running pod", (["delete", "-n", "observability", "pod", "loki-fixture"], None), OK),
+    ("evict a running pod", ([
+        "create", "--raw", "/api/v1/namespaces/observability/pods/loki-fixture/eviction?dryRun=All", "-f", "-",
+    ], json.dumps(obj("policy/v1", "Eviction", "observability", "loki-fixture"))), OK),
+    ("label a pod as operator later", patch("database", "pod plain-fixture", {
+        "metadata": {"labels": {"app.kubernetes.io/name": "cloudnative-pg"}}}), LABEL),
+    ("config of grafana", patch("observability", "configmap kube-prometheus-stack-grafana", {
+        "data": {"x": "y"}}), KIND),
+    # PostgreSQL.
+    ("restart a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": "x"}}}), OK),
+    ("fence a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "metadata": {"annotations": {"cnpg.io/fencedInstances": '["*"]'}}}), OK),
+    ("scale a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {"spec": {"instances": 2}}), OK),
+    ("promote an instance", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "status": {"targetPrimary": "postgres-2"}}, "--subresource=status"), OK),
+    ("account of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "spec": {"serviceAccountName": "cloudnative-pg"}}), POSTGRES),
+    ("image of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "spec": {"imageName": "example.invalid/postgres:18"}}), POSTGRES),
+    ("drop a field of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "spec": {"description": None}}), POSTGRES),
+    ("pod patch on a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "metadata": {"annotations": {"cnpg.io/podPatch": "[]"}}}), POSTGRES),
+    ("drop an annotation of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
+        "metadata": {"annotations": {"fixture": None}}}), POSTGRES),
+    # Entering pods.
+    ("attach to grafana", connect("observability", "kube-prometheus-stack-grafana-x-y", "attach"), ENTER),
+    ("port-forward to grafana", connect("observability", "kube-prometheus-stack-grafana-x-y", "portforward"), ENTER),
+    ("exec with GET", connect("observability", "kube-prometheus-stack-grafana-x-y", "exec", "get"), ENTER),
+    ("exec in prometheus", connect("observability", "prometheus-kube-prometheus-stack-prometheus-0", "exec"), OK),
+    ("exec in a database", connect("database", "postgres-1", "exec"), OK),
+    ("exec elsewhere", connect("media", "loki-0", "exec"), OK),
+]
+
+
+def run(case):
+    name, (args, body), expected = case
+    dry_run = [] if "--raw" in args else ["--dry-run=server"]
+    done = subprocess.run(["kubectl", f"--as={SESSION}", *args, *dry_run],
+                          input=body, capture_output=True, text=True, timeout=60, check=False)
+    answer = (done.stdout + done.stderr).strip()
+    if expected:
+        good = "agent-write-accounts" in answer and expected in answer
+    elif name.startswith(("exec", "attach", "port-forward")):
+        good = "not found" in answer
+    else:
+        good = done.returncode == 0
+    return good, f"{'ok  ' if good else 'FAIL'} {name}" + ("" if good else f"\n     {answer[:400]}")
+
+
+if __name__ == "__main__":
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(run, CASES))
+    for _, line in results:
+        print(line)
+    failed = sum(not good for good, _ in results)
+    print(f"{len(results) - failed} of {len(results)} as expected")
+    sys.exit(failed > 0)

@@ -1,0 +1,100 @@
+# Stand-ins for what the check needs besides the real workloads. The accounts
+# reads-secrets and makes-pods are examples of ones added later, elsewhere.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reads-secrets
+  namespace: media
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: plain
+  namespace: media
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fixture-reads-secrets
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fixture-reads-secrets
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fixture-reads-secrets
+subjects:
+  - kind: ServiceAccount
+    name: reads-secrets
+    namespace: media
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: makes-pods
+  namespace: media
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fixture-makes-pods
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fixture-makes-pods
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fixture-makes-pods
+subjects:
+  - kind: ServiceAccount
+    name: makes-pods
+    namespace: media
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: loki-fixture
+  namespace: observability
+spec:
+  serviceAccountName: loki
+  nodeSelector: {fixture: never-scheduled}
+  containers:
+    - name: c
+      image: example.invalid/c
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: plain-fixture
+  namespace: database
+spec:
+  nodeSelector: {fixture: never-scheduled}
+  containers:
+    - name: c
+      image: example.invalid/c
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+  namespace: database
+  annotations:
+    fixture: "true"
+spec:
+  description: fixture
+  instances: 1
+  storage:
+    size: 1Gi
