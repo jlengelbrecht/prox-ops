@@ -374,6 +374,7 @@ requests are skipped by design.
    app $as_flux -p '{"metadata":{"annotations":{"gotemplating.fn.crossplane.io/ttl":"720h"}}}'     # denied by V18
    app $as_flux -p '{"spec":{"roles":null,"access":[]}}'                                           # denied: a role cannot be removed
    app $as_flux -p '{"spec":{"credential":{"rotation":2}}}'                                        # denied: rotation can only go up
+   app $as_flux -p '{"spec":{"credential":{"item":"other"}}}'                                      # denied: cannot be changed later
    app $as_flux -p '{"metadata":{"finalizers":null}}'                                              # admitted
    kubectl auth can-i create applications.applications.azuread.m.upbound.io -n identity-apps $as_flux   # no
    kubectl auth can-i create pushsecrets.external-secrets.io -n identity-apps $as_flux             # no

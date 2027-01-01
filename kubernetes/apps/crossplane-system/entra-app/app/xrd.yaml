@@ -43,6 +43,10 @@ spec:
         - name: Secret expires
           type: string
           jsonPath: .status.credential.expiresAt
+        - name: Problem
+          type: string
+          priority: 1
+          jsonPath: .status.problem
       schema:
         openAPIV3Schema:
           type: object
@@ -153,9 +157,14 @@ spec:
                   description: Where the client ID and client secret are stored.
                   type: object
                   required: ["item"]
+                  x-kubernetes-validations:
+                    # A move would need both places at once: the new one has to be
+                    # filled and read before the old secret may go.
+                    - rule: "self.item == oldSelf.item && self.clientIdField == oldSelf.clientIdField && self.clientSecretField == oldSelf.clientSecretField"
+                      message: "The 1Password item and its field names cannot be changed later."
                   properties:
                     item:
-                      description: Title of the app's item in the 1Password vault Automation. Made when it does not exist. An item belongs to one EntraApp.
+                      description: Title of the app's item in the 1Password vault Automation. Made when it does not exist. An item belongs to one EntraApp. Do not rename it there.
                       type: string
                       minLength: 1
                       maxLength: 100
@@ -186,6 +195,9 @@ spec:
             status:
               type: object
               properties:
+                problem:
+                  description: Why a part of the file is not carried out. Empty most of the time.
+                  type: string
                 clientId:
                   type: string
                 servicePrincipalId:

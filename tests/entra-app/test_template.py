@@ -136,6 +136,7 @@ class World:
         fits(self.status, STATUS)
         desired = {n: xr.struct_to_dict(r.resource) for n, r in rsp.desired.resources.items()}
         self.ready = {n: r.ready for n, r in rsp.desired.resources.items()}
+        self.ready[""] = rsp.desired.composite.ready or fnv1.READY_TRUE  # the app itself
         assert "null" not in json.dumps(list(desired.values())), "an object with an empty field"
         for gone in self.observed.keys() - desired.keys():
             obj, _ = self.observed.pop(gone)
@@ -185,7 +186,8 @@ class World:
                 self.entra[key] = {"from": self.now, "until": until}
                 if self.value_arrives:
                     details["attribute.value"] = f"value of {key}".encode()
-            obj["status"] = {"atProvider": at, "conditions": [condition("True"), condition("True", "Synced", obj)]}
+            seen = "False" if name in self.broken else "True"
+            obj["status"] = {"atProvider": at, "conditions": [condition("True"), condition(seen, "Synced", obj)]}
 
     def application(self):
         return self.observed["application"][0]
@@ -195,9 +197,11 @@ class World:
         return push
 
     def external_secrets(self):
-        if not (self.external_secrets_up and self.kinds("PushSecret")):
-            return
-        push = self.push()
+        if self.external_secrets_up:
+            for push in self.kinds("PushSecret").values():
+                self.deliver(push)
+
+    def deliver(self, push):
         status = push.setdefault("status", {"conditions": [condition("False")]})
         version = f"{push['metadata']['generation']}-hash"
         if status.get("syncedResourceVersion") == version:
@@ -272,8 +276,8 @@ class TemplateTest(unittest.TestCase):
         return World(self.stub, *args, **kwargs)
 
     def assertNotReady(self, w, prefix):
-        """Something with this prefix is not ready, and nothing else is."""
-        names = [n for n, r in w.ready.items() if r != fnv1.READY_TRUE]
+        """Something with this prefix is not ready, and no other object is."""
+        names = [n for n, r in w.ready.items() if r != fnv1.READY_TRUE and n]
         self.assertTrue(names)
         self.assertTrue(all(n.startswith(prefix) for n in names), names)
 
@@ -539,33 +543,13 @@ class TemplateTest(unittest.TestCase):
         w.run(10 * MINUTE, every=5 * MINUTE)
         self.assertIn(w.item, w.entra)
 
-    def test_field_change_pushes_again(self):
+    def test_pushes_only_when_something_changed(self):
+        """A push writes the whole item, so not more often than needed."""
         w = self.world()
         w.run(DAY)
         generation = w.push()["metadata"]["generation"]
-        w.run(DAY)
+        w.run(7 * DAY, every=HOUR)
         self.assertEqual(w.push()["metadata"]["generation"], generation)
-        w.composite["spec"]["credential"]["clientSecretField"] = "OIDC_CLIENT_SECRET"
-        w.external_secrets_up = False
-        w.step()
-        self.assertNotReady(w, "item-")
-        w.external_secrets_up = True
-        w.run(HOUR)
-        self.assertEqual(w.push()["metadata"]["generation"], generation + 1)
-        self.assertAllReady(w)
-
-    def test_item_change(self):
-        w = self.world()
-        w.run(DAY)
-        before = w.push()["metadata"]["name"]
-        w.composite["spec"]["credential"]["item"] = "other"
-        w.external_secrets_up = False
-        w.step()
-        self.assertNotReady(w, "item-")
-        w.external_secrets_up = True
-        w.run(HOUR)
-        self.assertNotEqual(w.push()["metadata"]["name"], before)
-        self.assertAllReady(w)
 
     def test_an_item_belongs_to_one_app(self):
         """Two apps with one item ask for the same object, and only one can own it."""
@@ -616,6 +600,102 @@ class TemplateTest(unittest.TestCase):
                 self.assertNotIn(leaked, [key for _, key in w.seen[1:]])
                 self.assertIn(new, w.push()["spec"]["selector"]["secret"]["name"])
                 self.assertEqual(len(w.kinds("Secret")), 1)
+
+    def test_leaked_secret_does_not_come_back_before_the_status_knows(self):
+        """1Password took the new one a moment ago; the app's status does not say so yet."""
+
+        def lose(w, *kinds):
+            new = max(w.kinds("Password"))
+            if "push" in kinds:
+                w.observed.pop(next(iter(w.kinds("PushSecret"))))
+            if "value" in kinds:
+                w.observed[new][1].clear()
+            if "copy" in kinds:
+                w.observed.pop(next(iter(w.kinds("Secret"))))
+
+        for kinds in (["push"], ["push", "value"], ["value", "copy"], ["push", "value", "copy"]):
+            with self.subTest("+".join(kinds)):
+                w = self.world()
+                w.run(DAY)
+                leaked = w.item
+                w.composite["spec"]["credential"]["rotation"] = 1
+                w.until(lambda: w.item != leaked, every=MINUTE)
+                new = w.item
+                self.assertNotEqual(w.status["credential"]["current"], w.status["credential"]["pending"])
+                lose(w, *kinds)
+                w.run(DAY, every=5 * MINUTE)
+                self.assertEqual(w.item, new)
+                self.assertEqual([key for _, key in w.seen], [leaked])
+                if len(kinds) < 3:
+                    self.assertEqual(w.ready[""], fnv1.READY_TRUE)
+                    continue
+                # Nothing is left of the new one here. Only a person can help.
+                self.assertNotEqual(w.ready[""], fnv1.READY_TRUE)
+                self.assertIn("Raise credential.rotation", w.status["problem"])
+                w.composite["spec"]["credential"]["rotation"] = 2
+                w.run(3 * HOUR)
+                self.assertNotIn(leaked, w.entra)
+                self.assertAllReady(w)
+
+    def test_secret_made_again_without_its_value(self):
+        """1Password has one that Entra no longer knows. The name is the same, the key ID is not."""
+        w = self.world()
+        w.run(DAY)
+        (name,) = w.kinds("Password")
+        dead = w.entra.pop(w.item) and w.item
+        w.item = None
+        w.observed[name][0]["status"] = {}
+        w.observed[name][1].clear()
+        w.value_arrives = False
+        w.run(HOUR)
+        self.assertNotEqual(w.ready[""], fnv1.READY_TRUE)
+        self.assertIn("Raise credential.rotation", w.status["problem"])
+        w.value_arrives = True
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(HOUR)
+        self.assertIn(w.item, w.entra)
+        self.assertNotEqual(w.item, dead)
+        self.assertEqual(w.status["problem"], "")
+        self.assertAllReady(w)
+
+    def test_secret_made_again_is_used_once_entra_has_it(self):
+        w = self.world()
+        w.run(DAY)
+        (name,) = w.kinds("Password")
+        w.entra.pop(w.item)
+        w.item = None
+        w.observed[name][0]["status"] = {}
+        w.observed[name][1].clear()
+        w.broken.add(name)
+        w.run(HOUR)
+        self.assertIsNone(w.item)
+        w.broken.clear()
+        w.run(10 * MINUTE, every=5 * MINUTE)
+        self.assertIn(w.item, w.entra)
+
+    def test_new_secret_waits_while_the_old_one_works(self):
+        """Also when the value of the old one is not here any more: 1Password has it."""
+        w = self.world()
+        w.run(DAY)
+        old, raised = w.item, w.now
+        (name,) = w.kinds("Password")
+        w.observed[name][1].clear()
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.until(lambda: w.item != old, every=MINUTE)
+        self.assertGreaterEqual(w.now - raised, 10 * MINUTE)
+
+    def test_sign_in_secret_is_a_copy(self):
+        """The value and the PushSecret are lost; the sign-in Secret still has it."""
+        w = self.world()
+        w.run(DAY)
+        held, copy = w.item, set(w.kinds("Secret"))
+        (name,) = w.kinds("Password")
+        w.observed[name][1].clear()
+        w.observed.pop(next(iter(w.kinds("PushSecret"))))
+        w.run(HOUR)
+        self.assertEqual(w.item, held)
+        self.assertEqual(set(w.kinds("Secret")), copy)
+        self.assertAllReady(w)
 
     def test_old_secret_stays_while_the_new_one_is_in_doubt(self):
         w, leaked = self.replaced_after_a_leak()
@@ -677,13 +757,39 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual([o["data"] for o in w.kinds("Secret").values()], [o["data"] for o in first.values()])
         self.assertNotReady(w, "password-")
 
-    def test_unlisted_group_changes_nothing(self):
+    def test_new_app_with_an_unlisted_group(self):
+        w = self.world(settings=SETTINGS | {"external-names.groups": "/groups/other"})
+        self.assertIn("access entry friends", w.step())
+        self.assertEqual(w.observed, {})
+
+    def test_unlisted_group_leaves_access_alone(self):
         w = self.world()
         w.run(HOUR)
-        before = set(w.observed)
+        before = {n: o["spec"] for n, o in w.kinds("RoleAssignment").items()}
+        self.assertTrue(before)
         w.composite["spec"]["access"][0]["groupId"] = "88888888-8888-8888-8888-888888888888"
-        self.assertIn("access entry friends", w.step())
-        self.assertEqual(set(w.observed), before)
+        w.run(HOUR)
+        self.assertEqual({n: o["spec"] for n, o in w.kinds("RoleAssignment").items()}, before)
+        self.assertIn("access entry friends", w.status["problem"])
+        self.assertEqual([n for n, r in w.ready.items() if r != fnv1.READY_TRUE], [""])
+
+    def test_group_taken_off_the_list(self):
+        """Switching the app off and replacing a leaked secret still work."""
+        w = self.world()
+        w.run(DAY)
+        before, leaked = set(w.kinds("RoleAssignment")), w.item
+        w.settings = SETTINGS | {"external-names.groups": "/groups/other"}
+        w.composite["spec"]["enabled"] = False
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(3 * HOUR)
+        self.assertEqual(set(w.kinds("RoleAssignment")), before)
+        self.assertIs(w.observed["principal"][0]["spec"]["forProvider"]["accountEnabled"], False)
+        self.assertNotIn(leaked, w.entra)
+        self.assertEqual([n for n, r in w.ready.items() if r != fnv1.READY_TRUE], [""])
+        w.settings = SETTINGS
+        w.run(HOUR)
+        self.assertEqual(w.status["problem"], "")
+        self.assertAllReady(w)
 
     def test_other_name_for_the_same_access(self):
         w = self.world()

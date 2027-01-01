@@ -3,7 +3,8 @@
 # not credentials, but they help an attacker. They belong in 1Password or in the
 # private identity repository. This check looks for them in the identity folders.
 #
-# It prints only the file and line, never the value: the CI log is public too.
+# It only counts the lines per file and never reads the value itself, because the CI
+# log is public too. To see the lines, run the same git grep on your own machine.
 # Run it before you push. With a range it also looks at every commit in there,
 # because a value that a later commit removes stays public:
 #
@@ -43,14 +44,15 @@ for kind in "${!patterns[@]}"; do
     where=(--untracked)
     [[ -z $commit ]] || where=("$commit")
     # git grep: 0 = found, 1 = nothing found, anything else = the check itself failed.
+    # -c gives [commit:]file:count.
     rc=0
-    found=$(git grep -nIP -e "${patterns[$kind]}" "${where[@]}" -- "${folders[@]}") || rc=$?
+    found=$(git grep -cIP -e "${patterns[$kind]}" "${where[@]}" -- "${folders[@]}") || rc=$?
     ((rc <= 1)) || { echo "The check for '$kind' did not run." >&2; exit 2; }
     ((rc == 0)) || continue
     status=1
-    while IFS=: read -r file line _; do
-      echo "${commit:+commit ${commit:0:8}, }$file:$line: looks like a real $kind; keep it in 1Password or the private repository"
-    done <<<"${found//"$commit:"/}"
+    while read -r file; do
+      echo "${file%:*}: ${file##*:} line(s) with what looks like a real $kind; keep it in 1Password or the private repository"
+    done <<<"$found"
   done
 done
 ((status)) || echo "No real IDs, tenant names or email addresses in the identity folders."
