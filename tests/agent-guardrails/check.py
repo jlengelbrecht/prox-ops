@@ -210,8 +210,12 @@ CASES += [
 ]
 
 
-def kubectl(*args):
-    return subprocess.run(["kubectl", *args], capture_output=True, text=True, timeout=60, check=False).stdout
+def kubectl(*args, answers=()):
+    """What kubectl prints. It has to succeed, or give one of these answers."""
+    done = subprocess.run(["kubectl", *args], capture_output=True, text=True, timeout=60, check=False)
+    if done.returncode and done.stdout.strip() not in answers:
+        sys.exit(f"kubectl {' '.join(args)}: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout
 
 
 def is_powerful(namespace, account):
@@ -219,7 +223,8 @@ def is_powerful(namespace, account):
     rights = (["list", "secrets"], ["create", "pods"], ["get", "nodes", "--subresource=proxy"],
               ["update", "mutatingwebhookconfigurations.admissionregistration.k8s.io"])
     who = f"--as=system:serviceaccount:{namespace}:{account}"
-    return any(kubectl("auth", "can-i", *right, "--all-namespaces", who).strip() == "yes" for right in rights)
+    return any(kubectl("auth", "can-i", *right, "--all-namespaces", who, answers=["no"]).strip() == "yes"
+               for right in rights)
 
 
 def workloads():
