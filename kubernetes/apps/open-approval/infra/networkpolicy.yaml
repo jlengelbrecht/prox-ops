@@ -15,6 +15,10 @@ spec:
               app.kubernetes.io/name: open-approval
             matchExpressions:
               - {key: app.kubernetes.io/component, operator: In, values: [service, migration]}
+        # The nightly dump.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: approval-db-dbdump
       ports:
         - {port: 5432, protocol: TCP}
     - from:
@@ -31,7 +35,7 @@ spec:
         - {port: 5432, protocol: TCP}
         - {port: 8000, protocol: TCP}
 ---
-# Keep the database reachable only from the service and migration hook.
+# The service and migration hook reach DNS and the database, nothing else.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

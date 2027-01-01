@@ -23,6 +23,9 @@ spec:
         - CREATE ROLE oa_service NOLOGIN
         - REVOKE CONNECT ON DATABASE open_approval FROM PUBLIC
         - GRANT CONNECT ON DATABASE open_approval TO oa_service
+        # Only runs for a new database. ../dump/setup.yaml does it for this one.
+        - CREATE ROLE approval_dump NOLOGIN
+        - GRANT CONNECT ON DATABASE open_approval TO approval_dump
   managed:
     roles:
       - name: oa_owner
@@ -51,10 +54,24 @@ spec:
         connectionLimit: 5
         passwordSecret:
           name: open-approval-operator
+      # The nightly dump (../dump). It can read every table and change nothing.
+      # Without bypassrls, the row-level security on the approval tables stops
+      # the dump.
+      - name: approval_dump
+        ensure: present
+        login: true
+        inherit: true
+        bypassrls: true
+        inRoles: [pg_read_all_data]
+        connectionLimit: 5
+        passwordSecret:
+          name: approval-db-dump
   postgresql:
     pg_hba:
       - hostssl open_approval oa_owner,oa_service,jlengelbrecht all scram-sha-256
-      - host all oa_owner,oa_service,jlengelbrecht all reject
+      # Also the database "postgres", for the list of roles.
+      - hostssl open_approval,postgres approval_dump all scram-sha-256
+      - host all oa_owner,oa_service,jlengelbrecht,approval_dump all reject
   storage:
     size: 5Gi
     storageClass: ceph-block-retain
