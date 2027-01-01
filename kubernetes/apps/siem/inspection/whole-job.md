@@ -1,0 +1,65 @@
+# SEC-07 · Whole-job inspection and decision contract
+
+**Local, synthetic only.** [decision.py](decision.py) produces one advisory result for a complete download attempt. It has no publisher, approval client, credentials, network connection or write path. It runs outside the [deployed pilot](README.md). The live downloaders and importers continue to use their existing paths.
+
+```mermaid
+flowchart LR
+    Q["qBittorrent · tv-sonarr or radarr"] --> I["JOB2 snapshot and intake ledger"]
+    S["SABnzbd · sonarr or radarr"] --> I
+    I --> F["Private member copies"]
+    F --> A["ClamAV receipts"]
+    F --> Y["YARA-X and ffprobe reports"]
+    A --> Y
+    I --> D["Whole-job evaluator"]
+    A --> D
+    Y --> D
+    C["Current source, request revision, policy and prior quarantine"] --> D
+    D --> O["One advisory result"]
+```
+
+## One decision per attempt
+
+| Disposition | Rule |
+| --- | --- |
+| `quarantine` | A trusted matching worker record indicates detection or quarantine, or the caller reports a prior detection. This overrides other faults, cancellation and expiry. Even a failed secondary scan can carry a positive. |
+| `hold` | Any other uncertainty. Examples include a reserved intake row, missing final report, changed target, rule hit requiring review, expired evidence, unsupported type or exceeded budget. |
+| `candidate` | All expected members passed the same supported policy and the current binding still matches. No import, deletion, clearance or release permission follows. |
+
+Version 1 accepts the existing small MP4 profile. The intake format represents 1–8 members and up to 3 GiB of inventory. Submissions are limited to 32 MiB per member and 64 MiB total. Larger metadata-only jobs stay held with zero scan coverage. So do archives, software, games and every bundle containing a subtitle, even if the video passes. Never drop a sibling or submit a subset to obtain a candidate. The richer lab profiles need separate qualification.
+
+## Trusted caller responsibilities
+
+1. Start from a complete, independently verified [JOB2 snapshot](../intake/app/whole.py). Freeze the original canonical header from the intake batch. Bind a lowercase SHA-256 `intent` commitment to the authoritative request, client instance, grab, target, operation and deletion generation. Use a fresh generation for each retry even with identical bytes. A Seerr title match cannot establish that identity.
+2. Call `bind(header, intent=..., engine=..., pack=...)` with the expected ClamAV engine string and [approved rule digest](../yara-x/app/assets.py) from trusted policy. It returns canonical JSON bytes containing `schema`, `manifest`, `intent`, `engine` and `pack`. The manifest includes the source, category, containment state, attempt, original timestamp and ordered member keys, sizes, kinds and content digests. Reject malformed input at capture. A binding digest identifies bytes and cannot authenticate their origin.
+3. Reconcile the complete private copy, source inventory, containment state, current intent and policy independently. Preserve the original capture time when reconstructing the current binding. Supply `current=None` if revoked, superseded or unknown. Read a consistent immutable snapshot of the [intake ledger](../intake/app/intake.py) and verify worker ownership, immutable final files and completeness before calling. Never use the client as the authority for these checks.
+4. Supply `av` and `reports` separately as lists of `(member_basename, canonical_json_bytes)` pairs from the [worker writers](inspect_job.py). Scope both to this attempt. Preserve duplicates until validation. Identical repeats are idempotent. Conflicting records veto a candidate. Reject oversize inputs upstream and preserve detections independently even if the batch cannot be evaluated. Each list is bounded to 64 records and each record to 2 KiB.
+5. Pass the durable quarantine state for the affected job. Only an explicit `False` permits a candidate. Independently retain positive evidence across restarts and re-evaluate late arrivals against the original attempt. Never let an older clean result clear a positive. Missing input, exceptions and unreadable state must block progress.
+
+```python
+result = decision.evaluate(
+    snapshot_db,
+    frozen=original_binding,
+    current=rechecked_binding,
+    av=antivirus_records,
+    reports=combined_records,
+    quarantined=prior_detection,
+)
+```
+
+The result contains `schema` (`whole-job-v1`), `binding` (SHA-256 or null), `members`, `receipts`, `reports`, `disposition`, sorted `reasons` and `expires`. Counts describe matching records, including negative verdicts. Keep the underlying evidence to distinguish AV coverage, YARA-X review and media validity. Only candidates have an expiry, bounded by 15 minutes from capture and each AV start. Recheck freshness, including the 72-hour database limit, on every use. Do not cache a candidate as an authorization. Keep identifiers private and export only aggregate counts and reason codes.
+
+## Maintenance and validation
+
+The contract uses the Python standard library and existing modules. No custom image, package install or extra daemon is required. The Kubernetes Renovate manager tracks the stock Python and ClamAV images. The [custom managers](../../../../.github/renovate/customManagers.json5) track the YARA-X release archive and static FFmpeg image used for ffprobe. Renovate proposes upgrades. It cannot maintain local policy, the curated YARA-Forge selection or application code. Changes to these remain reviewed repository work.
+
+[Flux Local](../../../../.github/workflows/flux-local.yaml) runs the offline suites on SIEM changes. The compatibility test derives the ClamAV version from its Deployment and exercises the existing [release validator](../release/app/authority.py) with that version and the approved rule digest. A mismatch requires review before upgrading. Do not weaken validation to pass an update.
+
+Run from `kubernetes/apps/siem` with Python 3.12 or newer.
+
+```bash
+for suite in intake/app inspection release/app; do
+  python3 -IB -m unittest discover -s "$suite" -p 'test_*.py' || exit 1
+done
+```
+
+[Contract tests](test_decision.py) use real completion adapters with fixture callbacks, SQLite, worker serialization and simulated engine responses. They cover all four routes, interrupted writes, duplicate content, late evidence and changed intent. A real scanner rehearsal remains a separate qualification. Production adoption also requires authenticated inputs, durable quarantine, measured capacity, protected storage and independent authorization. No approval product is required for this evaluator. Reverting the local module, tests, workflow step and documentation leaves the pilot unchanged.

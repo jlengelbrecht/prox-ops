@@ -1,0 +1,380 @@
+"""Exercise real intake, receipt writers and the advisory contract on scratch files."""
+
+import io
+import json
+import re
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [
+    str(ROOT / sub) for sub in ("inspection", "intake/app", "release/app", "yara-x/app")
+]
+import assets
+import authority
+import decision
+import inspect_job
+import intake
+import whole
+
+VIDEO = bytes.fromhex("000000106674797069736f6d00000000")
+INTENT = whole.sha(b"synthetic-request-generation-1")
+ROUTES = [("q", "tv-sonarr"), ("sab", "sonarr"), ("q", "radarr"), ("sab", "radarr")]
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True).encode()
+
+
+class Contract(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for folder in ("av", "reports", "inbox", "state", "q", "sab"):
+            (self.root / folder).mkdir()
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(patch.object(intake, "ROOT", self.root))
+        self.enterContext(patch.object(inspect_job, "AV", self.root / "av"))
+        self.enterContext(patch.object(inspect_job, "REPORT", self.root / "reports"))
+        self.db = intake.ledger()
+        self.addCleanup(self.db.close)
+        self.now = int(time.time())
+        self.clock = self.enterContext(patch("time.time", return_value=self.now))
+        manifest = (ROOT / "clamav/app/deployment.yaml").read_text()
+        versions = set(
+            re.findall(r"image: docker.io/clamav/clamav:([^@]+)@sha256:", manifest)
+        )
+        (version,) = versions
+        self.policy = {
+            "engine": "ClamAV " + version,
+            "pack": whole.sha(b"fixture rules"),
+            "intent": INTENT,
+        }
+        stamp = time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(self.now))
+        self.database = self.policy["engine"] + "/12345/" + stamp
+        self.enterContext(
+            patch.object(
+                inspect_job,
+                "antivirus",
+                return_value={
+                    "av": "ok",
+                    "database": self.database,
+                    "freshness": "verified",
+                },
+            )
+        )
+        self.enterContext(patch.object(inspect_job, "yara", return_value="no-hit"))
+        self.enterContext(
+            patch.object(inspect_job, "video", side_effect=inspect_job.mp4_brand)
+        )
+        read = inspect_job.read
+
+        def fixture_read(path, limit):
+            if path == Path("/engine/pilot.yar"):
+                return b"fixture rules"
+            return read(path, limit)
+
+        self.enterContext(patch.object(inspect_job, "read", side_effect=fixture_read))
+        self.seq = 0
+
+    def submit(self, route=("q", "tv-sonarr"), members=None):
+        source, category = route
+        self.seq += 1
+        generation = f"{self.seq:032x}"
+        base = self.root if source == "q" else self.root / "NZB/Complete" / category
+        job = base / generation
+        job.mkdir(parents=True)
+        members = members or {"first.mp4": VIDEO, "second.mp4": VIDEO}
+        for name, data in members.items():
+            (job / name).write_bytes(data)
+        if source == "sab":
+            history = {
+                "nzo_id": "nzb",
+                "status": "Completed",
+                "category": category,
+                "storage": str(job),
+            }
+            return whole.usenet(
+                self.root,
+                self.root / source,
+                generation,
+                "nzb",
+                lambda _: history,
+                lambda _: False,
+            )
+        files = [
+            {
+                "name": generation + "/" + name,
+                "progress": 1,
+                "priority": 1,
+                "size": len(data),
+            }
+            for name, data in members.items()
+        ]
+        row = {
+            "hash": "torrent",
+            "state": "stoppedUP",
+            "progress": 1,
+            "amount_left": 0,
+            "uploaded": 0,
+            "category": category,
+            "size": sum(f["size"] for f in files),
+            "content_path": str(job),
+        }
+        return whole.torrent(
+            self.root,
+            self.root / source,
+            generation,
+            "torrent",
+            lambda _: row,
+            lambda _: files,
+            lambda _: None,
+        )
+
+    def collect(self, key):
+        (self.header,) = self.db.execute(
+            "SELECT manifest FROM batches WHERE attempt=?", (key,)
+        ).fetchone()
+        head = json.loads(self.header)
+        frozen = decision.bind(self.header, **self.policy)
+        self.args = {
+            "frozen": frozen,
+            "current": frozen,
+            "av": [],
+            "reports": [],
+            "quarantined": False,
+        }
+        for item in head["members"]:
+            name = whole.member_name(key, item)
+            path = self.root / "inbox" / name
+            if path.exists():
+                for stage, folder in (("av", "av"), ("combine", "reports")):
+                    inspect_job.process(path, stage)
+                    self.args[folder].append(
+                        (name, (self.root / folder / name).read_bytes())
+                    )
+
+    def run_job(self, route=ROUTES[0], members=None):
+        key = self.submit(route, members)
+        intake.process(self.db, route[0], key, 8)
+        self.collect(key)
+
+    def check(self, expected="hold", reason=None, **updates):
+        result = decision.evaluate(self.db, **(self.args | updates))
+        self.assertEqual(result["disposition"], expected, result)
+        self.assertEqual(result["expires"] is not None, expected == "candidate")
+        if reason:
+            self.assertIn(reason, result["reasons"])
+        return result
+
+    def change(self, stage="reports", **fields):
+        name, raw = self.args[stage][0]
+        return [(name, encode(json.loads(raw) | fields)), *self.args[stage][1:]]
+
+    def test_routes_and_duplicate_content(self):
+        for route in ROUTES:
+            with self.subTest(route=route):
+                self.run_job(route)
+                result = self.check("candidate")
+                self.assertEqual(result["members"], 2)
+                self.assertEqual(result["expires"], self.now + inspect_job.TTL)
+                self.assertNotIn("first.mp4", str(result))
+                self.assertNotIn(self.database, str(result))
+                replay = self.check("candidate", reports=self.args["reports"][::-1] * 2)
+                self.assertEqual(result, replay)
+
+    def test_renovate_engine_and_rules_agree_with_release_checks(self):
+        self.run_job()
+        job, raw = self.args["av"][0]
+        request = {
+            "job": job,
+            "policy": authority.POLICY,
+            "route": "q",
+            "until": self.now + 1,
+            "action": "release",
+        }
+        report = json.loads(self.args["reports"][0][1])
+        report["pack"] = assets.PACK
+        authority.validate(job, VIDEO, request, json.loads(raw), report)
+
+    def test_shadow_disagreement_never_drops_subtitle(self):
+        for route in ROUTES:
+            self.run_job(route, {"clip.mp4": VIDEO, "clip.srt": b"caption"})
+            result = self.check(reason="unsupported-member")
+            self.assertEqual((result["receipts"], result["reports"]), (2, 2))
+            self.check(reason="missing-evidence", reports=self.args["reports"][:1])
+
+    def test_unsupported_and_failed_media(self):
+        self.run_job(members={"game.bin": b"inert"})
+        self.check(reason="unsupported-member")
+        self.run_job(members={"broken.mp4": b"invalid"})
+        self.check(reason="inspection-hold")
+
+    def test_oversize_metadata_only(self):
+        with patch.object(whole, "MAX", 8), patch.object(decision, "MAX", 8):
+            self.run_job()
+            self.check(reason="over-budget")
+            self.assertEqual(list((self.root / "inbox").iterdir()), [])
+
+    def test_interrupted_intake_and_lost_ack(self):
+        key = self.submit()
+        with (
+            patch.object(intake, "commit", side_effect=[None, OSError]),
+            self.assertRaises(OSError),
+        ):
+            intake.process(self.db, "q", key, 8)
+        self.collect(key)
+        self.check(reason="incomplete-intake")
+        self.run_job()
+        self.db.execute("DELETE FROM intake WHERE job=?", (self.args["av"][0][0],))
+        self.check(reason="incomplete-intake")
+
+    def test_unavailable_ledger(self):
+        self.run_job()
+        self.db.close()
+        self.check(reason="incomplete-intake")
+
+    def test_generation_and_policy_drift(self):
+        self.run_job()
+        earlier = self.args
+        self.run_job()
+        self.check(reason="invalid-evidence", reports=earlier["reports"])
+        for current in (
+            None,
+            earlier["current"],
+            decision.bind(
+                self.header, **(self.policy | {"intent": whole.sha(b"changed target")})
+            ),
+        ):
+            self.check(reason="binding-changed", current=current)
+        self.check(reason="unknown-quarantine", quarantined=None)
+        self.check(reason="wrong-rules", reports=self.change(pack="f" * 64))
+
+    def test_duplicate_id_and_unknown_schema(self):
+        self.run_job()
+        plan = json.loads(self.args["frozen"])
+        members = plan["manifest"]["members"]
+        for altered in (
+            plan | {"schema": "unknown"},
+            plan
+            | {"manifest": plan["manifest"] | {"members": [members[0], members[0]]}},
+        ):
+            raw = encode(altered)
+            self.check(reason="invalid-binding", frozen=raw, current=raw)
+
+    def test_incomplete_or_conflicting_scans(self):
+        self.run_job()
+        self.check(reason="missing-evidence", av=[])
+        self.check(reason="missing-evidence", reports=[])
+        self.check(
+            reason="rule-review", reports=self.change(yara="review", result="hold")
+        )
+        self.check(reason="av-incomplete", av=self.change("av", av="incomplete"))
+        self.check(
+            reason="conflicting-evidence",
+            reports=self.args["reports"] + self.change(media="invalid"),
+        )
+        self.check(reason="invalid-database", av=self.change("av", database="unknown"))
+        for field in (
+            {"freshness": "incomplete"},
+            {"yara": "unknown"},
+            {"media": "skipped"},
+            {"result": "approved"},
+            {"expires": self.now + 9999},
+            {"at": True},
+            {"bytes": True},
+        ):
+            self.check(reports=self.change(**field))
+
+    def test_future_receipt_wrong_engine_and_stale_signatures(self):
+        self.run_job()
+        self.check(reason="invalid-time", av=self.change("av", at=self.now + 1))
+        stale = time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(self.now - 72 * 3600))
+        for bad in (
+            "ClamAV 0.0.0/" + self.database.split("/", 1)[1],
+            self.policy["engine"] + "/12345/" + stale,
+        ):
+            self.check(
+                reason="invalid-database",
+                av=self.change("av", database=bad),
+                reports=self.change(database=bad),
+            )
+
+    def test_source_drift_and_subset_resubmission(self):
+        self.run_job()
+        head = json.loads(self.header)
+        for changed in (
+            head | {"category": "radarr"},
+            head | {"members": head["members"][:1]},
+        ):
+            current = decision.bind(encode(changed).decode(), **self.policy)
+            self.check(reason="binding-changed", current=current)
+            self.check(reason="incomplete-intake", current=current, frozen=current)
+
+    def test_scan_predating_intake_and_inconsistent_child(self):
+        self.run_job()
+        self.clock.return_value += 2
+        self.db.execute("UPDATE intake SET submitted = submitted + 1")
+        self.check(reason="invalid-time")
+        self.db.execute("UPDATE intake SET submitted = submitted + 1 WHERE job IS NULL")
+        self.check(reason="incomplete-intake")
+
+    def test_duplicate_order_and_missing_snapshot(self):
+        self.run_job()
+        records = self.args["av"] + self.change("av", av="detected")
+        left = self.check("quarantine", av=records)
+        right = self.check("quarantine", av=records[::-1])
+        self.assertEqual(left, right)
+        self.check(reason="invalid-batch", reports=self.args["reports"] * 33)
+        self.db = None
+        self.check(reason="incomplete-intake")
+        self.check("quarantine", av=records, current=None)
+
+    def test_malformed_evidence(self):
+        self.run_job()
+        name, raw = self.args["av"][0]
+        for bad in (b"", b"[]" * 2048, b'{"av":"ok",' + raw[1:], b"[" * 1500, b"null"):
+            self.check(reason="invalid-evidence", av=self.args["av"] + [(name, bad)])
+
+    def test_late_detection_overrides_other_faults(self):
+        self.run_job()
+        self.check("candidate")
+        self.clock.return_value += inspect_job.TTL
+        self.check(reason="expired")
+        late = self.change("av", av="detected", freshness="incomplete")
+        self.check(
+            "quarantine",
+            "detection",
+            av=self.args["av"] + late,
+            reports=[],
+            current=None,
+        )
+        self.check(
+            "quarantine", "detection", av=[], reports=self.change(result="quarantine")
+        )
+        self.clock.return_value = self.now
+        self.check("quarantine", "detection", quarantined=True)
+
+    def test_worker_quarantine_even_if_secondary_fails(self):
+        with (
+            patch.object(
+                inspect_job,
+                "antivirus",
+                return_value={
+                    "av": "detected",
+                    "database": self.database,
+                    "freshness": "incomplete",
+                },
+            ),
+            patch.object(inspect_job, "yara", side_effect=TimeoutError),
+        ):
+            self.run_job()
+        self.check("quarantine", "detection", av=[])
+
+
+if __name__ == "__main__":
+    unittest.main()

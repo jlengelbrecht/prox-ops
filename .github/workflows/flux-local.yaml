@@ -161,6 +161,15 @@ jobs:
             .github/renovate.json5
             .github/workflows/flux-local.yaml
 
+      - name: Test synthetic download intake, inspection and release contracts
+        if: steps.wazuh.outputs.any_changed == 'true'
+        working-directory: kubernetes/apps/siem
+        run: |
+          set -euo pipefail
+          for suite in intake/app inspection release/app; do
+            python3 -IB -m unittest discover -s "$suite" -p 'test_*.py'
+          done
+
       - name: Verify Wazuh release and run the networkless manager tests
         if: steps.wazuh.outputs.any_changed == 'true'
         run: |
