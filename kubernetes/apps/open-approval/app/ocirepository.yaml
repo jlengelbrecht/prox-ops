@@ -7,8 +7,8 @@ spec:
   interval: 30m
   url: oci://ghcr.io/homelab-0/charts/open-approval
   ref:
-    tag: 0.3.0
-    digest: sha256:3857ab33da2d17bfa95970921871283943a007ae6d590ece5136aa7dc6e97dd7
+    tag: 0.3.1
+    digest: sha256:0e7c115187b8a4ee41a971120d98f683ecc7913df516062f031b34fbe3497d53
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

@@ -22,7 +22,7 @@ spec:
     - "k8s:ns:open-approval"
     - "k8s:sa:oa-approval-service"
     - "k8s:container-name:open-approval"
-    - "k8s:container-image:ghcr.io/homelab-0/open-approval@sha256:08f38b51b9c408740de24b5c48ada6f209f52942141da1b570a23ea059660f7a"
+    - "k8s:container-image:ghcr.io/homelab-0/open-approval@sha256:748b0e179aad9176ba44bf3413c13b2db1ec9f7ae4c0d617f69537839ce7405b"
 ---
 apiVersion: spire.spiffe.io/v1alpha1
 kind: ClusterSPIFFEID
@@ -43,4 +43,4 @@ spec:
     - "k8s:ns:open-approval"
     - "k8s:sa:oa-approval-protected-gate"
     - "k8s:container-name:protected-gate"
-    - "k8s:container-image:ghcr.io/homelab-0/open-approval@sha256:08f38b51b9c408740de24b5c48ada6f209f52942141da1b570a23ea059660f7a"
+    - "k8s:container-image:ghcr.io/homelab-0/open-approval@sha256:748b0e179aad9176ba44bf3413c13b2db1ec9f7ae4c0d617f69537839ce7405b"
