@@ -8,10 +8,12 @@
 # service accounts can read Secrets cluster-wide, plus the Open Connector and
 # Envoy Gateway namespaces. Open Approval and SPIRE are on it because a session
 # there could act as the approval service or as an attested workload; the SPIRE
-# namespaces are listed before they exist. Observability and database stay open
-# for repair work. This doesn't stop a privileged pod elsewhere reaching its
-# node. It relies on agent-write having no access to
-# admissionregistration.k8s.io, fluxcd.controlplane.io or nodes/proxy.
+# namespaces are listed before they exist. The identity namespaces are on it because
+# what is written there becomes sign-in settings in Entra and client secrets in
+# 1Password. Observability and database stay open for repair work. This doesn't
+# stop a privileged pod elsewhere reaching its node. It relies on agent-write
+# having no access to admissionregistration.k8s.io, fluxcd.controlplane.io or
+# nodes/proxy.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -63,9 +65,10 @@ spec:
       message: agent sessions can only update nodes among cluster-scoped objects
     - expression: >-
         !(variables.requestNamespace in ["access", "cert-manager", "crossplane-system",
-        "external-secrets", "hsm-system", "identity-system", "knative-serving", "kserve",
-        "kube-system", "mcp", "network", "open-approval", "openbao", "rook-ceph", "spire-server",
-        "spire-system", "spire-test", "system-upgrade", "volsync-system"])
+        "external-secrets", "hsm-system", "identity-apps", "identity-ca", "identity-people",
+        "identity-system", "knative-serving", "kserve", "kube-system", "mcp", "network",
+        "open-approval", "openbao", "rook-ceph", "spire-server", "spire-system", "spire-test",
+        "system-upgrade", "volsync-system"])
       message: agent sessions can't change this namespace
     # Gateway listeners are shared across namespaces. Reserve Open Connector,
     # the Authentik host used for workload tokens and the gateway DNS target.

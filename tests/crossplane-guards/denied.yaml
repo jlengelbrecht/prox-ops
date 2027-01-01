@@ -155,6 +155,23 @@ spec:
     name: people
   forProvider: {}
 ---
+# Expect: crossplane-azuread-v2-managed-resources (Delete on access, not written by Crossplane)
+apiVersion: app.azuread.m.upbound.io/v1beta1
+kind: RoleAssignment
+metadata:
+  name: plain-assignment-01
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    appRoleId: 00000000-0000-0000-0000-000000000000
+    principalObjectId: placeholder-group-01
+    resourceObjectIdRef:
+      name: composed-principal
+---
 # Expect: crossplane-azuread-v2-managed-resources (LateInitialize)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
 kind: Group
@@ -273,6 +290,25 @@ spec:
     kind: ProviderConfig
     name: people
   forProvider: {}
+---
+# Expect: crossplane-azuread-v8-external-names (a group that may get access to apps; a
+# file may not change who is in it)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v8-access-group
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-access-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: Fixture access group
+    members: ["placeholder-user-01"]
+    owners: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v8-external-names (new object, name not allowlisted)
 apiVersion: groups.azuread.m.upbound.io/v1beta1

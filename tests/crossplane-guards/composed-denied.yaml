@@ -3,21 +3,108 @@
 # in the "Expect:" line above it. Each one differs from the allowed app in
 # composed.yaml in one place. Never applied by Flux. Placeholder values only.
 ---
-# Expect: crossplane-azuread-v2-managed-resources (Delete in managementPolicies)
+# Expect: crossplane-azuread-v2-managed-resources (Delete on an app)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v2-app-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+---
+# Expect: crossplane-azuread-v2-managed-resources (Delete on a service principal)
+apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
+kind: Principal
+metadata:
+  name: v2-principal-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    appRoleAssignmentRequired: true
+    owners: ["placeholder-owner-principal"]
+    clientIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v2-managed-resources (Delete on an approval)
+apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
+kind: PermissionGrant
+metadata:
+  name: v2-grant-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    claimValues: ["openid"]
+    resourceServicePrincipalObjectId: placeholder-graph-principal
+    servicePrincipalObjectIdRef:
+      name: composed-principal
+---
+# Expect: crossplane-azuread-v2-managed-resources (Delete on a role)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v2-role-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v2-managed-resources ("*" on a kind that may have Delete)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
-  name: v2-password-delete
+  name: v2-password-all
   namespace: identity-apps
 spec:
-  managementPolicies: ["Observe", "Create", "Delete"]
+  managementPolicies: ["*"]
   providerConfigRef:
     kind: ProviderConfig
     name: apps
   writeConnectionSecretToRef:
-    name: v2-password-delete
+    name: v2-password-all
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v2-managed-resources (LateInitialize on a kind that may have Delete)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Password
+metadata:
+  name: v2-password-late-initialize
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "LateInitialize", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  writeConnectionSecretToRef:
+    name: v2-password-late-initialize
+  forProvider:
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -52,7 +139,7 @@ spec:
   writeConnectionSecretToRef:
     name: v3-password-namespace
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -89,7 +176,7 @@ spec:
   writeConnectionSecretToRef:
     name: v8-composed-adopt-password
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -263,6 +350,176 @@ spec:
     owners: ["placeholder-owner-principal"]
     templateId: 00000000-0000-0000-0000-000000000003
 ---
+# Expect: crossplane-azuread-v6-applications (sends people back to another domain)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-other-domain
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://fixture.homelab0.org/callback", "https://fixture.example.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (ends like our domain)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-lookalike-domain
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://fixture.nothomelab0.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (any address)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-wildcard
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://*.homelab0.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (a second line after a good address)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-second-line
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://fixture.homelab0.org/callback\nhttps://example.org/"]
+---
+# Expect: crossplane-azuread-v6-applications (opens another domain from My Apps)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-homepage
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      homepageUrl: https://homelab0.org.example.org/
+---
+# Expect: crossplane-azuread-v6-applications (another domain learns who signs out)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-logout
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      logoutUrl: https://fixture.example.org/logout
+---
+# Expect: crossplane-azuread-v6-applications (sign-in without a client secret, in the browser)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-browser-app
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    singlePageApplication:
+      redirectUris: ["https://fixture.homelab0.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (sign-in without a client secret, on a computer)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-desktop-app
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    publicClient:
+      redirectUris: ["http://localhost/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (sign-in without a client secret, with a code or password)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-public-client
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    fallbackPublicClientEnabled: true
+---
+# Expect: crossplane-azuread-v6-applications (tokens in the address bar)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-implicit
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      implicitGrant:
+        idTokenIssuanceEnabled: true
+---
 # Expect: crossplane-azuread-v6-applications (an owner through initProvider)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Application
@@ -279,6 +536,69 @@ spec:
     owners: ["placeholder-owner-principal"]
   initProvider:
     owners: ["placeholder-user-01"]
+---
+# Expect: crossplane-azuread-v6-applications (a field that the template does not set: an address in another domain)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-support-address
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    supportUrl: https://example.org/
+---
+# Expect: crossplane-azuread-v6-applications (a field that the template does not set: an API of its own)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-own-api
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    api:
+      requestedAccessTokenVersion: 2
+---
+# Expect: crossplane-azuread-v6-applications (a name that could carry data out)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-long-name
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    owners: ["placeholder-owner-principal"]
+    displayName: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+---
+# Expect: crossplane-azuread-v6-applications (characters that base64 needs)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-name-characters
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    owners: ["placeholder-owner-principal"]
+    displayName: "a+b/c="
 ---
 # Expect: crossplane-azuread-v9-principals (assignment not required, by leaving it out)
 apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
@@ -455,6 +775,24 @@ spec:
   initProvider:
     useExisting: true
 ---
+# Expect: crossplane-azuread-v9-principals (opens another domain from My Apps)
+apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
+kind: Principal
+metadata:
+  name: v9-login-url
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    owners: ["placeholder-owner-principal"]
+    appRoleAssignmentRequired: true
+    clientIdRef:
+      name: composed-app
+    loginUrl: https://example.org/
+---
 # Expect: crossplane-azuread-v10-role-assignments (a user or an unlisted group)
 apiVersion: app.azuread.m.upbound.io/v1beta1
 kind: RoleAssignment
@@ -580,6 +918,23 @@ spec:
   initProvider:
     resourceObjectId: placeholder-graph-principal
 ---
+# Expect: crossplane-azuread-v10-role-assignments (a group that files may manage, but that is not on access-groups)
+apiVersion: app.azuread.m.upbound.io/v1beta1
+kind: RoleAssignment
+metadata:
+  name: v10-managed-group
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    appRoleId: 00000000-0000-0000-0000-000000000000
+    principalObjectId: placeholder-admin-group-01
+    resourceObjectIdRef:
+      name: composed-principal
+---
 # Expect: crossplane-azuread-v11-permission-grants (a scope beyond sign-in)
 apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
 kind: PermissionGrant
@@ -703,7 +1058,7 @@ spec:
   initProvider:
     claimValues: ["Directory.Read.All"]
 ---
-# Expect: crossplane-azuread-v12-passwords (lives longer than 90 days)
+# Expect: crossplane-azuread-v12-passwords (lives an hour longer than 90 days)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
@@ -717,7 +1072,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-too-long
   forProvider:
-    endDateRelative: 2161h
+    endDate: "END_TOO_LATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -738,11 +1093,11 @@ spec:
     applicationIdRef:
       name: composed-app
 ---
-# Expect: crossplane-azuread-v12-passwords (not in whole hours)
+# Expect: crossplane-azuread-v12-passwords (end date with a time zone)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
-  name: v12-other-unit
+  name: v12-other-format
   namespace: identity-apps
 spec:
   managementPolicies: ["Observe", "Create", "Update"]
@@ -750,17 +1105,17 @@ spec:
     kind: ProviderConfig
     name: apps
   writeConnectionSecretToRef:
-    name: v12-other-unit
+    name: v12-other-format
   forProvider:
-    endDateRelative: 90h9999999m
+    endDate: "2027-01-31T00:00:00+00:00"
     applicationIdRef:
       name: composed-app
 ---
-# Expect: crossplane-azuread-v12-passwords (fixed end date next to the relative one)
+# Expect: crossplane-azuread-v12-passwords (relative end date, which the provider drops)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
-  name: v12-end-date
+  name: v12-relative-end
   namespace: identity-apps
 spec:
   managementPolicies: ["Observe", "Create", "Update"]
@@ -768,12 +1123,12 @@ spec:
     kind: ProviderConfig
     name: apps
   writeConnectionSecretToRef:
-    name: v12-end-date
+    name: v12-relative-end
   forProvider:
-    endDateRelative: 2160h
+    endDateRelative: 1h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
-    endDate: "2099-01-01T00:00:00Z"
 ---
 # Expect: crossplane-azuread-v12-passwords (start date in the future)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
@@ -789,7 +1144,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-start-date
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
     startDate: "2099-01-01T00:00:00Z"
@@ -808,7 +1163,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-literal-app
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationId: /applications/placeholder-app-99
 ---
 # Expect: crossplane-azuread-v12-passwords (no place to store the value)
@@ -823,7 +1178,7 @@ spec:
     kind: ProviderConfig
     name: apps
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -841,7 +1196,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-init-provider
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
   initProvider:
@@ -853,10 +1208,16 @@ kind: PushSecret
 metadata:
   name: v13-database-password
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -873,10 +1234,16 @@ kind: PushSecret
 metadata:
   name: v13-lookalike-field
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -893,10 +1260,16 @@ kind: PushSecret
 metadata:
   name: v13-no-property
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -912,10 +1285,16 @@ kind: PushSecret
 metadata:
   name: v13-second-entry
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -937,11 +1316,17 @@ kind: PushSecret
 metadata:
   name: v13-delete
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   deletionPolicy: Delete
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -958,13 +1343,19 @@ kind: PushSecret
 metadata:
   name: v13-template
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   template:
     data:
       attribute.value: placeholder
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -981,10 +1372,16 @@ kind: PushSecret
 metadata:
   name: v13-label-selector
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       selector:
@@ -1003,10 +1400,16 @@ kind: PushSecret
 metadata:
   name: v13-generator
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     generatorRef:
       apiVersion: generators.external-secrets.io/v1alpha1
@@ -1025,10 +1428,16 @@ kind: PushSecret
 metadata:
   name: v13-metadata
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1043,3 +1452,520 @@ spec:
         kind: PushSecretMetadata
         spec:
           tags: ["placeholder"]
+---
+# Expect: crossplane-azuread-v13-push-secrets (the item of another app)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-other-item
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-other
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (an item whose title only starts with the name of the app)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-longer-item
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item-other
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (its own item, and that of another app)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-second-item
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-other
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (not composed from an EntraApp)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-no-owner
+  namespace: identity-apps
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (composed from something else)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-other-owner
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: Placeholder
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (names an EntraApp that does not control it)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-plain-owner
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: false
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (another password store)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-other-store
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (a store in the namespace with the same name)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-store-in-namespace
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (the right store and another one)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-second-store
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (every store with a label)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-store-by-label
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      labelSelector:
+        matchLabels:
+          placeholder: label
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v3-namespaces (an AppRole in identity-people)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v3-role-namespace
+  namespace: identity-people
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v8-external-names (existing role that is not on the external-name list)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v8-composed-adopt-role
+  namespace: identity-apps
+  annotations:
+    crossplane.io/external-name: placeholder-role-99
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (a role for programs)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-for-programs
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["Application"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (a role for people and programs)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-also-for-programs
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User", "Application"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (app by literal ID)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-literal-app
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationId: placeholder-app-99
+---
+# Expect: crossplane-azuread-v17-app-roles (a literal ID next to the reference)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-reference-and-literal
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationId: placeholder-app-99
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (app by label)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-selector
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+    applicationIdSelector:
+      matchLabels:
+        placeholder: label
+---
+# Expect: crossplane-azuread-v17-app-roles (member types through initProvider)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-init-provider
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+  initProvider:
+    allowedMemberTypes: ["Application"]
+---
+# Expect: crossplane-azuread-v19-composed-kinds (Grafana fetches the address, and what is in it gets out)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: v19-dashboard
+  namespace: identity-apps
+  labels:
+    grafana_dashboard: "1"
+data:
+  placeholder.json.url: https://example.org/?placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (external-dns points a name of ours elsewhere)
+apiVersion: v1
+kind: Service
+metadata:
+  name: v19-dns
+  namespace: identity-apps
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: fixture.homelab0.org
+    external-dns.alpha.kubernetes.io/target: 192.0.2.1
+spec:
+  ports:
+    - port: 443
+---
+# Expect: crossplane-azuread-v19-composed-kinds (an account)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: v19-account
+  namespace: identity-apps
+---
+# Expect: crossplane-azuread-v19-composed-kinds (reads any item in the vault)
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: v19-external-secret
+  namespace: identity-apps
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-app-credentials
+  dataFrom:
+    - extract:
+        key: placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (Grafana fetches the address in a Secret too)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-label
+  namespace: identity-apps
+  labels:
+    grafana_dashboard: "1"
+stringData:
+  placeholder.json.url: https://example.org/?placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (an annotation for another program)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-annotation
+  namespace: identity-apps
+  annotations:
+    example.org/placeholder: "true"
+stringData:
+  clientSecret: placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (more than a client ID and a client secret)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-other-field
+  namespace: identity-apps
+stringData:
+  clientId: 55555555-5555-5555-5555-555555555555
+  clientSecret: placeholder
+  placeholder: placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (something else in place of the client ID, which visitors see)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-client-id
+  namespace: identity-apps
+stringData:
+  clientId: placeholder
+  clientSecret: placeholder

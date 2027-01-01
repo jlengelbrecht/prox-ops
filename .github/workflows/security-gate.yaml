@@ -206,6 +206,19 @@ jobs:
           echo "::error::Secrets detected! Review the Gitleaks report and remove any secrets before merging."
           exit 1
 
+      # Not secrets, so Gitleaks does not look for them; it also skips test folders
+      # and some file names. Runs last, whatever the scan above found.
+      - name: Check the identity folders for real Entra IDs
+        if: ${{ !cancelled() }}
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TO: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # Nothing to start from on a manual run or a new branch: look at the files only.
+          range=""
+          if [[ -n "$FROM" && ! "$FROM" =~ ^0+$ ]]; then range="$FROM..$TO"; fi
+          scripts/check-identity-privacy.sh "$range"
+
   # =============================================================================
   # Job 2: SOPS Encryption Validation
   # =============================================================================

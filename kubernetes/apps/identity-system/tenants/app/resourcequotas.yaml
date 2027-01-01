@@ -1,0 +1,39 @@
+---
+# No pod may run in the identity namespaces. Nothing there needs one, and whoever could
+# start one in identity-apps could mount the client secrets of every app. Crossplane is
+# the one to think of: it may write Deployments, and it writes into identity-apps what
+# its template function prints.
+#
+# Prune is disabled, like for that function: it must not run without this.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: no-pods
+  namespace: identity-people
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  hard:
+    pods: "0"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: no-pods
+  namespace: identity-apps
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  hard:
+    pods: "0"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: no-pods
+  namespace: identity-ca
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  hard:
+    pods: "0"

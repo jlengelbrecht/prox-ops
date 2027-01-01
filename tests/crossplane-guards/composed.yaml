@@ -1,7 +1,8 @@
 # One complete sign-in app, the way Crossplane composes it. Every object here
 # must be ADMITTED when Crossplane's own ServiceAccount applies it, although no
 # name is on a create list. Applied by anyone else, V8 must DENY every managed
-# resource here (README.md, step 5). Placeholder values only.
+# resource here (README.md, step 5). Placeholder values only; step 1 fills in the
+# end date.
 ---
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Application
@@ -17,6 +18,12 @@ spec:
     displayName: Fixture composed app
     preventDuplicateNames: true
     signInAudience: AzureADMyOrg
+    web:
+      homepageUrl: https://fixture.homelab0.org
+      redirectUris: ["https://fixture.homelab0.org/callback"]
+      implicitGrant:
+        accessTokenIssuanceEnabled: false
+        idTokenIssuanceEnabled: false
     owners: ["placeholder-owner-principal"]
     requiredResourceAccess:
       - resourceAppId: 00000003-0000-0000-c000-000000000000
@@ -44,13 +51,32 @@ spec:
     clientIdRef:
       name: composed-app
 ---
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: composed-role
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+---
 apiVersion: app.azuread.m.upbound.io/v1beta1
 kind: RoleAssignment
 metadata:
   name: composed-assignment
   namespace: identity-apps
 spec:
-  managementPolicies: ["Observe", "Create", "Update"]
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
   providerConfigRef:
     kind: ProviderConfig
     name: apps
@@ -82,7 +108,7 @@ metadata:
   name: composed-password
   namespace: identity-apps
 spec:
-  managementPolicies: ["Observe", "Create", "Update"]
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
   providerConfigRef:
     kind: ProviderConfig
     name: apps
@@ -90,7 +116,7 @@ spec:
     name: composed-password
   forProvider:
     displayName: Fixture secret
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -99,10 +125,16 @@ kind: PushSecret
 metadata:
   name: composed-push
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -110,5 +142,20 @@ spec:
     - match:
         secretKey: attribute.value
         remoteRef:
-          remoteKey: placeholder-item
+          remoteKey: Placeholder Item
           property: OIDC_CLIENT_SECRET
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: composed-sign-in
+  namespace: identity-apps
+  labels:
+    crossplane.io/composite: placeholder-item
+  annotations:
+    crossplane.io/composition-resource-name: placeholder
+type: Opaque
+immutable: true
+stringData:
+  clientId: 55555555-5555-5555-5555-555555555555
+  clientSecret: placeholder

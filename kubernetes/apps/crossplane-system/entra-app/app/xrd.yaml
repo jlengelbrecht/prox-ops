@@ -1,0 +1,244 @@
+---
+# EntraApp: one file per app that people sign in to with Entra. The file lives in
+# the private identity repository, because it says which group may open what.
+# ./composition.yaml turns it into the app, its roles, who has access, and a
+# client secret that renews itself and lands in the app's 1Password item.
+#
+# This first version only makes new apps, and only web apps with a client secret.
+#
+# A new app takes two changes: its name on app-names in
+# ../../../identity-system/tenants/guard-params/configmap.yaml, then the file (V18).
+#
+# What is left out on purpose, so a file cannot ask for it: API permissions beyond
+# sign-in, accounts from other tenants, sign-in for everyone in the tenant, other
+# owners, a secret lifetime, and addresses outside our own domain. The guards in
+# ../../guards refuse the same things again on the objects behind it.
+#
+# To retire an app, set the annotation identity.homelab0.org/retire: "true" in one
+# change and remove the file in a second one (V18). Access and client secrets are
+# then deleted in Entra. The app itself stays there, closed to everyone, until
+# someone deletes it by hand.
+#
+# Prune is disabled: deleting this definition deletes every EntraApp.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: entraapps.identity.homelab0.org
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  scope: Namespaced
+  group: identity.homelab0.org
+  names:
+    kind: EntraApp
+    plural: entraapps
+    singular: entraapp
+  enforcedCompositionRef:
+    name: entra-app
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: Client ID
+          type: string
+          jsonPath: .status.clientId
+        - name: Secret expires
+          type: string
+          jsonPath: .status.credential.expiresAt
+        - name: Problem
+          type: string
+          priority: 1
+          jsonPath: .status.problem
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: ["displayName", "redirectURIs", "access", "credential"]
+              x-kubernetes-validations:
+                # Crossplane never deletes a role, so a role that disappears from
+                # the file would stay in Entra, and adding it again would fail.
+                - rule: "!has(oldSelf.roles) || oldSelf.roles.all(o, has(self.roles) && self.roles.exists(r, r.value == o.value))"
+                  message: "A role cannot be removed. Take away its access entries instead."
+                - rule: "has(self.roles) && self.roles.size() > 0 ? self.access.all(a, has(a.role) && self.roles.exists(r, r.value == a.role)) : self.access.all(a, !has(a.role))"
+                  message: "Every access entry names one of the roles, or none does because the app has no roles."
+              properties:
+                displayName:
+                  description: Name people see when they sign in.
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                  pattern: '^[A-Za-z0-9][A-Za-z0-9 ._()-]*$'
+                homepage:
+                  description: Where the app opens from My Apps.
+                  type: string
+                  maxLength: 250
+                  pattern: '^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+homelab0\.org(/[A-Za-z0-9._~/-]*)?$'
+                redirectURIs:
+                  description: Addresses Entra may send people back to after sign-in.
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 250
+                    pattern: '^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+homelab0\.org/[A-Za-z0-9._~/-]*$'
+                scopes:
+                  description: What the app may learn about the person who signs in.
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  x-kubernetes-list-type: set
+                  default: ["openid", "profile", "email"]
+                  items:
+                    type: string
+                    enum: ["openid", "profile", "email"]
+                  x-kubernetes-validations:
+                    - rule: "'openid' in self"
+                      message: "openid is needed to sign in."
+                idTokenClaims:
+                  description: Extra claims in the ID token.
+                  type: array
+                  maxItems: 6
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    enum: ["auth_time", "email", "family_name", "given_name", "preferred_username", "upn"]
+                roles:
+                  description: Roles the app knows. The app sees the value in the token.
+                  type: array
+                  maxItems: 10
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: ["value"]
+                  items:
+                    type: object
+                    required: ["value", "displayName", "description"]
+                    properties:
+                      value:
+                        type: string
+                        maxLength: 60
+                        pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+                      # Printable text only: YAML refuses other characters, and that
+                      # would stop the template, renewals included.
+                      displayName:
+                        type: string
+                        minLength: 1
+                        maxLength: 80
+                        pattern: '^[\p{L}\p{M}\p{N}\p{P}\p{S} ]*$'
+                      description:
+                        type: string
+                        minLength: 1
+                        maxLength: 200
+                        pattern: '^[\p{L}\p{M}\p{N}\p{P}\p{S} ]*$'
+                access:
+                  description: Groups that may sign in. Nobody else can.
+                  type: array
+                  maxItems: 20
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: ["name"]
+                  items:
+                    type: object
+                    required: ["name", "groupId"]
+                    properties:
+                      name:
+                        description: A short name for this entry, for whoever reads the file.
+                        type: string
+                        maxLength: 40
+                        pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+                      groupId:
+                        description: Object ID of the group. It must also be on the list in the guard settings (V10).
+                        type: string
+                        maxLength: 36
+                        pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                      role:
+                        type: string
+                        maxLength: 60
+                credential:
+                  description: Where the client ID and client secret are stored.
+                  type: object
+                  required: ["item"]
+                  x-kubernetes-validations:
+                    # A move would need both places at once: the new one has to be
+                    # filled and read before the old secret may go.
+                    - rule: "self.item == oldSelf.item && self.clientIdField == oldSelf.clientIdField && self.clientSecretField == oldSelf.clientSecretField"
+                      message: "The 1Password item and its field names cannot be changed later."
+                  properties:
+                    item:
+                      description: "Title of the app's item in the 1Password vault Automation. Made when it does not exist. The EntraApp must have the same name, in lowercase and with hyphens for spaces, dots and underscores: my-app for My App (V18). Do not rename the item there. If the value is changed or deleted by mistake, raise rotation."
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+                      pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
+                    clientIdField:
+                      type: string
+                      maxLength: 60
+                      default: clientId
+                      pattern: '^[A-Za-z0-9_-]*[Cc][Ll][Ii][Ee][Nn][Tt][-_]?[Ii][Dd]$'
+                    clientSecretField:
+                      type: string
+                      maxLength: 60
+                      default: clientSecret
+                      pattern: '^[A-Za-z0-9_-]*[Cc][Ll][Ii][Ee][Nn][Tt][-_]?[Ss][Ee][Cc][Rr][Ee][Tt]$'
+                    rotation:
+                      description: Raise this by one to replace the client secret now, for example after a leak.
+                      type: integer
+                      minimum: 0
+                      maximum: 9999
+                      default: 0
+                      x-kubernetes-validations:
+                        - rule: "self >= oldSelf"
+                          message: "rotation can only go up."
+                enabled:
+                  description: false blocks sign-in for everyone without removing anything.
+                  type: boolean
+                  default: true
+            status:
+              type: object
+              properties:
+                problem:
+                  description: Why a part of the file is not carried out. Empty most of the time.
+                  type: string
+                clientId:
+                  type: string
+                servicePrincipalId:
+                  type: string
+                credential:
+                  type: object
+                  properties:
+                    current:
+                      description: The newest client secret that 1Password took.
+                      type: string
+                    expiresAt:
+                      type: string
+                    deliveredAt:
+                      description: When 1Password took it.
+                      type: string
+                    pending:
+                      description: The client secret that 1Password has yet to take. Empty most of the time.
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        keyId:
+                          type: string
+                        fingerprint:
+                          description: As in deliveries.
+                          type: string
+                    deliveries:
+                      description: What 1Password took and when. The template needs this to never go back to an older one.
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          keyId:
+                            type: string
+                          fingerprint:
+                            description: The start of a hash of the value, to tell an old value from a new one. It does not give the value away.
+                            type: string
+                          at:
+                            type: string

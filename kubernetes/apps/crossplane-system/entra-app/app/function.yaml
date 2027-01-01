@@ -1,0 +1,34 @@
+---
+# Runs the template in ./composition.yaml. Pinned by tag and digest and never
+# merged automatically, like provider-azuread: this pod is handed every client
+# secret of every EntraApp. And it could get more than that. A function may ask
+# Crossplane for any object, and Crossplane may read every Secret in the cluster (its
+# chart says so). Our template only asks for identity-guard-params, but other code in
+# this image could ask for everything.
+#
+# What holds it back: no network (./networkpolicy.yaml), no API token
+# (./deploymentruntimeconfig.yaml), no pods in identity-apps, where Crossplane puts what
+# it prints (../../../identity-system/tenants/app/resourcequotas.yaml), V19, which only
+# lets it make the kinds of an EntraApp, so nothing that another program sends out or
+# acts on, and V13, which only lets an app write to its own 1Password item.
+# What is left: in the apps that exist it could replace the client ID and secret, take
+# access away, and give a listed group another role or app. And visitors see an app's
+# name and client ID, so it could still get data out through those, piece by piece. V6
+# and V19 make that slow, not impossible. So after a bad version of this image, count
+# every Secret in the cluster as leaked, until Crossplane itself may read fewer of them.
+apiVersion: pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-go-templating
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  package: ghcr.io/crossplane-contrib/function-go-templating:v0.13.4@sha256:ce0576044829a05435774a7c8db49a13a034550086e66292215364e1ff514454
+  packagePullPolicy: IfNotPresent
+  revisionActivationPolicy: Automatic
+  # Rollback is a Git revert, not a stale revision left on the cluster.
+  revisionHistoryLimit: 1
+  runtimeConfigRef:
+    apiVersion: pkg.crossplane.io/v1beta1
+    kind: DeploymentRuntimeConfig
+    name: function-go-templating

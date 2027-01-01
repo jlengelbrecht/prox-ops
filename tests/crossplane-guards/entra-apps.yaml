@@ -1,0 +1,42 @@
+# EntraApps that must be ADMITTED when Flux applies them (README.md, step 9).
+# Placeholder values only.
+---
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: fixture-app
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: fixture-app
+  crossplane:
+    compositionUpdatePolicy: Automatic
+---
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: fixture-app-roles
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access:
+    - name: readers
+      groupId: 33333333-3333-3333-3333-333333333333
+      role: Reader
+  credential:
+    item: Fixture App_roles
+    clientIdField: OIDC_CLIENT_ID
+    clientSecretField: OIDC_CLIENT_SECRET
+    rotation: 3
+  homepage: https://fixture.homelab0.org
+  scopes: ["openid"]
+  idTokenClaims: ["auth_time", "email"]
+  roles:
+    - value: Reader
+      displayName: Reader
+      description: "Looks, doesn't touch: café & co. (read-only)"
+  enabled: false

@@ -1,0 +1,26 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: crossplane-entra-app
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./kubernetes/apps/crossplane-system/entra-app/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  wait: true
+  timeout: 5m
+  dependsOn:
+    - name: crossplane
+      namespace: flux-system
+    # V18 must exist before the EntraApp kind is served.
+    - name: crossplane-guards
+      namespace: flux-system
+    - name: provider-azuread
+      namespace: flux-system
+    # The quota that keeps pods out of identity-apps must exist before the function.
+    - name: identity-tenants
+      namespace: flux-system

@@ -4,8 +4,8 @@
 # passwords, certificates, federated credentials, synchronization secrets, and
 # every legacy cluster-scoped kind) stays inactive and cannot be created at all.
 #
-# The last three build a complete sign-in app: a client secret, access for a
-# group, and approval of the sign-in scopes. The guards in
+# The last four build a complete sign-in app: a role, a client secret, access for
+# a group, and approval of the sign-in scopes. The guards in
 # ../../guards/app/vap-app-rules.yaml hold each of them to exactly that.
 # Chart side: provider.defaultActivations is [] in ../../crossplane.
 apiVersion: apiextensions.crossplane.io/v1alpha1
@@ -21,6 +21,7 @@ spec:
     - applications.applications.azuread.m.upbound.io
     - principals.serviceprincipals.azuread.m.upbound.io
     - accesspolicies.conditionalaccess.azuread.m.upbound.io
+    - approles.applications.azuread.m.upbound.io
     - passwords.applications.azuread.m.upbound.io
     - roleassignments.app.azuread.m.upbound.io
     - permissiongrants.serviceprincipaldelegated.azuread.m.upbound.io

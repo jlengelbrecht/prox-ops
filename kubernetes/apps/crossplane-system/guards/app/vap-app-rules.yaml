@@ -27,6 +27,10 @@
 # - No accounts from other tenants.
 # - The app asks for no permission beyond the sign-in scopes. Asking grants
 #   nothing, but one click on "Grant admin consent" would approve all of it.
+# - Entra sends people, and their sign-in, back to our own domain only. The patterns
+#   are the ones in ../../entra-app/app/xrd.yaml.
+# - Nobody signs in without the client secret: no addresses for a browser or desktop
+#   app, no public client, no tokens in the address bar.
 # - No password block: a client secret is its own Password object, held to 90
 #   days by V12, and one made here would escape that.
 # - No gallery template: Entra would add a service principal along with the app,
@@ -68,6 +72,8 @@ spec:
         ['37f7f235-527c-4136-accd-4a02d197296e',
         '14dad69e-099b-42c9-810b-d002981feec1',
         '64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0']
+    - name: web
+      expression: "has(object.spec.forProvider.web) ? [object.spec.forProvider.web] : []"
   validations:
     - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
       message: "initProvider must be empty on an Application."
@@ -91,6 +97,25 @@ spec:
         requiredResourceAccess may only name openid, profile and email on
         Microsoft Graph.
     - expression: >-
+        variables.observeOnly || variables.web.all(w,
+        !has(w.redirectUris) || w.redirectUris.all(u, u.matches(
+        '^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+homelab0\\.org/[A-Za-z0-9._~/-]*$')))
+      message: "web.redirectUris may only hold https addresses in homelab0.org, without a wildcard."
+    - expression: >-
+        variables.observeOnly || variables.web.all(w,
+        [has(w.homepageUrl) ? w.homepageUrl : '', has(w.logoutUrl) ? w.logoutUrl : ''].all(u,
+        u == '' || u.matches(
+        '^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+homelab0\\.org(/[A-Za-z0-9._~/-]*)?$')))
+      message: "web.homepageUrl and web.logoutUrl may only be https addresses in homelab0.org."
+    - expression: >-
+        variables.observeOnly ||
+        variables.web.all(w, !has(w.implicitGrant) ||
+        ((!has(w.implicitGrant.accessTokenIssuanceEnabled) ||
+        !w.implicitGrant.accessTokenIssuanceEnabled) &&
+        (!has(w.implicitGrant.idTokenIssuanceEnabled) ||
+        !w.implicitGrant.idTokenIssuanceEnabled)))
+      message: "web.implicitGrant must be off: no tokens in the address bar."
+    - expression: >-
         variables.observeOnly ||
         (variables.ownerId != '' && has(object.spec.forProvider.owners) &&
         object.spec.forProvider.owners.size() == 1 &&
@@ -98,6 +123,25 @@ spec:
       message: >-
         owners must name exactly the provider's own service principal, listed as
         owner-principal-id in identity-system/identity-guard-params.
+    # Everyone who opens the sign-in page sees the name. The pattern is the one in
+    # ../../entra-app/app/xrd.yaml.
+    - expression: >-
+        variables.observeOnly || (has(object.spec.forProvider.displayName) &&
+        object.spec.forProvider.displayName.size() <= 80 &&
+        object.spec.forProvider.displayName.matches('^[A-Za-z0-9][A-Za-z0-9 ._()-]*$'))
+      message: >-
+        displayName may have 80 characters at most: letters, digits, spaces and . _ ( ) -
+    # A list of what is allowed, so a field that a later provider version adds is denied
+    # until it is reviewed here. It holds what ../../entra-app/app/composition.yaml sets,
+    # and leaves out every way to sign in without a client secret: singlePageApplication,
+    # publicClient and fallbackPublicClientEnabled.
+    - expression: >-
+        variables.observeOnly || object.spec.forProvider.all(k, k in
+        ['displayName', 'optionalClaims', 'owners', 'preventDuplicateNames',
+        'requiredResourceAccess', 'signInAudience', 'web'])
+      message: >-
+        Only displayName, optionalClaims, owners, preventDuplicateNames,
+        requiredResourceAccess, signInAudience and web may be set on an Application.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -122,6 +166,8 @@ spec:
 # - appRoleAssignmentRequired must be true. Without it every account in the
 #   tenant can sign in, guests included, and V10 protects nothing.
 # - The owner rule is the one from V6: an owner here can assign people.
+# - Nothing else may be set. loginUrl, for one, is where My Apps sends people, and it
+#   could be any site.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -186,6 +232,12 @@ spec:
       message: >-
         owners must name exactly the provider's own service principal, listed as
         owner-principal-id in identity-system/identity-guard-params.
+    - expression: >-
+        variables.observeOnly || object.spec.forProvider.all(k, k in
+        ['accountEnabled', 'appRoleAssignmentRequired', 'clientId', 'clientIdRef', 'owners'])
+      message: >-
+        Only accountEnabled, appRoleAssignmentRequired, clientIdRef and owners may be set
+        on a Principal.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -206,10 +258,11 @@ spec:
 # - The target is a Principal in identity-apps. Microsoft Graph cannot be one,
 #   because it is never on the V8 list and V9 blocks the other ways in. So this
 #   kind cannot hand out directory permissions.
-# - The one who gets access must be on external-names.groups. Admission cannot
-#   ask Entra what an object ID is; a list of groups keeps users and service
-#   principals out. The list holds external names (/groups/<object ID>), while
-#   principalObjectId is the bare object ID. The provider's own references for
+# - The one who gets access must be on access-groups. Admission cannot ask Entra what
+#   an object ID is; a list of groups keeps users and service principals out. It is not
+#   V8's external-names.groups: that one lets a file manage a group, its members
+#   included. The list holds /groups/<object ID>, while principalObjectId is the bare
+#   object ID. The provider's own references for
 #   this field can only name a service principal, so they are refused.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -236,8 +289,8 @@ spec:
   variables:
     - name: groups
       expression: >-
-        has(params.data) && 'external-names.groups' in params.data
-        ? params.data['external-names.groups'].split(',').map(s, s.trim()).filter(s, s != '')
+        has(params.data) && 'access-groups' in params.data
+        ? params.data['access-groups'].split(',').map(s, s.trim()).filter(s, s != '')
         : []
     - name: resourceId
       expression: >-
@@ -264,7 +317,7 @@ spec:
         !has(object.spec.forProvider.principalObjectIdSelector)
       message: >-
         principalObjectId must be the object ID of a group listed as
-        /groups/<object ID> under external-names.groups in
+        /groups/<object ID> under access-groups in
         identity-system/identity-guard-params.
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -361,10 +414,14 @@ spec:
     parameterNotFoundAction: Deny
 ---
 # V12: a client secret belongs to an app managed here and lives at most 90 days
-# from the moment it is created. startDate and endDate are refused because a
-# policy cannot read the clock, so it cannot tell how far away a date is.
-# rotateWhenChanged is refused because the provider cannot replace a secret in
-# place; a new secret is a new Password object.
+# from the moment its object is created, and the date cannot move after that. A
+# policy cannot read the clock, but a new object already carries the API server's
+# creation time, which a request cannot choose.
+# - endDateRelative is refused: provider-azuread v2.5.0 drops it without an error,
+#   and the secret then lives two years.
+# - startDate is refused: a secret for later is not needed and hides a mistake.
+# - rotateWhenChanged is refused because the provider cannot replace a secret in
+#   place; a new secret is a new Password object.
 #
 # A Password that may create must name the Secret it writes to. Entra shows the
 # value once, so without that Secret it is lost, and nothing reports an error.
@@ -400,15 +457,21 @@ spec:
     - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
       message: "initProvider must be empty on a Password."
     - expression: >-
-        has(object.spec.forProvider.endDateRelative) &&
-        object.spec.forProvider.endDateRelative.matches('^[1-9][0-9]{0,3}h$') &&
-        duration(object.spec.forProvider.endDateRelative) <= duration('2160h')
-      message: "endDateRelative must be set in whole hours, 2160h (90 days) at most."
+        has(object.spec.forProvider.endDate) &&
+        object.spec.forProvider.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$') &&
+        (request.operation == 'CREATE'
+        ? timestamp(object.spec.forProvider.endDate) <=
+        timestamp(object.metadata.creationTimestamp) + duration('2160h')
+        : (has(oldObject.spec.forProvider.endDate) &&
+        object.spec.forProvider.endDate == oldObject.spec.forProvider.endDate))
+      message: >-
+        endDate must be set (like 2027-01-31T00:00:00Z), at most 90 days after
+        the object is created, and cannot change.
     - expression: >-
         !has(object.spec.forProvider.startDate) &&
-        !has(object.spec.forProvider.endDate) &&
+        !has(object.spec.forProvider.endDateRelative) &&
         !has(object.spec.forProvider.rotateWhenChanged)
-      message: "startDate, endDate and rotateWhenChanged are not allowed; use endDateRelative."
+      message: "startDate, endDateRelative and rotateWhenChanged are not allowed; use endDate."
     - expression: >-
         (has(object.spec.managementPolicies) &&
         !('Create' in object.spec.managementPolicies)) ||
@@ -439,11 +502,19 @@ spec:
 # name ends in "client ID" or "client secret" (clientSecret, OIDC_CLIENT_SECRET,
 # oidc-client-secret, client_id). A database password or cookie key in the same
 # item stays out of reach.
+# - Only the item with the app's own name, so an app cannot replace the client secret
+#   of another one. The name comes from the owner that Crossplane puts on everything
+#   it composes. In the item's title, a space, dot or underscore counts as a hyphen
+#   and capitals do not matter: "My App" belongs to my-app. V18 asks the same of the
+#   file, where the mistake is easier to see.
 # - property must be set: without it External Secrets writes the field
 #   "password".
 # - deletionPolicy Delete would remove the field when the PushSecret goes.
 # - A template or generator could put anything in the field, so the value must
 #   come from one named Secret in this namespace.
+# - Any other field directly under spec is denied until it is reviewed here, so a new
+#   version of External Secrets cannot bring another way to choose what is written, or
+#   where.
 # There is no provider exception: External Secrets only writes finalizers and
 # status, which leave spec unchanged.
 apiVersion: admissionregistration.k8s.io/v1
@@ -466,7 +537,18 @@ spec:
   matchConditions:
     - name: spec-changed
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: apps
+      expression: >-
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : [])
+        .filter(o, has(o.controller) && o.controller && o.kind == 'EntraApp' &&
+        o.apiVersion.startsWith('identity.homelab0.org/')).map(o, o.name)
   validations:
+    - expression: >-
+        variables.apps.size() == 1 && has(object.spec.data) &&
+        object.spec.data.all(d, d.match.remoteRef.remoteKey.lowerAscii()
+        .replace(' ', '-').replace('.', '-').replace('_', '-') == variables.apps[0])
+      message: "An EntraApp may only write to the 1Password item that has its own name."
     - expression: >-
         has(object.spec.data) && object.spec.data.size() > 0 &&
         object.spec.data.all(d,
@@ -475,6 +557,18 @@ spec:
       message: >-
         Every data entry must name its secretKey and a property that ends in
         client ID or client secret.
+    - expression: >-
+        object.spec.all(k, k in ['data', 'deletionPolicy', 'refreshInterval',
+        'secretStoreRefs', 'selector', 'updatePolicy'])
+      message: >-
+        Only data, deletionPolicy, refreshInterval, secretStoreRefs, selector and
+        updatePolicy may be set.
+    - expression: >-
+        object.spec.secretStoreRefs.size() == 1 &&
+        object.spec.secretStoreRefs.all(r, r.all(k, k in ['kind', 'name']) &&
+        has(r.kind) && r.kind == 'ClusterSecretStore' &&
+        has(r.name) && r.name == 'onepassword-app-credentials')
+      message: "secretStoreRefs must name the ClusterSecretStore onepassword-app-credentials, nothing else."
     - expression: "object.spec.data.all(d, !has(d.metadata))"
       message: "data[].metadata is not allowed."
     - expression: >-
@@ -498,8 +592,9 @@ spec:
   validationActions: ["Deny"]
 ---
 # V14: a composed object is only deleted by Crossplane or by Kubernetes cleaning
-# up. Nothing is deleted in Entra, but the recorded ID is lost with the object:
-# Crossplane would compose it again and create a second app or secret. Flux
+# up. An app and its roles stay in Entra, but the recorded ID is lost with the
+# object, and Crossplane would compose it again and create a second app. Access and
+# client secrets do go in Entra (V2). Flux
 # deletes by itself when an apply is refused and the manifest carries
 # kustomize.toolkit.fluxcd.io/force, so a refusal by V8 alone is not enough.
 #
@@ -526,7 +621,7 @@ spec:
     resourceRules:
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications", "passwords"]
+        resources: ["applications", "approles", "passwords"]
         operations: ["DELETE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -564,7 +659,8 @@ spec:
 ---
 # V15: only the provider writes the status of an app object. The provider takes
 # the IDs behind a reference to a Principal from its status, so a forged one could
-# send a RoleAssignment to another service principal, Microsoft Graph included.
+# send a RoleAssignment to another service principal, Microsoft Graph included. And
+# Crossplane records the ID in the status as the object's external name (V8).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -577,7 +673,7 @@ spec:
     resourceRules:
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications/status", "passwords/status"]
+        resources: ["applications/status", "approles/status", "passwords/status"]
         operations: ["UPDATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -637,4 +733,62 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: crossplane-azuread-v16-identity-namespaces
+  validationActions: ["Deny"]
+---
+# V17: an AppRole belongs to an app managed here and is for people. A role that
+# allows "Application" could be given to another program, which V10 does not look
+# at. The name in the token is the role's value; it means something to that one app
+# only.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v17-app-roles
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["applications.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["approles"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: appId
+      expression: >-
+        has(object.spec.forProvider.applicationId)
+        ? object.spec.forProvider.applicationId : ''
+    - name: oldAppId
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.spec.forProvider.applicationId)
+        ? oldObject.spec.forProvider.applicationId : ''
+  validations:
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on an AppRole."
+    - expression: >-
+        has(object.spec.forProvider.allowedMemberTypes) &&
+        object.spec.forProvider.allowedMemberTypes.size() == 1 &&
+        object.spec.forProvider.allowedMemberTypes[0] == 'User'
+      message: "allowedMemberTypes must be exactly User."
+    - expression: >-
+        has(object.spec.forProvider.applicationIdRef) &&
+        !has(object.spec.forProvider.applicationIdSelector) &&
+        (variables.appId == '' || variables.appId == variables.oldAppId)
+      message: >-
+        The app must be named through applicationIdRef (an Application in
+        identity-apps), not by a literal ID or a selector.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v17-app-roles
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v17-app-roles
   validationActions: ["Deny"]

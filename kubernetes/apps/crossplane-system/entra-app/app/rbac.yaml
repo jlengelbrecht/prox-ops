@@ -1,0 +1,52 @@
+---
+# What Crossplane itself needs to turn an EntraApp into the objects behind it. The
+# RBAC manager that would hand this out is off
+# (../../crossplane/app/helmrelease.yaml).
+#
+# Cluster-wide it may only read these kinds, because it watches them without a
+# namespace. Writing is limited to identity-apps by the Role in
+# ../../../identity-system/tenants/app/rbac.yaml, next to the namespace it needs.
+# Secrets are not listed: the Crossplane chart already grants them everywhere.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crossplane-entra-app
+  labels:
+    app.kubernetes.io/name: crossplane-entra-app
+rules:
+  - apiGroups: ["identity.homelab0.org"]
+    resources: ["entraapps"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["identity.homelab0.org"]
+    resources: ["entraapps/status", "entraapps/finalizers"]
+    verbs: ["update", "patch"]
+  - apiGroups: ["applications.azuread.m.upbound.io"]
+    resources: ["applications", "approles", "passwords"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
+    resources: ["principals"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["app.azuread.m.upbound.io"]
+    resources: ["roleassignments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+    resources: ["permissiongrants"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["pushsecrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: crossplane-entra-app
+  labels:
+    app.kubernetes.io/name: crossplane-entra-app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: crossplane-entra-app
+subjects:
+  - kind: ServiceAccount
+    name: crossplane
+    namespace: crossplane-system
