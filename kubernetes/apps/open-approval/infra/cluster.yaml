@@ -23,7 +23,7 @@ spec:
         - CREATE ROLE oa_service NOLOGIN
         - REVOKE CONNECT ON DATABASE open_approval FROM PUBLIC
         - GRANT CONNECT ON DATABASE open_approval TO oa_service
-        # Only runs for a new database. ../dump/setup.yaml does it for this one.
+        # Only runs for a new database. This one already has both.
         - CREATE ROLE approval_dump NOLOGIN
         - GRANT CONNECT ON DATABASE open_approval TO approval_dump
   managed:
