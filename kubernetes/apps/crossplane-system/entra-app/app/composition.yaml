@@ -31,7 +31,8 @@
 # period tries again with a new one. After a leak, raise credential.rotation: the
 # steps are the same, with 10 minutes in step 2 and 2 hours in step 3, which is
 # two rounds of the hourly refresh that brings secrets to the apps. Step 2 also takes 10
-# minutes when the one in use expires within 3 hours.
+# minutes when the one in use expires within 3 hours. The template looks about every 5
+# minutes, so 10 minutes can become 16.
 # Entra's servers do not all know a change at once. In a test (2026-12-31) a deleted
 # secret was still accepted now and then for 7 minutes. So do not make step 2 shorter
 # than 10 minutes, and expect a leaked secret to work a little longer after step 4.
@@ -43,9 +44,10 @@
 #   goes to 1Password. Each client secret gets its own, so the PushSecret's spec
 #   changes with every renewal, and its status shows which version 1Password took.
 # - status.credential.deliveries says what 1Password took and when, and pending what it
-#   has yet to take. That is the memory of this template: nothing older is used
-#   again, also when the PushSecret or a value gets lost. After a leak, the older one
-#   may be the leaked one.
+#   has yet to take. That is the memory of this template. After a leak nothing older is
+#   used again, whatever gets lost: the older one may be the leaked one. If everything
+#   about a new one gets lost in a normal renewal, the one before goes back to 1Password:
+#   it is still good, and nobody has to step in.
 # - A name is not enough to know a client secret by. If somebody deletes one in Entra,
 #   the provider makes another under the same name. So the key ID is compared too. The
 #   new key ID and the new value can arrive in either order, so a known key ID only goes
@@ -66,8 +68,11 @@
 # - If somebody deletes a brand-new client secret in Entra while the provider or 1Password
 #   is down, it can still go to 1Password once. It is replaced when both are back, or
 #   status.problem asks for a new rotation.
-# - A group that gets another role loses the old one first, so it has no access for
-#   some seconds. The other way around a group could keep a role it should lose.
+# - A group that gets another role has neither or both for some seconds: Crossplane asks
+#   for the old one to be deleted and makes the new one without waiting. If Entra refuses
+#   to take access away, the provider keeps trying, but the EntraApp does not show it.
+#   Then there is a RoleAssignment that stays in deletion. The same goes for an old
+#   client secret.
 # - The Entra IDs are only known in the cluster. After a rebuild without a backup of these
 #   objects, the same file asks for a new app, and Entra refuses it because the name is
 #   taken (preventDuplicateNames). The app keeps working until its client secret expires.
