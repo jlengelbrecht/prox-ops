@@ -198,6 +198,13 @@ spec:
         identity-system/identity-guard-params.
     - expression: "!has(object.spec.forProvider.securityEnabled) || object.spec.forProvider.securityEnabled"
       message: "securityEnabled must be true; only a security group opens apps."
+    # The provider ignores an empty list, so the last member would keep access without any error.
+    - expression: >-
+        (has(object.spec.managementPolicies) && object.spec.managementPolicies.all(p, p == 'Observe')) ||
+        (has(object.spec.forProvider.members) && object.spec.forProvider.members.size() > 0)
+      message: >-
+        members must name at least one person; an empty list is ignored and the last one stays in.
+        Take the last person out in Entra after removing this Group.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

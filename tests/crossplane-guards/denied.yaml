@@ -153,7 +153,8 @@ spec:
   providerConfigRef:
     kind: ProviderConfig
     name: people
-  forProvider: {}
+  forProvider:
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v2-managed-resources (Delete on access, not written by Crossplane)
 apiVersion: app.azuread.m.upbound.io/v1beta1
@@ -185,7 +186,8 @@ spec:
   providerConfigRef:
     kind: ProviderConfig
     name: people
-  forProvider: {}
+  forProvider:
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v2-managed-resources (field absent, defaults to "*")
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -201,6 +203,7 @@ spec:
     name: people
   forProvider:
     displayName: v2-defaulted-policies
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v2-managed-resources (explicit ClusterProviderConfig)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -323,6 +326,7 @@ spec:
   forProvider:
     displayName: v8-unlisted-create-name
     securityEnabled: true
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v8-external-names (create-allowlisted name used to
 # adopt an object that is not on the external-name list)
@@ -341,6 +345,7 @@ spec:
   forProvider:
     displayName: grp-access-03
     securityEnabled: true
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v8-external-names (admin-type group not Observe-only)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -358,6 +363,7 @@ spec:
   forProvider:
     displayName: v8-admin-group-writable
     securityEnabled: true
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v4-invitations (member-type invitation)
 apiVersion: invitations.azuread.m.upbound.io/v1beta1
@@ -494,6 +500,7 @@ spec:
   forProvider:
     displayName: v20-create
     securityEnabled: true
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v20-groups (an owner can change the members outside Git)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -511,6 +518,7 @@ spec:
   forProvider:
     displayName: v20-owner
     securityEnabled: true
+    members: ["placeholder-user-01"]
     owners: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v20-groups (a rule decides who is in the group)
@@ -529,6 +537,7 @@ spec:
   forProvider:
     displayName: v20-dynamic
     securityEnabled: true
+    members: ["placeholder-user-01"]
     types: ["DynamicMembership"]
     dynamicMembership:
       enabled: true
@@ -550,6 +559,7 @@ spec:
   forProvider:
     displayName: v20-members-selector
     securityEnabled: true
+    members: ["placeholder-user-01"]
     membersSelector:
       matchLabels:
         placeholder: "true"
@@ -570,6 +580,7 @@ spec:
   forProvider:
     displayName: v20-init-provider
     securityEnabled: true
+    members: ["placeholder-user-01"]
   initProvider:
     owners: ["placeholder-user-01"]
 ---
@@ -589,6 +600,7 @@ spec:
   forProvider:
     displayName: grp-access-01
     securityEnabled: true
+    members: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v20-groups (not a security group)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -606,6 +618,42 @@ spec:
   forProvider:
     displayName: v20-not-security
     securityEnabled: false
+    members: ["placeholder-user-01"]
+---
+# Expect: crossplane-azuread-v20-groups (the last member would stay in)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-empty-members
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-empty-members
+    securityEnabled: true
+    members: []
+---
+# Expect: crossplane-azuread-v20-groups (the same, without the field)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-no-members
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-no-members
+    securityEnabled: true
 ---
 # Expect: crossplane-azuread-v20-groups (a name that is not on group-names)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -623,3 +671,4 @@ spec:
   forProvider:
     displayName: v20-unlisted-name
     securityEnabled: true
+    members: ["placeholder-user-01"]
