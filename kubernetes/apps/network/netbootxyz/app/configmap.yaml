@@ -72,11 +72,49 @@ data:
       && install -m 0444 -o nbxyz -g nbxyz /netboot/local-vars.ipxe "${menus}/local-vars.ipxe" \
       || exit 1
 
+    # The opt-in loader must never gate ordinary PXE or Talos provisioning.
+    /bin/bash /netboot/stage-secure-lan.sh \
+      || echo '[netboot] Secure Boot staging failed; do not use secure-lan' >&2
+
     # Gate the retained cache before nginx can serve it. Refetch in the background.
     /bin/bash /netboot/stage-amd-cutover.sh --verify-retained || exit 1
     /bin/bash /netboot/stage-amd-cutover.sh &
     echo "[netboot] starting supervisord (programs run as nbxyz)"
     exec supervisord -c /etc/supervisor.conf
+  stage-secure-lan.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    menus=/config/menus
+    source_dir=$menus/remote/secureboot-x86_64
+    # Reserved generated path on the PVC. Discard stale files before dnsmasq starts.
+    rm -rf -- "$menus/secure-lan"
+    [[ $IPXE_SB_VERSION == v2.0.0 && $MENU_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    stage=$(mktemp -d "$menus/.secure-lan.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    for name in shimx64.efi ipxe.efi; do
+      [[ -f $source_dir/$name && ! -L $source_dir/$name ]]
+      install -m 0444 -o nbxyz -g nbxyz "$source_dir/$name" "$stage/$name"
+    done
+    # ipxe/ipxe v2.0.0, ipxeboot.tar.gz, ipxeboot/x86_64-sb/
+    (cd "$stage" && sha256sum -c <<'SHA256'
+    83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885  shimx64.efi
+    6558e37887516b246d6a97122e8d18bedfe4197b7ba7f67bf1bf102a16678d33  ipxe.efi
+    SHA256
+    )
+    sed "s/@MENU_VERSION@/$MENU_VERSION/g" /netboot/secure-lan.ipxe > "$stage/autoexec.ipxe"
+    chmod 0444 "$stage/autoexec.ipxe"
+    chown nbxyz:nbxyz "$stage/autoexec.ipxe"
+    chmod 0755 "$stage"
+    mv -T -- "$stage" "$menus/secure-lan"
+    trap - EXIT
+  secure-lan.ipxe: |
+    #!ipxe
+    set ipxe_version ${version}
+    set version @MENU_VERSION@
+    dhcp || exit 1
+    isset ${next-server} || exit 1
+    chain --autofree tftp://${next-server}/local-vars.ipxe || exit 1
+    chain --autofree tftp://${next-server}/menu.ipxe || exit 1
   stage-amd-cutover.sh: |
     #!/bin/bash
     set -euo pipefail
