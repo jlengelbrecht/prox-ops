@@ -606,3 +606,20 @@ spec:
   forProvider:
     displayName: v20-not-security
     securityEnabled: false
+---
+# Expect: crossplane-azuread-v20-groups (a name that is not on group-names)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-unlisted-name
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-unlisted-name
+    securityEnabled: true

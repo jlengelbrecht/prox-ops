@@ -39,9 +39,9 @@ is a placeholder.
 | V17 | `crossplane-azuread-v17-app-roles` | A role is for people only, and only for an `Application` in `identity-apps`, by reference |
 | V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
 | V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io`; one from Crossplane only holds a client ID and a client secret |
-| V20 | `crossplane-azuread-v20-groups` | A file never makes a group; it only sets the members, a description and the name, which is the same as `metadata.name`; so no owners, no membership rule, no `initProvider` |
+| V20 | `crossplane-azuread-v20-groups` | A file never makes a group; it only sets the members, a description and the name, which is on `group-names` and the same as `metadata.name`; so no owners, no membership rule, no `initProvider` |
 
-V5 to V11 and V18 read `identity-system/identity-guard-params` and deny everything
+V5 to V11, V18 and V20 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
 
 ## Fixture to policy map
@@ -83,6 +83,7 @@ while it is missing.
 | `v20-init-provider` | denied | V20 |
 | `v20-other-name` | denied | V20 |
 | `v20-not-security` | denied | V20 |
+| `v20-unlisted-name` | denied | V20 |
 | `guest-01` (update) | after-setup | V4 |
 | `v7-missing-breakglass` | after-setup | V7 |
 | `v7-created-enforced` | after-setup | V7 |
@@ -139,6 +140,11 @@ requests are skipped by design.
      create-names.roleassignments: plain-assignment-01
      observe-only-external-names: /groups/placeholder-admin-group-01
      access-groups: /groups/placeholder-group-01,/groups/placeholder-access-group-01
+     group-names: >-
+       grp-access-01, grp-access-03, v2-defaulted-policies, v8-access-group,
+       v8-unlisted-create-name, v8-admin-group-writable, v8-composed-group,
+       v20-create, v20-owner, v20-dynamic, v20-members-selector,
+       v20-init-provider, v20-other-name, v20-not-security
      app-names: >-
        fixture-app, fixture-app-roles, v18-wrong-namespace,
        v18.dotted-name, v18-a-name-that-is-longer-than-forty-chars, v18-resource-refs,
