@@ -17,6 +17,7 @@ KIND = "can't change this kind of object"
 REVISION = "can't write revisions"
 LABEL = "can't label a pod"
 POSTGRES = "can only restart, reload, fence"
+POD_PATCH = "can't patch the pods"
 OK = None
 
 
@@ -76,6 +77,8 @@ POWERFUL = {
                       "kube-prometheus-stack-kube-state-metrics", "kube-prometheus-stack-operator", "loki", "zabbix"],
 }
 PG = "postgresql.cnpg.io/v1"
+CLUSTER = {"instances": 1, "storage": {"size": "1Gi"}}
+POOLER = {"cluster": {"name": "plain"}, "pgbouncer": {"poolMode": "session"}}
 GRAFANA = "deployment kube-prometheus-stack-grafana"
 
 CASES = []
@@ -98,10 +101,8 @@ for ns, accounts in POWERFUL.items():
             "v1", "Pod", ns, labels={"app.kubernetes.io/name": "cloudnative-pg"}, spec=pod_spec())), LABEL),
         (f"{ns}: deployment labelled as operator", create(workload(
             "Deployment", ns, labels={"app.kubernetes.io/name": "clickhouse-operator"})), LABEL),
-        (f"{ns}: new cluster", create(obj(PG, "Cluster", ns, spec={
-            "instances": 1, "storage": {"size": "1Gi"}})), POSTGRES),
-        (f"{ns}: new pooler", create(obj(PG, "Pooler", ns, spec={
-            "cluster": {"name": "postgres"}, "pgbouncer": {"poolMode": "session"}})), POSTGRES),
+        (f"{ns}: new cluster", create(obj(PG, "Cluster", ns, spec=CLUSTER)), POSTGRES),
+        (f"{ns}: new pooler", create(obj(PG, "Pooler", ns, spec=POOLER)), POSTGRES),
         (f"{ns}: backup", create(obj(PG, "Backup", ns, spec={"cluster": {"name": "postgres"}})), OK),
     ]
 CASES += [(f"{kind} as loki", create(workload(kind, "observability", "loki")), ACCOUNT)
@@ -121,6 +122,22 @@ CASES += [
     ("powerful account elsewhere", create(obj("v1", "Pod", "media", spec=pod_spec("reads-secrets"))), ACCOUNT),
     ("account that makes pods", create(obj("v1", "Pod", "media", spec=pod_spec("makes-pods"))), ACCOUNT),
     ("ordinary account elsewhere", create(obj("v1", "Pod", "media", spec=pod_spec("plain"))), OK),
+    ("cluster elsewhere", create(obj(PG, "Cluster", "media", spec=CLUSTER)), OK),
+    ("cluster elsewhere, powerful account", create(obj(PG, "Cluster", "media", spec={
+        **CLUSTER, "serviceAccountName": "reads-secrets"})), ACCOUNT),
+    ("cluster elsewhere, name of a powerful account", create(obj(
+        PG, "Cluster", "media", "makes-pods", spec=CLUSTER)), ACCOUNT),
+    ("pooler elsewhere", create(obj(PG, "Pooler", "media", spec=POOLER)), OK),
+    ("pooler elsewhere, powerful account", create(obj(PG, "Pooler", "media", spec={
+        **POOLER, "serviceAccountName": "reads-secrets"})), ACCOUNT),
+    ("pooler elsewhere gets an account", patch("media", "poolers.postgresql.cnpg.io plain", {
+        "spec": {"serviceAccountName": "reads-secrets"}}), ACCOUNT),
+    ("image of a cluster elsewhere", patch("media", "clusters.postgresql.cnpg.io plain", {
+        "spec": {"imageName": "example.invalid/postgres:18"}}), OK),
+    ("pod patch on a cluster elsewhere", patch("media", "clusters.postgresql.cnpg.io plain", {
+        "metadata": {"annotations": {"cnpg.io/podPatch": "[]"}}}), POD_PATCH),
+    ("cluster elsewhere with a pod patch", create({**(c := obj(PG, "Cluster", "media", spec=CLUSTER)), "metadata": {
+        **c["metadata"], "annotations": {"cnpg.io/podPatch": "[]"}}}), POD_PATCH),
     ("ConfigMap elsewhere", create(obj("v1", "ConfigMap", "media", data={"k": "v"})), OK),
     # Restart, scale and repair.
     ("restart grafana", patch("observability", GRAFANA, restart(), kind="strategic"), OK),
@@ -162,13 +179,13 @@ CASES += [
     ("promote an instance", patch("database", "clusters.postgresql.cnpg.io postgres", {
         "status": {"targetPrimary": "postgres-2"}}, "--subresource=status"), OK),
     ("account of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
-        "spec": {"serviceAccountName": "cloudnative-pg"}}), POSTGRES),
+        "spec": {"serviceAccountName": "cloudnative-pg"}}), ACCOUNT),
     ("image of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
         "spec": {"imageName": "example.invalid/postgres:18"}}), POSTGRES),
     ("drop a field of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
         "spec": {"description": None}}), POSTGRES),
     ("pod patch on a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
-        "metadata": {"annotations": {"cnpg.io/podPatch": "[]"}}}), POSTGRES),
+        "metadata": {"annotations": {"cnpg.io/podPatch": "[]"}}}), POD_PATCH),
     ("drop an annotation of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
         "metadata": {"annotations": {"fixture": None}}}), POSTGRES),
     # Entering pods.

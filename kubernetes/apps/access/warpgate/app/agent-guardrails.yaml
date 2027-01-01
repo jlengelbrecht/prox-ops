@@ -126,9 +126,10 @@ spec:
 # scale and repair what runs there, but not act as one of those accounts: not in a
 # pod of their own, not inside that account's pods, and not through the files and
 # objects that decide what those pods run.
-# The API server itself says what an account may do, so the rule on pods also
-# covers accounts added later, in any namespace. An exec request only has the name
-# of the pod, so those pods are listed by name: add them when such an account comes.
+# The API server itself says what an account may do, so the rule on pods, workloads
+# and PostgreSQL clusters also covers accounts added later, in any namespace. An
+# exec request only has the name of the pod, so those pods are listed by name: add
+# them when such an account comes.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -151,6 +152,10 @@ spec:
       expression: request.operation in ["CREATE", "UPDATE"]
     - name: subResource
       expression: 'has(request.subResource) ? request.subResource : ""'
+    - name: postgres
+      expression: >-
+        variables.write && variables.subResource == "" && request.resource.group == "postgresql.cnpg.io" &&
+        request.resource.resource in ["clusters", "poolers"]
     - name: accountPods
       expression: >-
         ["clickhouse-operator-", "cloudnative-pg-", "kube-prometheus-stack-admission-",
@@ -185,8 +190,11 @@ spec:
           k, k in variables.oldTemplateAnnotations && variables.templateAnnotations[k] == variables.oldTemplateAnnotations[k]) &&
         variables.oldTemplateAnnotations.filter(k, k != "kubectl.kubernetes.io/restartedAt").all(
           k, k in variables.templateAnnotations)
+    # Without an account, a PostgreSQL cluster or pooler uses the one with its name.
     - name: accountName
-      expression: variables.template.spec.?serviceAccountName.orValue("default")
+      expression: >-
+        variables.postgres ? object.spec.?serviceAccountName.orValue(object.metadata.name) :
+        variables.template.spec.?serviceAccountName.orValue("default")
     # Two checks per expression is the most the API server allows.
     - name: accountReachesSecrets
       expression: >-
@@ -198,7 +206,7 @@ spec:
         authorizer.serviceAccount(request.namespace, variables.accountName).group("admissionregistration.k8s.io").resource("mutatingwebhookconfigurations").check("update").allowed()
   validations:
     - expression: >-
-        !has(variables.template.spec) || variables.sameTemplate ||
+        (!variables.postgres && (!has(variables.template.spec) || variables.sameTemplate)) ||
         !(variables.accountReachesSecrets || variables.accountReachesNodesOrWebhooks)
       message: agent sessions can't run anything as an account with rights over the whole cluster, only restart or scale it
     # StatefulSets and DaemonSets can go back to what a revision says.
@@ -223,12 +231,16 @@ spec:
         !variables.repairNamespace || variables.sameTemplate ||
         !(variables.templateLabels[?"app.kubernetes.io/name"].orValue("") in ["clickhouse-operator", "cloudnative-pg"])
       message: agent sessions can't label a pod as one of the operators
-    # The operator makes pods from these, under any account in the namespace. The
-    # annotations are for restart, reload, fencing, hibernation and pausing.
+    # This annotation can put any account and image in the pods of a cluster.
     - expression: >-
-        !variables.repairNamespace || !variables.write || variables.subResource != "" ||
-        request.resource.group != "postgresql.cnpg.io" ||
-        !(request.resource.resource in ["clusters", "poolers"]) ||
+        !variables.postgres || object.metadata.?annotations[?"cnpg.io/podPatch"] ==
+        (request.operation == "UPDATE" ? oldObject.metadata.?annotations[?"cnpg.io/podPatch"] : optional.none())
+      message: agent sessions can't patch the pods of a PostgreSQL cluster
+    # The operator in database also takes plugins from there, so here Git decides
+    # what a cluster is. The annotations are for restart, reload, fencing,
+    # hibernation and pausing.
+    - expression: >-
+        !variables.repairNamespace || !variables.postgres ||
         (request.operation == "UPDATE" &&
         object.spec.filter(k, k != "instances").all(k, k in oldObject.spec && object.spec[k] == oldObject.spec[k]) &&
         oldObject.spec.filter(k, k != "instances").all(k, k in object.spec) &&
