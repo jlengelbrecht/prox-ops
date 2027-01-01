@@ -200,7 +200,7 @@ spec:
     kind: ProviderConfig
     name: people
   forProvider:
-    displayName: Fixture defaulted group
+    displayName: v2-defaulted-policies
 ---
 # Expect: crossplane-azuread-v2-managed-resources (explicit ClusterProviderConfig)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -306,9 +306,8 @@ spec:
     kind: ProviderConfig
     name: people
   forProvider:
-    displayName: Fixture access group
+    displayName: v8-access-group
     members: ["placeholder-user-01"]
-    owners: ["placeholder-user-01"]
 ---
 # Expect: crossplane-azuread-v8-external-names (new object, name not allowlisted)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
@@ -317,12 +316,12 @@ metadata:
   name: v8-unlisted-create-name
   namespace: identity-people
 spec:
-  managementPolicies: ["Create", "Update", "Observe"]
+  managementPolicies: ["Update", "Observe"]
   providerConfigRef:
     kind: ProviderConfig
     name: people
   forProvider:
-    displayName: Fixture unlisted group
+    displayName: v8-unlisted-create-name
     securityEnabled: true
 ---
 # Expect: crossplane-azuread-v8-external-names (create-allowlisted name used to
@@ -335,12 +334,12 @@ metadata:
   annotations:
     crossplane.io/external-name: /groups/placeholder-group-99
 spec:
-  managementPolicies: ["Create", "Update", "Observe"]
+  managementPolicies: ["Update", "Observe"]
   providerConfigRef:
     kind: ProviderConfig
     name: people
   forProvider:
-    displayName: Fixture hijack group
+    displayName: grp-access-03
     securityEnabled: true
 ---
 # Expect: crossplane-azuread-v8-external-names (admin-type group not Observe-only)
@@ -357,7 +356,7 @@ spec:
     kind: ProviderConfig
     name: people
   forProvider:
-    displayName: Fixture admin group
+    displayName: v8-admin-group-writable
     securityEnabled: true
 ---
 # Expect: crossplane-azuread-v4-invitations (member-type invitation)
@@ -478,3 +477,149 @@ spec:
       users:
         includedUsers: ["All"]
         excludedGroups: ["placeholder-breakglass-group"]
+---
+# Expect: crossplane-azuread-v20-groups (makes the group again when the listed ID is wrong)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-create
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-create
+    securityEnabled: true
+---
+# Expect: crossplane-azuread-v20-groups (an owner can change the members outside Git)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-owner
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-owner
+    securityEnabled: true
+    owners: ["placeholder-user-01"]
+---
+# Expect: crossplane-azuread-v20-groups (a rule decides who is in the group)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-dynamic
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-dynamic
+    securityEnabled: true
+    types: ["DynamicMembership"]
+    dynamicMembership:
+      enabled: true
+      rule: user.accountEnabled -eq true
+---
+# Expect: crossplane-azuread-v20-groups (members that the file does not name)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-members-selector
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-members-selector
+    securityEnabled: true
+    membersSelector:
+      matchLabels:
+        placeholder: "true"
+---
+# Expect: crossplane-azuread-v20-groups (a field through initProvider)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-init-provider
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-init-provider
+    securityEnabled: true
+  initProvider:
+    owners: ["placeholder-user-01"]
+---
+# Expect: crossplane-azuread-v20-groups (renames the group to another one's name)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-other-name
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: grp-access-01
+    securityEnabled: true
+---
+# Expect: crossplane-azuread-v20-groups (not a security group)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-not-security
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-not-security
+    securityEnabled: false
+---
+# Expect: crossplane-azuread-v20-groups (a name that is not on group-names)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v20-unlisted-name
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: v20-unlisted-name
+    securityEnabled: true

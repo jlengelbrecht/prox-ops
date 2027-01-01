@@ -1,8 +1,19 @@
 ---
 # V8's other external-names.*, create-names.* and observe-only-external-names
-# keys arrive here with the first import, one key per managed resource. Until then
-# V8 denies every managed resource, except new app objects that Crossplane
-# itself composes. That is intended: nothing is imported yet.
+# keys arrive here with the first import of their kind. Until then V8 denies every
+# managed resource of that kind, except new app objects that Crossplane itself
+# composes. That is intended.
+#
+# Settings for groups:
+#   external-names.groups  the existing groups whose members a file may set, each as
+#                          /groups/<object ID>, separated by commas. Make the group
+#                          in Entra first; a file can't (V20). Leave out every group
+#                          that opens admin tools.
+#   group-names            the names those groups may have (V20), separated by commas.
+#                          Use the name the group has in Entra; a file renames it
+#                          otherwise.
+#   observe-only-external-names  the break-glass group, so that no file can change it
+#                          even if it ends up on the list above by mistake.
 #
 # Settings for apps (EntraApp):
 #   owner-principal-id     object ID of the service principal the provider signs
@@ -23,7 +34,7 @@
 # The IDs come from the 1Password item identity-guard-params. They are not
 # credentials, but this repository is public and does not need to say them.
 #
-# Prune is disabled: removing this ConfigMap closes V5 to V11 and V18 - safe, but it
+# Prune is disabled: removing this ConfigMap closes V5 to V11, V18 and V20 - safe, but it
 # stops every identity write cluster-wide, the provider's own included, until it
 # comes back. An object that is being deleted then hangs on its finalizer.
 apiVersion: v1
@@ -41,5 +52,8 @@ data:
   breakglass-group-id: "${IDENTITY_BREAKGLASS_GROUP_ID}"
   owner-principal-id: "${IDENTITY_OWNER_PRINCIPAL_ID}"
   graph-principal-id: "${IDENTITY_GRAPH_PRINCIPAL_ID}"
+  external-names.groups: "${IDENTITY_MANAGED_GROUPS}"
+  group-names: "homelab-family"
+  observe-only-external-names: "/groups/${IDENTITY_BREAKGLASS_GROUP_ID}"
   access-groups: "${IDENTITY_APP_GROUPS}"
   app-names: "entra-test"

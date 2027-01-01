@@ -187,12 +187,12 @@ metadata:
   name: v8-composed-group
   namespace: identity-people
 spec:
-  managementPolicies: ["Observe", "Create", "Update"]
+  managementPolicies: ["Observe", "Update"]
   providerConfigRef:
     kind: ProviderConfig
     name: people
   forProvider:
-    displayName: Fixture composed group
+    displayName: v8-composed-group
     securityEnabled: true
 ---
 # Expect: crossplane-azuread-v6-applications (a client secret inside the Application)
