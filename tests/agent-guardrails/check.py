@@ -104,6 +104,8 @@ for ns, accounts in POWERFUL.items():
             "v1", "Pod", ns, labels={"app.kubernetes.io/name": "cloudnative-pg"}, spec=pod_spec())), LABEL),
         (f"{ns}: deployment labelled as operator", create(workload(
             "Deployment", ns, labels={"app.kubernetes.io/name": "clickhouse-operator"})), LABEL),
+        (f"{ns}: pod labelled as the Prometheus operator", create(obj(
+            "v1", "Pod", ns, labels={"app": PROMETHEUS}, spec=pod_spec())), LABEL),
         (f"{ns}: new cluster", create(obj(PG, "Cluster", ns, spec=CLUSTER)), POSTGRES),
         (f"{ns}: new pooler", create(obj(PG, "Pooler", ns, spec=POOLER)), POSTGRES),
         (f"{ns}: backup", create(obj(PG, "Backup", ns, spec={"cluster": {"name": "postgres"}})), OK),

@@ -233,10 +233,11 @@ spec:
         (request.resource.group == "" && request.resource.resource in ["persistentvolumeclaims", "pods"]) ||
         (request.resource.group == "cert-manager.io" && variables.subResource == "status")
       message: agent sessions can't change this kind of object in database and observability
-    # The webhook Services of the operators find their pods by this label.
+    # The webhook Services of the operators find their pods by these labels.
     - expression: >-
         !variables.repairNamespace || variables.sameTemplate ||
-        !(variables.templateLabels[?"app.kubernetes.io/name"].orValue("") in ["clickhouse-operator", "cloudnative-pg"])
+        !(variables.templateLabels[?"app.kubernetes.io/name"].orValue("") in ["clickhouse-operator", "cloudnative-pg"] ||
+        variables.templateLabels[?"app"].orValue("") == "kube-prometheus-stack-operator")
       message: agent sessions can't label a pod as one of the operators
     # This annotation can put any account and image in the pods of a cluster.
     - expression: >-
