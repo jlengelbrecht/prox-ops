@@ -11,14 +11,36 @@ metadata:
 data:
   dump.sh: |
     #!/bin/sh
-    set -eu
+    # -f: the names below are split on spaces, never expanded as file patterns.
+    set -euf
     umask 077
+
+    # Is the first argument one of the others?
+    listed() {
+      want=$1
+      shift
+      for name in "$@"; do
+        [ "$name" != "$want" ] || return 0
+      done
+      return 1
+    }
 
     databases=${DB_NAMES:-}
     if [ -z "$databases" ]; then
       databases=$(psql -d postgres -Atc \
         "select datname from pg_database where datallowconn and not datistemplate order by 1")
     fi
+
+    # Listing the databases at run time skips one that is gone, and an operator
+    # may recreate it empty. The databases in DB_REQUIRED must be in the list and
+    # hold tables, so a loss fails the job before older backups expire.
+    required=${DB_REQUIRED:-}
+    for db in $required; do
+      if ! listed "$db" $databases; then
+        echo "FAIL $db: missing, or closed to connections" >&2
+        exit 1
+      fi
+    done
 
     # Roles without their password hashes: a restore sets those again from
     # 1Password, and this keeps the hashes out of the repository.
@@ -35,6 +57,9 @@ data:
         "select count(*) from pg_tables where schemaname not in ('pg_catalog','information_schema')")
       if [ "$tables" != 0 ]; then
         grep -q ' TABLE DATA ' /dump/toc
+      elif listed "$db" $required; then
+        echo "FAIL $db: no tables" >&2
+        exit 1
       fi
       rm -f /dump/toc
       echo "$db: $tables tables, $(stat -c %s "$file") bytes"

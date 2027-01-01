@@ -50,6 +50,7 @@ spec:
       APP_NS: ai
       DB_HOST: litellm-postgres
       DB_USER: litellm
+      DB_REQUIRED: litellm
       DB_SECRET: litellm-postgres-secret
       DB_SECRET_KEY: POSTGRES_PASSWORD
       DB_SELECTOR_KEY: app.kubernetes.io/name

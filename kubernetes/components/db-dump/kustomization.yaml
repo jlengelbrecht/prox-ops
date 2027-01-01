@@ -17,6 +17,10 @@ kind: Component
 #   DB_SELECTOR_KEY, DB_SELECTOR_VALUE  label on the Postgres pods, for egress
 #   DB_NAMES             databases to dump (default: all that allow connections,
 #                        so a new database is covered without a change here)
+#   DB_REQUIRED          databases that must be dumped and hold tables, separated
+#                        by spaces; otherwise the job fails and keeps the older
+#                        backups. Set it when DB_NAMES is unset. Take a database
+#                        off this list before removing it (default: none)
 #   DB_SSLMODE           default prefer; require for CNPG
 #   DUMP_SCHEDULE        cron, default 37 7 * * *
 #   DUMP_RESTIC_ITEM     1Password item with field RESTIC_PASSWORD

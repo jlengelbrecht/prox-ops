@@ -52,6 +52,9 @@ spec:
       APP_NS: database
       DB_HOST: postgres-rw
       DB_USER: postgres
+      # Every database-*.yaml in ./app. Add a new one once its app has created
+      # its tables, and take one off before removing it.
+      DB_REQUIRED: agentgateway glycemicgpt_bot groschen hindsight langfuse nyctr zabbix
       DB_SECRET: postgres-superuser
       DB_SSLMODE: require
       DB_SELECTOR_KEY: cnpg.io/cluster
