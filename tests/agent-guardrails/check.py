@@ -16,6 +16,7 @@ ENTER = "can't enter the pods"
 KIND = "can't change this kind of object"
 REVISION = "can't write revisions"
 LABEL = "can't label a pod"
+ROLLBACK = "can't use the old rollback annotation"
 POSTGRES = "can only restart, reload, fence"
 POD_PATCH = "can't patch the pods"
 OK = None
@@ -73,13 +74,15 @@ def image(container):
 
 POWERFUL = {
     "database": ["clickhouse-operator-controller-manager", "cloudnative-pg"],
-    "observability": ["kube-prometheus-stack-admission", "kube-prometheus-stack-grafana",
-                      "kube-prometheus-stack-kube-state-metrics", "kube-prometheus-stack-operator", "loki", "zabbix"],
+    "observability": ["kube-prometheus-stack-admission", "kube-prometheus-stack-operator"],
 }
 PG = "postgresql.cnpg.io/v1"
 CLUSTER = {"instances": 1, "storage": {"size": "1Gi"}}
 POOLER = {"cluster": {"name": "plain"}, "pgbouncer": {"poolMode": "session"}}
+PROMETHEUS = "kube-prometheus-stack-operator"
+OPERATOR = f"deployment {PROMETHEUS}"
 GRAFANA = "deployment kube-prometheus-stack-grafana"
+ROLL_BACK = {"metadata": {"annotations": {"deprecated.deployment.rollback.to": "1"}}}
 
 CASES = []
 for ns, accounts in POWERFUL.items():
@@ -105,15 +108,15 @@ for ns, accounts in POWERFUL.items():
         (f"{ns}: new pooler", create(obj(PG, "Pooler", ns, spec=POOLER)), POSTGRES),
         (f"{ns}: backup", create(obj(PG, "Backup", ns, spec={"cluster": {"name": "postgres"}})), OK),
     ]
-CASES += [(f"{kind} as loki", create(workload(kind, "observability", "loki")), ACCOUNT)
+CASES += [(f"{kind} as an operator", create(workload(kind, "observability", PROMETHEUS)), ACCOUNT)
           for kind in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")]
 CASES += [
-    ("CronJob as loki", create(obj("batch/v1", "CronJob", "observability", spec={
-        "schedule": "0 0 * * *", "jobTemplate": {"spec": job(None, "loki")}})), ACCOUNT),
+    ("CronJob as an operator", create(obj("batch/v1", "CronJob", "observability", spec={
+        "schedule": "0 0 * * *", "jobTemplate": {"spec": job(None, PROMETHEUS)}})), ACCOUNT),
     ("pod with the old account field", create(obj("v1", "Pod", "observability", spec=pod_spec(
-        serviceAccount="loki"))), ACCOUNT),
+        serviceAccount=PROMETHEUS))), ACCOUNT),
     ("ReplicationController", create(obj("v1", "ReplicationController", "observability", spec={
-        "selector": {"app": "x"}, "template": template("loki")})), ACCOUNT),
+        "selector": {"app": "x"}, "template": template(PROMETHEUS)})), ACCOUNT),
     ("revision", create(obj("apps/v1", "ControllerRevision", "observability", revision=1,
                             data={"spec": {"template": {}}})), REVISION),
     ("revision elsewhere", create(obj("apps/v1", "ControllerRevision", "media", revision=1,
@@ -121,6 +124,7 @@ CASES += [
     # An account with these rights in another namespace, as setup.yaml makes one.
     ("powerful account elsewhere", create(obj("v1", "Pod", "media", spec=pod_spec("reads-secrets"))), ACCOUNT),
     ("account that makes pods", create(obj("v1", "Pod", "media", spec=pod_spec("makes-pods"))), ACCOUNT),
+    ("account that reaches nodes", create(obj("v1", "Pod", "media", spec=pod_spec("reaches-nodes"))), ACCOUNT),
     ("ordinary account elsewhere", create(obj("v1", "Pod", "media", spec=pod_spec("plain"))), OK),
     ("cluster elsewhere", create(obj(PG, "Cluster", "media", spec=CLUSTER)), OK),
     ("cluster elsewhere, powerful account", create(obj(PG, "Cluster", "media", spec={
@@ -144,28 +148,33 @@ CASES += [
     ("restart loki", patch("observability", "statefulset loki", restart(), kind="strategic"), OK),
     ("restart cloudnative-pg", patch("database", "deployment cloudnative-pg", restart(), kind="strategic"), OK),
     ("restart plus another annotation", patch(
-        "observability", GRAFANA, restart(other="x"), kind="strategic"), ACCOUNT),
+        "media", "deployment powerful", restart(other="x"), kind="strategic"), ACCOUNT),
     ("another value for a template annotation", patch(
-        "observability", GRAFANA, restart(**{"checksum/config": "x"}), kind="strategic"), ACCOUNT),
+        "media", "deployment powerful", restart(fixture="x"), kind="strategic"), ACCOUNT),
     ("drop a template annotation", patch(
-        "observability", GRAFANA, restart(**{"checksum/config": None}), kind="strategic"), ACCOUNT),
-    ("template label", patch("observability", GRAFANA, {"spec": {"template": {"metadata": {
+        "media", "deployment powerful", restart(fixture=None), kind="strategic"), ACCOUNT),
+    ("template label", patch("observability", OPERATOR, {"spec": {"template": {"metadata": {
         "labels": {"x": "y"}}}}}), ACCOUNT),
-    ("scale grafana", (["scale", "-n", "observability", *GRAFANA.split(), "--replicas=2"], None), OK),
-    ("replicas of grafana", patch("observability", GRAFANA, {"spec": {"replicas": 2}}), OK),
-    ("image of grafana", patch("observability", GRAFANA, image("grafana"), kind="strategic"), ACCOUNT),
-    ("image of loki", patch("observability", "statefulset loki", image("loki"), kind="strategic"), ACCOUNT),
-    ("image of unpoller", patch("observability", "deployment unpoller", image("app"), kind="strategic"), OK),
+    ("scale an operator", (["scale", "-n", "observability", *OPERATOR.split(), "--replicas=2"], None), OK),
+    ("replicas of an operator", patch("observability", OPERATOR, {"spec": {"replicas": 2}}), OK),
+    ("image of an operator", patch(
+        "observability", OPERATOR, image("kube-prometheus-stack"), kind="strategic"), ACCOUNT),
+    ("image of grafana", patch("observability", GRAFANA, image("grafana"), kind="strategic"), OK),
+    ("image of loki", patch("observability", "statefulset loki", image("loki"), kind="strategic"), OK),
     ("unpoller gets another account", patch("observability", "deployment unpoller", {
-        "spec": {"template": {"spec": {"serviceAccountName": "loki"}}}}), ACCOUNT),
-    ("image of a running pod", patch("observability", "pod loki-fixture", {
+        "spec": {"template": {"spec": {"serviceAccountName": PROMETHEUS}}}}), ACCOUNT),
+    ("old rollback of an operator", patch("observability", OPERATOR, ROLL_BACK), ROLLBACK),
+    ("old rollback elsewhere", patch("media", "deployment powerful", ROLL_BACK), ROLLBACK),
+    ("new deployment with the old rollback", create({**(d := workload("Deployment", "media")), "metadata": {
+        **d["metadata"], **ROLL_BACK["metadata"]}}), ROLLBACK),
+    ("image of a running pod", patch("observability", "pod operator-fixture", {
         "spec": {"containers": [{"name": "c", "image": "example.invalid/d"}]}}, kind="strategic"), ACCOUNT),
-    ("label on a running pod", patch("observability", "pod loki-fixture", {
+    ("label on a running pod", patch("observability", "pod operator-fixture", {
         "metadata": {"labels": {"x": "y"}}}), ACCOUNT),
-    ("delete a running pod", (["delete", "-n", "observability", "pod", "loki-fixture"], None), OK),
+    ("delete a running pod", (["delete", "-n", "observability", "pod", "operator-fixture"], None), OK),
     ("evict a running pod", ([
-        "create", "--raw", "/api/v1/namespaces/observability/pods/loki-fixture/eviction?dryRun=All", "-f", "-",
-    ], json.dumps(obj("policy/v1", "Eviction", "observability", "loki-fixture"))), OK),
+        "create", "--raw", "/api/v1/namespaces/observability/pods/operator-fixture/eviction?dryRun=All", "-f", "-",
+    ], json.dumps(obj("policy/v1", "Eviction", "observability", "operator-fixture"))), OK),
     ("label a pod as operator later", patch("database", "pod plain-fixture", {
         "metadata": {"labels": {"app.kubernetes.io/name": "cloudnative-pg"}}}), LABEL),
     ("config of grafana", patch("observability", "configmap kube-prometheus-stack-grafana", {
@@ -189,12 +198,13 @@ CASES += [
     ("drop an annotation of a cluster", patch("database", "clusters.postgresql.cnpg.io postgres", {
         "metadata": {"annotations": {"fixture": None}}}), POSTGRES),
     # Entering pods.
-    ("attach to grafana", connect("observability", "kube-prometheus-stack-grafana-x-y", "attach"), ENTER),
-    ("port-forward to grafana", connect("observability", "kube-prometheus-stack-grafana-x-y", "portforward"), ENTER),
-    ("exec with GET", connect("observability", "kube-prometheus-stack-grafana-x-y", "exec", "get"), ENTER),
+    ("attach to an operator", connect("observability", f"{PROMETHEUS}-x-y", "attach"), ENTER),
+    ("port-forward to an operator", connect("observability", f"{PROMETHEUS}-x-y", "portforward"), ENTER),
+    ("exec with GET", connect("observability", f"{PROMETHEUS}-x-y", "exec", "get"), ENTER),
+    ("exec in grafana", connect("observability", "kube-prometheus-stack-grafana-x-y", "exec"), OK),
     ("exec in prometheus", connect("observability", "prometheus-kube-prometheus-stack-prometheus-0", "exec"), OK),
     ("exec in a database", connect("database", "postgres-1", "exec"), OK),
-    ("exec elsewhere", connect("media", "loki-0", "exec"), OK),
+    ("exec elsewhere", connect("media", "cloudnative-pg-0", "exec"), OK),
 ]
 
 
@@ -211,7 +221,11 @@ def is_powerful(namespace, account):
 
 
 def workloads():
-    """The loaded workloads that run as a powerful account, by (namespace, account)."""
+    """The loaded workloads that run as a powerful account, by (namespace, account).
+
+    Each has its name and whether it uses a volume claim. A session can put files
+    on any claim, so an account like these can't have one.
+    """
     found = {}
     for namespace in POWERFUL:
         listed = json.loads(kubectl("get", "-n", namespace, "-o", "json",
@@ -219,7 +233,9 @@ def workloads():
         for item in listed["items"]:
             spec = item["spec"].get("jobTemplate", item)["spec"]["template"]["spec"]
             account = (namespace, spec.get("serviceAccountName", "default"))
-            found.setdefault(account, []).append(item["metadata"]["name"])
+            claim = "volumeClaimTemplates" in item["spec"] or any(
+                {"persistentVolumeClaim", "ephemeral"} & set(volume) for volume in spec.get("volumes", []))
+            found.setdefault(account, []).append((item["metadata"]["name"], claim))
     with ThreadPoolExecutor(8) as pool:
         powerful = list(pool.map(lambda account: is_powerful(*account), found))
     return {account: names for (account, names), yes in zip(found.items(), powerful, strict=True) if yes}
@@ -243,12 +259,14 @@ def run(case):
 if __name__ == "__main__":
     FOUND = workloads()
     CASES += [(f"exec in the pods of {name}", connect(namespace, f"{name}-0", "exec"), ENTER)
-              for (namespace, _), names in FOUND.items() for name in names]
+              for (namespace, _), names in FOUND.items() for name, _ in names]
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(run, CASES))
     table = {(namespace, account) for namespace, accounts in POWERFUL.items() for account in accounts}
     results += [(False, f"FAIL {'/'.join(account)} is not both in the table and behind a workload with such rights")
                 for account in sorted(table ^ set(FOUND))]
+    results += [(False, f"FAIL {name} has such rights and uses a volume claim")
+                for names in FOUND.values() for name, claim in names if claim]
     for _, line in results:
         print(line)
     failed = sum(not good for good, _ in results)

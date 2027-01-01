@@ -8,9 +8,9 @@ in `k8s-admin.yaml`. This directory is outside the Flux path.
 
 Use a throwaway cluster. The accounts, their rights and the workloads come from
 this repository. The check looks up which accounts have rights over the whole
-cluster and which workloads run as them, so a renamed or new one fails it. Run it
-again when one of those charts changes, or when something new comes to these
-namespaces.
+cluster and which workloads run as them, so a renamed or new one fails it, and so
+does one that keeps files on a volume claim. Run it again when one of those charts
+changes, or when something new comes to these namespaces.
 
 1. Render the repository with the flate command from
    `.github/workflows/merge-steward.yaml` (`build all`) to `all.json`, and take

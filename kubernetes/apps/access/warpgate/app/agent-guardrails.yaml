@@ -121,15 +121,16 @@ spec:
   policyName: agent-write-limits
   validationActions: ["Deny"]
 ---
-# Operators and monitoring tools in database and observability have accounts that
-# can read every Secret, or have rights that lead there. Sessions can restart,
-# scale and repair what runs there, but not act as one of those accounts: not in a
-# pod of their own, not inside that account's pods, and not through the files and
-# objects that decide what those pods run.
+# The operators in database and observability have accounts that can read every
+# Secret, or have rights that lead there. Sessions can restart, scale and repair
+# what runs there, but not act as one of those accounts: not in a pod of their own,
+# not inside that account's pods, and not through the objects that decide what those
+# pods run.
 # The API server itself says what an account may do, so the rule on pods, workloads
-# and PostgreSQL clusters also covers accounts added later, in any namespace. An
-# exec request only has the name of the pod, so those pods are listed by name: add
-# them when such an account comes.
+# and PostgreSQL clusters also covers accounts added later, in any namespace. Other
+# kinds that start pods, such as KServe's, are only refused in these two. An exec
+# request only has the name of the pod, so those pods are listed by name: add them
+# when such an account comes.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -159,8 +160,7 @@ spec:
     - name: accountPods
       expression: >-
         ["clickhouse-operator-", "cloudnative-pg-", "kube-prometheus-stack-admission-",
-         "kube-prometheus-stack-grafana-", "kube-prometheus-stack-kube-state-metrics-",
-         "kube-prometheus-stack-operator-", "loki-", "zabbix-"]
+         "kube-prometheus-stack-operator-"]
     # The pod, or the template that pods are made from. Empty for everything else.
     - name: template
       expression: >-
@@ -212,12 +212,19 @@ spec:
     # StatefulSets and DaemonSets can go back to what a revision says.
     - expression: '!variables.write || request.resource.resource != "controllerrevisions"'
       message: agent sessions can't write revisions
+    # Makes the controller put back an older template, which the first rule would
+    # refuse. kubectl rollout undo doesn't use it.
+    - expression: >-
+        !variables.write || request.resource.resource != "deployments" ||
+        !object.metadata.?annotations[?"deprecated.deployment.rollback.to"].hasValue()
+      message: agent sessions can't use the old rollback annotation
     - expression: >-
         !variables.repairNamespace || request.operation != "CONNECT" ||
         !variables.accountPods.exists(name, request.name.startsWith(name))
       message: agent sessions can't enter the pods of an account with rights over the whole cluster
-    # No ConfigMaps, because these pods run what is in theirs, and no kinds that
-    # start pods in ways the first rule doesn't see. Git is the way to change those.
+    # No ConfigMaps or Services, because the operators take settings and plugins from
+    # those, and no kinds that start pods in ways the first rule doesn't see. Git is
+    # the way to change them.
     - expression: >-
         !variables.repairNamespace || !variables.write ||
         request.resource.group.endsWith(".toolkit.fluxcd.io") ||
