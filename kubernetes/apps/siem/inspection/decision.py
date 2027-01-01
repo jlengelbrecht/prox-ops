@@ -10,6 +10,10 @@ import whole
 from sources import CATEGORIES, ID, MAX, STATES, require, sha
 
 SCHEMA = "whole-job-v1"
+# Metadata-only. These limits never change what the intake worker accepts.
+EXPANDED_HEADER = 32 * 1024
+AV_LAB_LIMIT = 2000 * 1024**2
+OBSERVATION = {"binding", "job", "bytes"}
 AV = {"job", "bytes", "at", "av", "database", "freshness"}
 REPORT = AV | {"result", "pack", "media", "yara", "expires"}
 INVALID = (KeyError, ValueError, TypeError, RecursionError, OverflowError)
@@ -28,23 +32,35 @@ def _decode(raw, limit):
 
 
 def bind(header, *, intent, engine, pack):
-    """Freeze a trusted JOB2 header, acquisition revision and scanner policy."""
-    head = _decode(header.encode(), whole.HEADER)
-    require(set(head) == {"attempt", "source", "category", "state", "at", "members"})
+    """Freeze a JOB2 or observational inventory, acquisition revision and policy."""
+    head = _decode(header.encode(), EXPANDED_HEADER)
+    expanded = head.get("profile") == "expanded"
+    fields = {"attempt", "source", "category", "state", "at", "members"}
+    require(set(head) == (fields | {"profile"} if expanded else fields))
+    require(expanded or len(header) <= whole.HEADER)
     source = head["source"]
     require(ID.fullmatch(head["attempt"]) and head["category"] in CATEGORIES[source])
     require(head["state"] == STATES[source] and type(head["at"]) is int)
     items = head["members"]
-    require(type(items) is list and 1 <= len(items) <= 8)
+    require(
+        type(items) is list and 1 <= len(items) <= (scanner.LIMIT if expanded else 8)
+    )
+    fields = {"key", "digest", "size", "kind"}
+    if expanded:
+        fields.add("parent")
     for item in items:
-        require(type(item) is dict and set(item) == {"key", "digest", "size", "kind"})
+        require(type(item) is dict and set(item) == fields)
         require(
             whole.HEX.fullmatch(item["key"]) and whole.HEX.fullmatch(item["digest"])
         )
-        require(type(item["size"]) is int and 0 < item["size"] <= whole.STREAM)
-        require(item["kind"] in ("mp4", "bin"))
+        require(type(item["size"]) is int and 0 < item["size"] <= 2**63 - 1)
+        if expanded:
+            require(item["kind"] in ("leaf", "container", "volume"))
+            require(item["parent"] is None or whole.HEX.fullmatch(item["parent"]))
+        else:
+            require(item["kind"] in ("mp4", "bin"))
     require(len({item["key"] for item in items}) == len(items))
-    require(sum(item["size"] for item in items) <= whole.STREAM)
+    require(expanded or sum(item["size"] for item in items) <= whole.STREAM)
     require(whole.HEX.fullmatch(intent) and whole.HEX.fullmatch(pack))
     require(
         len(engine) <= 64 and re.fullmatch(r"ClamAV [0-9]+\.[0-9]+\.[0-9]+", engine)
@@ -82,7 +98,7 @@ def _submitted(db, head, jobs):
     return stamps.pop()
 
 
-def _collect(records, jobs, fields, reasons):
+def _collect(records, jobs, fields, reasons, binding=None):
     """One final record per worker and member. Preserve positives across conflicts."""
     found = {}
     conflicts = set()
@@ -95,12 +111,15 @@ def _collect(records, jobs, fields, reasons):
             require(name in jobs)
             row = _decode(raw, 2048)
             require(row["job"] == name)
+            if binding is not None:
+                require(row["binding"] == binding)
             if row.get("av") == "detected" or row.get("result") == "quarantine":
                 reasons.add("detection")
             if row.get("yara") == "review":
                 reasons.add("rule-review")
             require(type(row["bytes"]) is int and row["bytes"] == jobs[name]["size"])
-            require(type(row["at"]) is int and set(row) == fields)
+            require(set(row) == fields)
+            require(binding is not None or type(row["at"]) is int)
             if name in found:
                 if _encode(found[name]) != raw:
                     conflicts.add(name)
@@ -152,6 +171,40 @@ def _check_scans(plan, submitted, receipts, combined, reasons):
     return deadline
 
 
+def _expanded(jobs, receipts, reports, reasons):
+    """Audit a parent-first inventory, including outer volumes and nested objects."""
+    reasons.add("observation-only")
+    containers = {}
+    children = set()
+    count = total = 0
+    for name, item in jobs.items():
+        parent = item["parent"]
+        depth = 0
+        if parent is not None:
+            if parent not in containers:
+                reasons.add("invalid-tree")
+            depth = containers.get(parent, 0) + 1
+            children.add(parent)
+            count += 1
+            total += item["size"]
+        if item["kind"] == "container":
+            containers[item["key"]] = depth
+        if depth > 5 or count > 32 or total > 3 * 1024**3:
+            reasons.add("expansion-limit")
+
+        av = receipts.get(name, {}).get("av")
+        if av == "limit":
+            reasons.add("av-limit")
+        elif av not in ("ok", "uncovered", "detected"):
+            reasons.add("av-incomplete")
+        if item["size"] > AV_LAB_LIMIT or av == "uncovered":
+            reasons.add("av-uncovered")
+        if reports.get(name, {}).get("yara") not in ("no-hit", "review"):
+            reasons.add("yara-incomplete")
+    if containers.keys() != children:
+        reasons.add("incomplete-tree")
+
+
 def evaluate(db, *, frozen, current, av, reports, quarantined):
     """Evaluate a single attempt from trusted snapshots. A candidate grants nothing."""
     reasons = set()
@@ -168,7 +221,7 @@ def evaluate(db, *, frozen, current, av, reports, quarantined):
         "expires": None,
     }
     try:
-        plan = _decode(frozen, whole.HEADER + 512)
+        plan = _decode(frozen, EXPANDED_HEADER + 512)
         head = plan["manifest"]
         require(
             bind(
@@ -187,21 +240,29 @@ def evaluate(db, *, frozen, current, av, reports, quarantined):
     else:
         if type(current) is not bytes or current != frozen:
             reasons.add("binding-changed")
-        if any(item["kind"] != "mp4" for item in items):
-            reasons.add("unsupported-member")
-        if (
-            any(item["size"] > MAX for item in items)
-            or sum(i["size"] for i in items) > whole.BATCH
-        ):
-            reasons.add("over-budget")
-        try:
-            submitted = _submitted(db, head, jobs)
-        except (ValueError, sqlite3.Error):
-            reasons.add("incomplete-intake")
-            submitted = head["at"]  # Continue checking for positive evidence.
+        deadline = None
+        if head.get("profile") == "expanded":
+            binding = sha(frozen)
+            receipts = _collect(av, jobs, OBSERVATION | {"av"}, reasons, binding)
+            combined = _collect(reports, jobs, OBSERVATION | {"yara"}, reasons, binding)
+            _expanded(jobs, receipts, combined, reasons)
+        else:
+            if any(item["kind"] != "mp4" for item in items):
+                reasons.add("unsupported-member")
+            if (
+                any(item["size"] > MAX for item in items)
+                or sum(i["size"] for i in items) > whole.BATCH
+            ):
+                reasons.add("over-budget")
+            try:
+                submitted = _submitted(db, head, jobs)
+            except (ValueError, sqlite3.Error):
+                reasons.add("incomplete-intake")
+                submitted = head["at"]  # Continue checking for positive evidence.
 
-        receipts = _collect(av, jobs, AV, reasons)
-        combined = _collect(reports, jobs, REPORT, reasons)
+            receipts = _collect(av, jobs, AV, reasons)
+            combined = _collect(reports, jobs, REPORT, reasons)
+            deadline = _check_scans(plan, submitted, receipts, combined, reasons)
         result.update(
             binding=sha(frozen),
             members=len(items),
@@ -210,9 +271,8 @@ def evaluate(db, *, frozen, current, av, reports, quarantined):
         )
         if receipts.keys() != jobs.keys() or combined.keys() != jobs.keys():
             reasons.add("missing-evidence")
-        deadline = _check_scans(plan, submitted, receipts, combined, reasons)
         # Keep the pilot's file-level gate as a final veto. Never call deliver().
-        if not reasons:
+        if not reasons and deadline is not None:
             if whole.eligible(
                 head, json.loads(current)["manifest"], combined, plan["pack"]
             ):
@@ -220,7 +280,9 @@ def evaluate(db, *, frozen, current, av, reports, quarantined):
             else:
                 reasons.add("inspection-hold")
 
-    disposition = "candidate"
-    if reasons:
-        disposition = "quarantine" if "detection" in reasons else "hold"
+    disposition = "hold"
+    if "detection" in reasons:
+        disposition = "quarantine"
+    elif not reasons and result["expires"] is not None:
+        disposition = "candidate"
     return dict(result, disposition=disposition, reasons=sorted(reasons))

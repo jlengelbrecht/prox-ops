@@ -25,7 +25,7 @@ flowchart LR
 | `hold` | Any other uncertainty. Examples include a reserved intake row, missing final report, changed target, rule hit requiring review, expired evidence, unsupported type or exceeded budget. |
 | `candidate` | All expected members passed the same supported policy and the current binding still matches. No import, deletion, clearance or release permission follows. |
 
-Version 1 accepts the existing small MP4 profile. The intake format represents 1–8 members and up to 3 GiB of inventory. Submissions are limited to 32 MiB per member and 64 MiB total. Larger metadata-only jobs stay held with zero scan coverage. So do archives, software, games and every bundle containing a subtitle, even if the video passes. Never drop a sibling or submit a subset to obtain a candidate. The richer lab profiles need separate qualification.
+Only the existing small MP4 profile can produce a candidate. The intake format represents 1–8 members and up to 3 GiB of inventory. Submissions are limited to 32 MiB per member and 64 MiB total. Larger metadata-only jobs stay held with zero worker submissions. So do archives, software, games and every bundle containing a subtitle, even if the video passes. Never drop a sibling or submit a subset to obtain a candidate.
 
 ## Trusted caller responsibilities
 
@@ -47,6 +47,17 @@ result = decision.evaluate(
 ```
 
 The result contains `schema` (`whole-job-v1`), `binding` (SHA-256 or null), `members`, `receipts`, `reports`, `disposition`, sorted `reasons` and `expires`. Counts describe matching records, including negative verdicts. Keep the underlying evidence to distinguish AV coverage, YARA-X review and media validity. Only candidates have an expiry, bounded by 15 minutes from capture and each AV start. Recheck freshness, including the 72-hour database limit, on every use. Do not cache a candidate as an authorization. Keep identifiers private and export only aggregate counts and reason codes.
+
+## Large-file and recursive coverage
+
+For an offline coverage audit use the same `bind` and `evaluate` calls with an explicit `"profile": "expanded"` in the header. The resulting binding is incompatible with JOB2 submissions. It accepts up to 64 observations in a 32 KiB header, including large objects represented by their metadata. The evaluator reads no files or worker ledger in this mode. It always records `observation-only`. Its only possible outcomes are hold and quarantine.
+
+- Freeze a parent-first inventory with a unique key, content digest and byte size for each `container`, additional `volume` and `leaf`. Each entry has a `parent` containing the enclosing container key or null for top-level objects. Independently verify volume grouping, extraction completion and the entire expected inventory. If a volume or child is missing, extraction failed or the inventory is uncertain, supply `current=None`. Keep all available positive evidence. The evaluator cannot discover an omitted file from the reported tree alone.
+- Check up to five levels, 32 extracted objects and 3 GiB of cumulative expanded content. Exceeding any budget adds `expansion-limit`. The extractor must enforce resource bounds while it runs. This retrospective check cannot contain an extractor.
+- Supply pairs as above, using `whole.member_name` and canonical JSON with `job`, `bytes`, `binding` (SHA-256 of the frozen bytes) and one observation. Use `av` with `ok`, `detected`, `uncovered`, `limit` or `incomplete` in the first list. Use `yara` with `no-hit`, `review` or `incomplete` in the second. These summaries lack the live workers' freshness proofs. Preserve the underlying evidence separately.
+- Above the lab ceiling of 2,000 MiB per object, record `av-uncovered` even if a caller reports success. A cumulative scanner limit on any volume remains visible as `av-limit` even when all leaves passed. No large-file exception, extractor deployment or automatic release is implied.
+
+[Synthetic examples](test_expanded.py) exercise the size boundary, missing volumes, malformed trees, late detections, stale attempts and cumulative limits without creating large files.
 
 ## Maintenance and validation
 
