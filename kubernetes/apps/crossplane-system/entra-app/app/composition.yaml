@@ -7,7 +7,8 @@
 #   purpose. If something is missing that should be there, use fail: then nothing
 #   is changed.
 # - Print every value with toJson. A value with a line break could otherwise add a
-#   whole object of its own, and Crossplane may write Secrets in every namespace.
+#   whole object of its own. Crossplane puts every object in identity-apps, but there
+#   it may write more than an app needs: any Secret, for one.
 # - Client secrets are passed on as they come in, in base64, and only into data:.
 #   An error message quotes the line around a mistake.
 #
@@ -45,17 +46,24 @@
 #   again, also when the PushSecret or a value gets lost. After a leak, the older one
 #   may be the leaked one.
 # - A name is not enough to know a client secret by. If somebody deletes one in Entra,
-#   the provider makes another under the same name. So the key ID is compared too.
+#   the provider makes another under the same name. So the key ID is compared too. The
+#   new key ID and the new value can arrive in either order, so a sign-in Secret never
+#   changes, and a value that an earlier one already has is not used.
 #
 # An old secret is only deleted while a newer one that 1Password took is known to work.
 # When in doubt everything stays as it is, and the EntraApp is not ready. Where a person
 # has to act, status.problem says so.
 #
-# Two limits:
+# Three limits:
 # - Nobody looks whether 1Password still has the right value. If somebody changes or
 #   deletes it there, raise credential.rotation by one.
 # - A group that gets another role loses the old one first, so it has no access for
 #   some seconds. The other way around a group could keep a role it should lose.
+# - The Entra IDs are only known in the cluster. After a rebuild without a backup of these
+#   objects, the same file asks for a new app, and Entra refuses it because the name is
+#   taken (preventDuplicateNames). The app keeps working until its client secret expires.
+#   Until there is a way to take over an existing app, the way out is to delete the app in
+#   Entra, which gives it a new client ID.
 #
 # The 1Password item and its field names are fixed (./xrd.yaml). A move needs both places
 # at the same time, so it would need its own steps here.
@@ -74,7 +82,8 @@
 #
 # Undoing this with a Git revert is safe, also with apps in use (tested on 2026-12-31):
 # nothing is deleted, and apps and client secrets keep working. But nothing is renewed
-# either, while an EntraApp can still say it is ready. Put it back within 60 days.
+# either, while an EntraApp can still say it is ready. Put it back before the earliest
+# status.credential.expiresAt; that is almost 60 days if no renewal failed before.
 #
 # Prune is disabled: without the template no EntraApp is looked after.
 apiVersion: apiextensions.crossplane.io/v1
@@ -159,6 +168,16 @@ spec:
             {{- $clientId := dig "status" "atProvider" "clientId" "" $application }}
             {{- $principal := dig "principal" "resource" dict $observed }}
 
+            {{- /* Was one of the two deleted in Entra? The provider then cannot change it. */}}
+            {{- range $object := list $application $principal }}
+            {{- $made := dig "metadata" "annotations" "crossplane.io/external-name" "" $object }}
+            {{- $seen := dig "status" "atProvider" "id" "" $object }}
+            {{- $failed := eq (toString (getResourceCondition "Synced" $object).Status) "False" }}
+            {{- if and (ne $made "") (or $failed (eq $seen "")) (not $problem) }}
+            {{- $problem = "Entra does not let Crossplane read or change the app registration or the enterprise app. If somebody deleted one there, restore both within 30 days" }}
+            {{- end }}
+            {{- end }}
+
             {{- /* Which client secret belongs to the running period. */}}
             {{- $rotation := int64 $spec.credential.rotation }}
             {{- $offset := mod (adler32sum $name | int64) $period }}
@@ -193,6 +212,12 @@ spec:
             {{- end }}
             {{- $keyId := dig "keyId" "" $at }}
             {{- $value := dig "connectionDetails" "attribute.value" "" $r }}
+            {{- /* Made again by the provider? Key ID and value do not reach us together. A value
+                   that is in the copy for another key ID is still the old one. */}}
+            {{- $copies := printf "sign-in-%s." $key }}
+            {{- range $other, $copy := $observed }}
+            {{- if and (hasPrefix $copies $other) (ne $other (printf "%s%s" $copies $keyId)) (eq $value (dig "resource" "data" "clientSecret" "" $copy)) }}{{ $value = "" }}{{ end }}
+            {{- end }}
             {{- $valid = and $valid (ne $keyId "") (ne $applicationId "") (eq (dig "applicationId" "" $at) $applicationId) }}
             {{- $_ := set $passwords $key (dict
                   "keyId" $keyId "value" $value "age" $age "until" $until
@@ -235,8 +260,11 @@ spec:
 
             {{- /* Never go back before this one: 1Password has it or was asked to take it. */}}
             {{- $oldest := list $current $asked (dig "pending" "" $before) | sortAlpha | last }}
-            {{- $oldestRotation := $rotation }}
-            {{- with $oldest }}{{ $oldestRotation = splitList "-" . | last | atoi }}{{ end }}
+            {{- /* Is all of that lost? Then only one made for the rotation in the file will do:
+                   an older one may be the leaked one. */}}
+            {{- $lowestRotation := ternary $rotation 0 (eq $oldest "") }}
+            {{- $currentRotation := $rotation }}
+            {{- with $current }}{{ $currentRotation = splitList "-" . | last | atoi }}{{ end }}
 
             {{- /* Is what 1Password has still good? Entra must know that very one. The
                    name alone says nothing: the provider makes a secret that somebody
@@ -247,12 +275,13 @@ spec:
             {{- /* The one to use: the newest that has waited long enough. Waiting is only
                    for when 1Password has a good one. */}}
             {{- $active := "" }}
+            {{- $waiting := false }}
             {{- range $key := keys $passwords | sortAlpha | reverse }}
             {{- $p := get $passwords $key }}
-            {{- if and $p.usable (ge $key $oldest) (eq $active "") }}
+            {{- if and $p.usable (ge $key $oldest) (ge (int64 $p.rotation) (int64 $lowestRotation)) (eq $active "") }}
             {{- $known := or (and (eq $key $asked) (eq $p.keyId $askedId)) (eq $p.keyId (dig $key "keyId" "" $deliveries)) }}
-            {{- $needed := ternary $waitForced $wait (gt $p.rotation $oldestRotation) }}
-            {{- if or $known (and $p.healthy (or (not $good) (ge (int64 $p.age) (int64 $needed)))) }}{{ $active = $key }}{{ end }}
+            {{- $needed := ternary $waitForced $wait (gt $p.rotation $currentRotation) }}
+            {{- if or $known (and $p.healthy (or (not $good) (ge (int64 $p.age) (int64 $needed)))) }}{{ $active = $key }}{{ else if $p.healthy }}{{ $waiting = true }}{{ end }}
             {{- end }}
             {{- end }}
 
@@ -268,7 +297,10 @@ spec:
             {{- if and (ne $active "") (ne $clientId "") }}
             {{- $p := get $passwords $active }}
             {{- $secretName = printf "%s%s.%s" $signIn $active $p.keyId }}
-            {{- $signInData = dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
+            {{- /* A copy never changes: a value that arrives before its key ID must not get
+                   into the copy for the old one. */}}
+            {{- $new := dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
+            {{- $signInData = dig (printf "sign-in-%s.%s" $active $p.keyId) "resource" "data" $new $observed }}
             {{- end }}
             {{- $delivered := and $took (eq $secretName $askedSecret) }}
             {{- $pending := "" }}
@@ -280,7 +312,7 @@ spec:
             {{- $first := get $passwords $wanted | default dict }}
             {{- $lost := or (and (ne $pending "") (eq $secretName ""))
                   (and (eq $current "") (dig "healthy" false $first) (not (dig "usable" false $first))) }}
-            {{- $stuck := and (eq $active "") (or $lost (and (ne $current "") (not $good))) }}
+            {{- $stuck := and (eq $active "") (not $waiting) (or $lost (and (ne $current "") (not $good))) }}
             {{- if and $stuck (not $problem) }}
             {{- $problem = "1Password may not have a client secret that works, and there is none to give it. Raise credential.rotation by one" }}
             {{- end }}
@@ -523,6 +555,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "sign-in-%s" (trimPrefix $signIn $secretName) | toJson }}
                 gotemplating.fn.crossplane.io/ready: "True"
             type: Opaque
+            immutable: true
             data: {{ $signInData | toJson }}
             {{- end }}
             ---

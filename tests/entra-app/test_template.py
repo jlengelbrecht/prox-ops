@@ -375,6 +375,7 @@ class TemplateTest(unittest.TestCase):
             w.observed[name][0]["status"] = {"atProvider": {"clientId": "gone"}}
         w.step()
         self.assertEqual(policies(), [["Observe", "Update"]] * 2)
+        self.assertIn("restore both", w.status["problem"])
 
     def test_ids_are_recorded(self):
         """Without its ID an object is made again in Entra when the provider restarts."""
@@ -714,6 +715,99 @@ class TemplateTest(unittest.TestCase):
         w.run(10 * MINUTE, every=5 * MINUTE)
         self.assertIn(w.item, w.entra)
 
+    def made_again(self):
+        """An app whose client secret was deleted in Entra. The provider has just made a new one."""
+        w = self.world()
+        w.run(DAY)
+        (name,) = w.kinds("Password")
+        w.entra.pop(w.item)
+        w.item = None
+        new = str(uuid.uuid4())
+        w.entra[new] = {"from": w.now, "until": w.now + 60 * DAY}
+        identity = {"id": str(uuid.uuid4()), "keyId": new, "startDate": stamp(w.now)}
+        return w, new, w.observed[name][0]["status"]["atProvider"], identity, w.observed[name][1]
+
+    def assertUsesTheNewOne(self, w, new):
+        w.run(HOUR, every=5 * MINUTE)
+        self.assertEqual(w.item, new)
+        self.assertEqual(w.status["problem"], "")
+        self.assertAllReady(w)
+        w.run(40 * DAY, every=6 * HOUR)
+
+    def test_new_key_id_arrives_before_the_new_value(self):
+        """Key ID and value are in two objects, so they do not reach the template together."""
+        w, new, at, identity, details = self.made_again()
+        at |= identity
+        w.run(10 * MINUTE, every=MINUTE)
+        self.assertIsNone(w.item)  # the old value under the new key ID would be wrong
+        self.assertNotIn(new, w.push()["spec"]["selector"]["secret"]["name"])
+        details["attribute.value"] = f"value of {new}".encode()
+        self.assertUsesTheNewOne(w, new)
+
+    def test_new_value_arrives_before_the_new_key_id(self):
+        w, new, at, identity, details = self.made_again()
+        (copy,) = w.kinds("Secret").values()
+        self.assertIs(copy["immutable"], True)
+        details["attribute.value"] = f"value of {new}".encode()
+        w.run(10 * MINUTE, every=MINUTE)
+        self.assertEqual([o["data"] for o in w.kinds("Secret").values()], [copy["data"]])
+        at |= identity
+        self.assertUsesTheNewOne(w, new)
+
+    def test_leaked_secret_does_not_come_back_when_everything_is_lost(self):
+        """The status, the PushSecret and the value are gone. Only the file says that one leaked."""
+        w, leaked = self.replaced_after_a_leak()
+        new = w.item
+        w.composite.pop("status")
+        w.observed[max(w.kinds("Password"))][1].clear()
+        for kind in ("PushSecret", "Secret"):
+            w.observed.pop(next(iter(w.kinds(kind))))
+        w.run(DAY, every=5 * MINUTE)
+        self.assertEqual(w.item, new)
+        self.assertEqual([key for _, key in w.seen], [leaked])
+        self.assertIn("Raise credential.rotation", w.status["problem"])
+        w.composite["spec"]["credential"]["rotation"] = 2
+        w.run(3 * HOUR)
+        self.assertNotIn(leaked, w.entra)
+        self.assertAllReady(w)
+
+    def replacement_lost_before_1password_took_it(self, value):
+        """It is just as urgent as before, and nobody has to act while it waits its ten minutes."""
+        w = self.world()
+        w.run(DAY)
+        leaked = w.item
+        w.run(next_period(w.now) - 6 * HOUR - w.now, every=5 * HOUR)
+        w.run(next_period(w.now) - 40 * MINUTE - w.now, every=5 * MINUTE)
+        w.onepassword_up = False
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(15 * MINUTE, every=MINUTE)
+        self.assertIn("-0001", w.status["credential"]["pending"])
+        made, last = w.now, max(w.kinds("Password"))
+        for kind in ("PushSecret", "Secret"):
+            w.observed.pop(next(iter(w.kinds(kind))))
+        w.onepassword_up = True
+        if value == "lost":
+            w.observed[last][1].clear()
+            w.until(lambda: max(w.kinds("Password")) != last, every=MINUTE)
+            made = w.now
+        problems = set()
+        while w.item == leaked:
+            w.run(MINUTE, every=MINUTE)
+            problems.add(w.status["problem"])
+            self.assertLessEqual(w.now - made, 15 * MINUTE)
+        self.assertEqual(problems, {""})
+        return w, w.now - made
+
+    def test_replacement_lost_before_1password_took_it(self):
+        """The next period brings another one."""
+        _, waited = self.replacement_lost_before_1password_took_it("lost")
+        self.assertGreaterEqual(waited, 10 * MINUTE)
+
+    def test_replacement_still_there_when_its_copies_are_lost(self):
+        w, waited = self.replacement_lost_before_1password_took_it("still there")
+        self.assertLessEqual(waited, 2 * MINUTE)  # it had waited its ten minutes already
+        self.assertIn("-0001", w.status["credential"]["pending"] or w.status["credential"]["current"])
+
     def test_new_secret_waits_while_the_old_one_works(self):
         """Also when the value of the old one is not here any more: 1Password has it."""
         w = self.world()
@@ -775,6 +869,30 @@ class TemplateTest(unittest.TestCase):
         w.run(30 * MINUTE)
         self.assertEqual(w.status["credential"]["pending"], "")
         self.assertAllReady(w)
+
+    def test_app_deleted_in_entra(self):
+        """A person must restore it. A new client secret would not help, so do not ask for one."""
+        for gone in ("application", "principal"):
+            with self.subTest(gone):
+                w = self.world()
+                w.run(DAY)
+                before = set(w.observed)
+                w.broken |= {gone, *w.kinds("Password")}
+                w.observed[next(iter(w.kinds("Password")))][1].clear()
+                w.composite["spec"]["enabled"] = False
+                w.run(HOUR)
+                self.assertIn("restore both within 30 days", w.status["problem"])
+                self.assertEqual(set(w.observed), before)
+                self.assertNotEqual(w.ready[""], fnv1.READY_TRUE)
+                w.broken.clear()
+                w.run(HOUR)
+                self.assertNotIn("restore", w.status["problem"])
+
+    def test_app_not_made_yet_is_not_called_deleted(self):
+        w = self.world()
+        w.entra_up = False
+        w.run(HOUR)
+        self.assertEqual(w.status["problem"], "")
 
     def test_failed_change_is_not_ready(self):
         """The provider keeps saying Ready for an object it can no longer change."""

@@ -3,6 +3,8 @@
 # sign-in app is composed from.
 # - It lives in identity-apps, the only namespace where its parts are allowed (V3).
 #   A plain name without dots keeps the names of the parts of two apps apart.
+# - It is named after its 1Password item, so a file cannot replace the client secret of
+#   another app by naming that app's item. V13 has the details.
 # - Deleting it deletes the app's access and client secrets in Entra, and the
 #   recorded IDs with them. Flux does that by itself when a file is moved or
 #   dropped by mistake. So it takes two steps: first the annotation
@@ -13,7 +15,9 @@
 #   list and deletes what the template does not print. It also says which template
 #   is used.
 # - Annotations for the template function are refused. One of them sets how often the
-#   template runs; time alone moves a renewal forward, so that must not change.
+#   template runs; time alone moves a renewal forward, so that must not change. The same
+#   goes for crossplane.io/paused: the template would not run at all, and the app would
+#   still say it is ready while its client secret expires.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -39,6 +43,14 @@ spec:
         (object.metadata.name.size() <= 40 &&
         object.metadata.name.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'))
       message: "The name may have 40 characters at most: lowercase letters, digits and hyphens."
+    # Neither the name nor the item can change later.
+    - expression: >-
+        request.operation != 'CREATE' ||
+        object.spec.credential.item.lowerAscii()
+        .replace(' ', '-').replace('.', '-').replace('_', '-') == object.metadata.name
+      message: >-
+        An EntraApp has the name of its 1Password item, in lowercase and with hyphens
+        for spaces, dots and underscores.
     - expression: >-
         request.operation != 'DELETE' ||
         (has(oldObject.metadata.annotations) &&
@@ -67,6 +79,12 @@ spec:
       message: >-
         gotemplating.fn.crossplane.io annotations change how often the template runs,
         and with that whether client secrets are renewed in time.
+    - expression: >-
+        request.operation == 'DELETE' || !has(object.metadata.annotations) ||
+        !('crossplane.io/paused' in object.metadata.annotations)
+      message: >-
+        A paused EntraApp does not renew its client secret. To block sign-in, set
+        enabled to false.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

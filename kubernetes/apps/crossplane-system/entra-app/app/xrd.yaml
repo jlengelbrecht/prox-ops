@@ -164,7 +164,7 @@ spec:
                       message: "The 1Password item and its field names cannot be changed later."
                   properties:
                     item:
-                      description: Title of the app's item in the 1Password vault Automation. Made when it does not exist. An item belongs to one EntraApp. Do not rename it there. If the value is changed or deleted by mistake, raise rotation.
+                      description: "Title of the app's item in the 1Password vault Automation. Made when it does not exist. The EntraApp must have the same name, in lowercase and with hyphens for spaces, dots and underscores: my-app for My App (V18). Do not rename the item there. If the value is changed or deleted by mistake, raise rotation."
                       type: string
                       minLength: 1
                       maxLength: 100

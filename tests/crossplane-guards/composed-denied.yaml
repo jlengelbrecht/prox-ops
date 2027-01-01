@@ -350,6 +350,176 @@ spec:
     owners: ["placeholder-owner-principal"]
     templateId: 00000000-0000-0000-0000-000000000003
 ---
+# Expect: crossplane-azuread-v6-applications (sends people back to another domain)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-other-domain
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://fixture.homelab0.org/callback", "https://fixture.example.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (ends like our domain)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-lookalike-domain
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://fixture.nothomelab0.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (any address)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-wildcard
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://*.homelab0.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (a second line after a good address)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-second-line
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      redirectUris: ["https://fixture.homelab0.org/callback\nhttps://example.org/"]
+---
+# Expect: crossplane-azuread-v6-applications (opens another domain from My Apps)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-homepage
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      homepageUrl: https://homelab0.org.example.org/
+---
+# Expect: crossplane-azuread-v6-applications (another domain learns who signs out)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-logout
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      logoutUrl: https://fixture.example.org/logout
+---
+# Expect: crossplane-azuread-v6-applications (sign-in without a client secret, in the browser)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-browser-app
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    singlePageApplication:
+      redirectUris: ["https://fixture.homelab0.org/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (sign-in without a client secret, on a computer)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-desktop-app
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    publicClient:
+      redirectUris: ["http://localhost/callback"]
+---
+# Expect: crossplane-azuread-v6-applications (sign-in without a client secret, with a code or password)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-public-client
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    fallbackPublicClientEnabled: true
+---
+# Expect: crossplane-azuread-v6-applications (tokens in the address bar)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-implicit
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    web:
+      implicitGrant:
+        idTokenIssuanceEnabled: true
+---
 # Expect: crossplane-azuread-v6-applications (an owner through initProvider)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Application
@@ -940,6 +1110,12 @@ kind: PushSecret
 metadata:
   name: v13-database-password
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -960,6 +1136,12 @@ kind: PushSecret
 metadata:
   name: v13-lookalike-field
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -980,6 +1162,12 @@ kind: PushSecret
 metadata:
   name: v13-no-property
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -999,6 +1187,12 @@ kind: PushSecret
 metadata:
   name: v13-second-entry
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -1024,6 +1218,12 @@ kind: PushSecret
 metadata:
   name: v13-delete
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   deletionPolicy: Delete
   secretStoreRefs:
@@ -1045,6 +1245,12 @@ kind: PushSecret
 metadata:
   name: v13-template
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   template:
     data:
@@ -1068,6 +1274,12 @@ kind: PushSecret
 metadata:
   name: v13-label-selector
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -1090,6 +1302,12 @@ kind: PushSecret
 metadata:
   name: v13-generator
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -1112,6 +1330,12 @@ kind: PushSecret
 metadata:
   name: v13-metadata
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -1130,6 +1354,161 @@ spec:
         kind: PushSecretMetadata
         spec:
           tags: ["placeholder"]
+---
+# Expect: crossplane-azuread-v13-push-secrets (the item of another app)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-other-item
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-other
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (an item whose title only starts with the name of the app)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-longer-item
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item-other
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (its own item, and that of another app)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-second-item
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-other
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (not composed from an EntraApp)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-no-owner
+  namespace: identity-apps
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (composed from something else)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-other-owner
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: Placeholder
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (names an EntraApp that does not control it)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-plain-owner
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: false
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
 ---
 # Expect: crossplane-azuread-v3-namespaces (an AppRole in identity-people)
 apiVersion: applications.azuread.m.upbound.io/v1beta1

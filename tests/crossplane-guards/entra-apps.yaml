@@ -11,7 +11,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: fixture-app
   crossplane:
     compositionUpdatePolicy: Automatic
 ---
@@ -28,7 +28,7 @@ spec:
       groupId: 33333333-3333-3333-3333-333333333333
       role: Reader
   credential:
-    item: placeholder-item
+    item: Fixture App_roles
     clientIdField: OIDC_CLIENT_ID
     clientSecretField: OIDC_CLIENT_SECRET
     rotation: 3

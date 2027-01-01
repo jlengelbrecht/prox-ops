@@ -1,0 +1,31 @@
+---
+# No pod may run in the identity namespaces. Nothing there needs one, and whoever could
+# start one in identity-apps could mount the client secrets of every app. Crossplane is
+# the one to think of: it may write Deployments, and it writes into identity-apps what
+# its template function prints.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: no-pods
+  namespace: identity-people
+spec:
+  hard:
+    pods: "0"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: no-pods
+  namespace: identity-apps
+spec:
+  hard:
+    pods: "0"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: no-pods
+  namespace: identity-ca
+spec:
+  hard:
+    pods: "0"

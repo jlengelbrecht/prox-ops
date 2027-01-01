@@ -18,6 +18,12 @@ spec:
     displayName: Fixture composed app
     preventDuplicateNames: true
     signInAudience: AzureADMyOrg
+    web:
+      homepageUrl: https://fixture.homelab0.org
+      redirectUris: ["https://fixture.homelab0.org/callback"]
+      implicitGrant:
+        accessTokenIssuanceEnabled: false
+        idTokenIssuanceEnabled: false
     owners: ["placeholder-owner-principal"]
     requiredResourceAccess:
       - resourceAppId: 00000003-0000-0000-c000-000000000000
@@ -119,6 +125,12 @@ kind: PushSecret
 metadata:
   name: composed-push
   namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
@@ -130,5 +142,5 @@ spec:
     - match:
         secretKey: attribute.value
         remoteRef:
-          remoteKey: placeholder-item
+          remoteKey: Placeholder Item
           property: OIDC_CLIENT_SECRET

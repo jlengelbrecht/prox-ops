@@ -1,6 +1,7 @@
 ---
-# The template function sees client secrets and needs nobody: Crossplane calls it
-# on 9443 (mutual TLS), and it never opens a connection itself.
+# The template function sees client secrets, and it could ask Crossplane for any other
+# Secret (./function.yaml). It needs nobody: Crossplane calls it on 9443 (mutual TLS),
+# and it never opens a connection itself.
 #
 # Keep the empty rule under egress: it is what blocks everything, DNS included. Measured
 # on Cilium 1.20.6 (2026-12-31): with an empty list (egress: []) everything got out, also

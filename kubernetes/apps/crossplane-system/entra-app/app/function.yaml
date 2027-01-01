@@ -1,7 +1,15 @@
 ---
 # Runs the template in ./composition.yaml. Pinned by tag and digest and never
 # merged automatically, like provider-azuread: this pod is handed every client
-# secret of every EntraApp.
+# secret of every EntraApp. And it could get more than that. A function may ask
+# Crossplane for any object, and Crossplane may read every Secret in the cluster (its
+# chart says so). Our template only asks for identity-guard-params, but other code in
+# this image could ask for everything.
+#
+# What holds it back: no network (./networkpolicy.yaml), no API token
+# (./deploymentruntimeconfig.yaml), no pods in identity-apps, where Crossplane puts what
+# it prints (../../../identity-system/tenants/app/resourcequotas.yaml), and V13, which
+# only lets an app write to its own 1Password item.
 apiVersion: pkg.crossplane.io/v1
 kind: Function
 metadata:

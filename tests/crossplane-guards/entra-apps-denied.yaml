@@ -13,7 +13,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: v18-wrong-namespace
 ---
 # Expect: crossplane-azuread-v18-entra-apps (a dot in the name)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -26,7 +26,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: v18.dotted-name
 ---
 # Expect: crossplane-azuread-v18-entra-apps (name too long)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -39,7 +39,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: v18-a-name-that-is-longer-than-forty-chars
 ---
 # Expect: crossplane-azuread-v18-entra-apps (claims objects of another app)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -52,7 +52,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: v18-resource-refs
   crossplane:
     resourceRefs:
       - apiVersion: applications.azuread.m.upbound.io/v1beta1
@@ -70,7 +70,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: v18-other-template
   crossplane:
     compositionRef:
       name: placeholder-composition
@@ -86,7 +86,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: v18-pinned-template
   crossplane:
     compositionUpdatePolicy: Manual
 ---
@@ -103,7 +103,48 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
+    item: v18-template-interval
+---
+# Expect: crossplane-azuread-v18-entra-apps (the template would not run at all)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-paused
+  namespace: identity-apps
+  annotations:
+    crossplane.io/paused: "true"
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: v18-paused
+---
+# Expect: crossplane-azuread-v18-entra-apps (the item of another app)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-other-item
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
     item: placeholder-item
+---
+# Expect: crossplane-azuread-v18-entra-apps (the name only starts like the item)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-longer-item
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: V18 longer item other
 ---
 # Expect: the definition (not plain text on one line)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -116,7 +157,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-line-break
   roles:
     - value: Reader
       displayName: Reader
@@ -133,7 +174,7 @@ spec:
   redirectURIs: ["https://fixture.example.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-other-domain
 ---
 # Expect: the definition (our domain as part of another)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -146,7 +187,7 @@ spec:
   redirectURIs: ["https://homelab0.org.example.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-lookalike-domain
 ---
 # Expect: the definition (ends like our domain)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -159,7 +200,7 @@ spec:
   redirectURIs: ["https://fixture.nothomelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-lookalike-suffix
 ---
 # Expect: the definition (our domain as a user name)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -172,7 +213,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org@example.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-user-info
 ---
 # Expect: the definition (no encryption)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -185,7 +226,7 @@ spec:
   redirectURIs: ["http://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-http
 ---
 # Expect: the definition (any address)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -198,7 +239,7 @@ spec:
   redirectURIs: ["https://*.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-wildcard
 ---
 # Expect: the definition (a second line after a good address)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -211,7 +252,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback\nhttps://example.org/"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-second-line
 ---
 # Expect: the definition (no address)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -224,7 +265,7 @@ spec:
   redirectURIs: []
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-no-redirect
 ---
 # Expect: the definition (more than sign-in)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -237,7 +278,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-other-scope
   scopes: ["openid", "offline_access"]
 ---
 # Expect: the definition (no openid)
@@ -251,7 +292,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-no-openid
   scopes: ["email"]
 ---
 # Expect: the definition (access to a role that does not exist)
@@ -268,7 +309,7 @@ spec:
       groupId: 33333333-3333-3333-3333-333333333333
       role: Writer
   credential:
-    item: placeholder-item
+    item: xrd-role-unknown
   roles:
     - value: Reader
       displayName: Reader
@@ -287,7 +328,7 @@ spec:
     - name: readers
       groupId: 33333333-3333-3333-3333-333333333333
   credential:
-    item: placeholder-item
+    item: xrd-role-missing
   roles:
     - value: Reader
       displayName: Reader
@@ -307,7 +348,7 @@ spec:
       groupId: 33333333-3333-3333-3333-333333333333
       role: Reader
   credential:
-    item: placeholder-item
+    item: xrd-role-without-roles
 ---
 # Expect: the definition (group by name)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -322,7 +363,7 @@ spec:
     - name: readers
       groupId: some-group
   credential:
-    item: placeholder-item
+    item: xrd-group-name
 ---
 # Expect: the definition (a field that is not a client secret)
 apiVersion: identity.homelab0.org/v1alpha1
@@ -335,7 +376,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-other-field
     clientSecretField: database-password
 ---
 # Expect: the definition (the secret in the client ID field)
@@ -349,7 +390,7 @@ spec:
   redirectURIs: ["https://fixture.homelab0.org/callback"]
   access: []
   credential:
-    item: placeholder-item
+    item: xrd-swapped-fields
     clientSecretField: clientId
 ---
 # Expect: the definition (an item in another vault)

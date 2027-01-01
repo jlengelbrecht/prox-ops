@@ -27,6 +27,10 @@
 # - No accounts from other tenants.
 # - The app asks for no permission beyond the sign-in scopes. Asking grants
 #   nothing, but one click on "Grant admin consent" would approve all of it.
+# - Entra sends people, and their sign-in, back to our own domain only. The patterns
+#   are the ones in ../../entra-app/app/xrd.yaml.
+# - Nobody signs in without the client secret: no addresses for a browser or desktop
+#   app, no public client, no tokens in the address bar.
 # - No password block: a client secret is its own Password object, held to 90
 #   days by V12, and one made here would escape that.
 # - No gallery template: Entra would add a service principal along with the app,
@@ -68,6 +72,8 @@ spec:
         ['37f7f235-527c-4136-accd-4a02d197296e',
         '14dad69e-099b-42c9-810b-d002981feec1',
         '64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0']
+    - name: web
+      expression: "has(object.spec.forProvider.web) ? [object.spec.forProvider.web] : []"
   validations:
     - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
       message: "initProvider must be empty on an Application."
@@ -90,6 +96,31 @@ spec:
       message: >-
         requiredResourceAccess may only name openid, profile and email on
         Microsoft Graph.
+    - expression: >-
+        variables.observeOnly || variables.web.all(w,
+        !has(w.redirectUris) || w.redirectUris.all(u, u.matches(
+        '^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+homelab0\\.org/[A-Za-z0-9._~/-]*$')))
+      message: "web.redirectUris may only hold https addresses in homelab0.org, without a wildcard."
+    - expression: >-
+        variables.observeOnly || variables.web.all(w,
+        [has(w.homepageUrl) ? w.homepageUrl : '', has(w.logoutUrl) ? w.logoutUrl : ''].all(u,
+        u == '' || u.matches(
+        '^https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+homelab0\\.org(/[A-Za-z0-9._~/-]*)?$')))
+      message: "web.homepageUrl and web.logoutUrl may only be https addresses in homelab0.org."
+    - expression: >-
+        variables.observeOnly ||
+        (!has(object.spec.forProvider.singlePageApplication) &&
+        !has(object.spec.forProvider.publicClient) &&
+        (!has(object.spec.forProvider.fallbackPublicClientEnabled) ||
+        !object.spec.forProvider.fallbackPublicClientEnabled) &&
+        variables.web.all(w, !has(w.implicitGrant) ||
+        ((!has(w.implicitGrant.accessTokenIssuanceEnabled) ||
+        !w.implicitGrant.accessTokenIssuanceEnabled) &&
+        (!has(w.implicitGrant.idTokenIssuanceEnabled) ||
+        !w.implicitGrant.idTokenIssuanceEnabled))))
+      message: >-
+        Only a web app with a client secret: no singlePageApplication, publicClient,
+        fallbackPublicClientEnabled or implicitGrant.
     - expression: >-
         variables.observeOnly ||
         (variables.ownerId != '' && has(object.spec.forProvider.owners) &&
@@ -449,6 +480,11 @@ spec:
 # name ends in "client ID" or "client secret" (clientSecret, OIDC_CLIENT_SECRET,
 # oidc-client-secret, client_id). A database password or cookie key in the same
 # item stays out of reach.
+# - Only the item with the app's own name, so an app cannot replace the client secret
+#   of another one. The name comes from the owner that Crossplane puts on everything
+#   it composes. In the item's title, a space, dot or underscore counts as a hyphen
+#   and capitals do not matter: "My App" belongs to my-app. V18 asks the same of the
+#   file, where the mistake is easier to see.
 # - property must be set: without it External Secrets writes the field
 #   "password".
 # - deletionPolicy Delete would remove the field when the PushSecret goes.
@@ -476,7 +512,18 @@ spec:
   matchConditions:
     - name: spec-changed
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: apps
+      expression: >-
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : [])
+        .filter(o, has(o.controller) && o.controller && o.kind == 'EntraApp' &&
+        o.apiVersion.startsWith('identity.homelab0.org/')).map(o, o.name)
   validations:
+    - expression: >-
+        variables.apps.size() == 1 && has(object.spec.data) &&
+        object.spec.data.all(d, d.match.remoteRef.remoteKey.lowerAscii()
+        .replace(' ', '-').replace('.', '-').replace('_', '-') == variables.apps[0])
+      message: "An EntraApp may only write to the 1Password item that has its own name."
     - expression: >-
         has(object.spec.data) && object.spec.data.size() > 0 &&
         object.spec.data.all(d,
