@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -72,6 +73,7 @@ class Expanded(unittest.TestCase):
         self.assertEqual(result["disposition"], expected)
         self.assertIsNone(result["expires"])
         self.assertEqual(set(result["reasons"]), {"observation-only", *reasons})
+        return result
 
     def test_complete_inspection_and_missing_outer_volume(self):
         self.observe(self.items)
@@ -90,6 +92,31 @@ class Expanded(unittest.TestCase):
         self.observe(self.items)
         self.change(0, av="limit")
         self.check("av-limit")
+
+    def test_conflicts_preserve_bound_coverage_gaps_in_either_order(self):
+        for status in ("limit", "uncovered"):
+            with self.subTest(status=status):
+                self.observe(self.items)
+                self.args["av"].append(self.args["av"][1])
+                self.change(1, av=status)
+                reasons = (
+                    "conflicting-evidence",
+                    "missing-evidence",
+                    "av-incomplete",
+                    "av-" + status,
+                )
+                result = self.check(*reasons)
+                self.assertEqual(result["receipts"], len(self.items) - 1)
+                self.args["av"].reverse()
+                self.assertEqual(self.check(*reasons), result)
+
+    def test_foreign_or_malformed_gap_does_not_taint_matching_observations(self):
+        for invalid in ({"binding": "0" * 64}, {"bytes": 0}, {"unknown": True}):
+            with self.subTest(invalid=invalid):
+                self.observe(self.items)
+                self.args["av"].append(self.args["av"][1])
+                self.change(1, av="limit", **invalid)
+                self.check("invalid-evidence")
 
     def test_nested_detection_survives_partial_evidence(self):
         self.observe(self.items)
@@ -131,6 +158,23 @@ class Expanded(unittest.TestCase):
                 engine="ClamAV 0.0.1",
                 pack="b" * 64,
             )
+
+    def test_fresh_worker_header_rejects_expanded_profile_alone(self):
+        self.observe([member(1, size=whole.MAX + 1)])
+        head = json.loads(self.args["frozen"])["manifest"]
+        head["at"] = int(time.time())
+        del head["members"][0]["parent"]
+        head["members"][0]["kind"] = "bin"
+
+        def decode():
+            return whole.decode(
+                whole.MAGIC + encode(head) + b"\n", head["source"], head["attempt"]
+            )
+
+        with self.assertRaises(ValueError):
+            decode()
+        del head["profile"]
+        self.assertEqual(decode()[1], {})
 
     def test_missing_container_and_invalid_order(self):
         self.observe(self.items[:-1])

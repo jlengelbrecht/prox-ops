@@ -120,6 +120,10 @@ def _collect(records, jobs, fields, reasons, binding=None):
             require(type(row["bytes"]) is int and row["bytes"] == jobs[name]["size"])
             require(set(row) == fields)
             require(binding is not None or type(row["at"]) is int)
+            # A conflict invalidates the receipt count but cannot erase a
+            # coverage gap observed for this exact attempt and member.
+            if binding is not None and row.get("av") in ("limit", "uncovered"):
+                reasons.add("av-" + row["av"])
             if name in found:
                 if _encode(found[name]) != raw:
                     conflicts.add(name)
@@ -193,11 +197,9 @@ def _expanded(jobs, receipts, reports, reasons):
             reasons.add("expansion-limit")
 
         av = receipts.get(name, {}).get("av")
-        if av == "limit":
-            reasons.add("av-limit")
-        elif av not in ("ok", "uncovered", "detected"):
+        if av not in ("ok", "limit", "uncovered", "detected"):
             reasons.add("av-incomplete")
-        if item["size"] > AV_LAB_LIMIT or av == "uncovered":
+        if item["size"] > AV_LAB_LIMIT:
             reasons.add("av-uncovered")
         if reports.get(name, {}).get("yara") not in ("no-hit", "review"):
             reasons.add("yara-incomplete")
