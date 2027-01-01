@@ -47,8 +47,13 @@
 #   may be the leaked one.
 # - A name is not enough to know a client secret by. If somebody deletes one in Entra,
 #   the provider makes another under the same name. So the key ID is compared too. The
-#   new key ID and the new value can arrive in either order, so a sign-in Secret never
-#   changes, and a value that an earlier one already has is not used.
+#   new key ID and the new value can arrive in either order, so a known key ID only goes
+#   with its own value and a new key ID only with a new value (fingerprint).
+# - Before the first use, the provider has to look in Entra once more. Its last word may
+#   be old: when it is down, its objects still say Ready. So a Password gets the policy
+#   "Update" only then. That changes nothing in Entra, but it makes a new version of the
+#   object, and the provider's status says which version it is about. (provider-azuread
+#   2.5.0 ignores crossplane.io/reconcile-requested-at.)
 #
 # An old secret is only deleted while a newer one that 1Password took is known to work.
 # When in doubt everything stays as it is, and the EntraApp is not ready. Where a person
@@ -146,16 +151,16 @@ spec:
             {{- /* V10 refuses a group that is not on the list. A new app is not made then.
                    For an existing one the access stays as it is, and everything else
                    goes on: switching it off or replacing a leaked secret cannot wait. */}}
-            {{- $problem := "" }}
+            {{- $problems := list }}
             {{- $groups := list }}
             {{- range splitList "," (get $settings "external-names.groups") }}{{ $groups = append $groups (trim .) }}{{ end }}
             {{- range $spec.access }}
             {{- if not (has (printf "/groups/%s" .groupId) $groups) }}
-            {{- $problem = printf "access entry %s: its group is not listed in external-names.groups in identity-system/identity-guard-params" .name }}
+            {{- $problems = append $problems (printf "access entry %s: its group is not listed in external-names.groups in identity-system/identity-guard-params" .name) }}
             {{- end }}
             {{- end }}
-            {{- if and $problem (not $observed) }}{{ fail $problem }}{{ end }}
-            {{- $keepAccess := ne $problem "" }}
+            {{- if and $problems (not $observed) }}{{ fail (first $problems) }}{{ end }}
+            {{- $keepAccess := gt (len $problems) 0 }}
             {{- /* An app that is off stays off meanwhile: the people who should no longer
                    have access could sign in again. */}}
             {{- $enabled := $spec.enabled }}
@@ -169,13 +174,15 @@ spec:
             {{- $principal := dig "principal" "resource" dict $observed }}
 
             {{- /* Was one of the two deleted in Entra? The provider then cannot change it. */}}
+            {{- $gone := false }}
             {{- range $object := list $application $principal }}
             {{- $made := dig "metadata" "annotations" "crossplane.io/external-name" "" $object }}
             {{- $seen := dig "status" "atProvider" "id" "" $object }}
             {{- $failed := eq (toString (getResourceCondition "Synced" $object).Status) "False" }}
-            {{- if and (ne $made "") (or $failed (eq $seen "")) (not $problem) }}
-            {{- $problem = "Entra does not let Crossplane read or change the app registration or the enterprise app. If somebody deleted one there, restore both within 30 days" }}
+            {{- if and (ne $made "") (or $failed (eq $seen "")) }}{{ $gone = true }}{{ end }}
             {{- end }}
+            {{- if $gone }}
+            {{- $problems = prepend $problems "Entra does not let Crossplane read or change the app registration or the enterprise app. If somebody deleted one there, restore both within 30 days" }}
             {{- end }}
 
             {{- /* Which client secret belongs to the running period. */}}
@@ -192,10 +199,28 @@ spec:
                   (or (eq $seen 0) (eq $seen (dig "metadata" "generation" 0 . | int64))) }}
             {{- end }}
 
+            {{- /* Which value belongs to which key ID, as far as we know: from what 1Password
+                   took, and from the sign-in Secrets. */}}
+            {{- $before := dig "status" "credential" dict $app }}
+            {{- $pairs := list }}
+            {{- range dig "deliveries" list $before }}
+            {{- if get . "fingerprint" }}{{ $pairs = append $pairs . }}{{ end }}
+            {{- end }}
+            {{- $newestCopy := "" }}
+            {{- range $resourceName, $r := $observed }}
+            {{- if hasPrefix "sign-in-" $resourceName }}
+            {{- $copy := trimPrefix "sign-in-" $resourceName | splitList "." }}
+            {{- $pairs = append $pairs (dict "name" (first $copy) "keyId" (last $copy) "fingerprint" (dig "resource" "data" "clientSecret" "" $r | sha256sum | trunc 16)) }}
+            {{- $newestCopy = list $newestCopy (first $copy) | sortAlpha | last }}
+            {{- end }}
+            {{- end }}
+
             {{- /* The client secrets there are.
                    valid: of this app, and not expired.
                    usable: also its value reached us. Entra shows the value only once.
-                   healthy: the provider has just seen it in Entra. */}}
+                   healthy: the provider saw it in Entra when it last looked.
+                   checked: if it is healthy too, the provider looked again just before the
+                   first use. See "Before the first use" above. */}}
             {{- $passwords := dict }}
             {{- range $resourceName, $r := $observed }}
             {{- if hasPrefix "password-" $resourceName }}
@@ -205,25 +230,28 @@ spec:
             {{- $from := dig "startDate" "" $at }}
             {{- $until := dig "endDate" "" $at }}
             {{- $age := 0 }}
+            {{- $left := 0 }}
             {{- $valid := false }}
             {{- if and (regexMatch $time $from) (regexMatch $time $until) }}
             {{- $age = sub $now (toDate "2006-01-02T15:04:05Z07:00" $from | unixEpoch) }}
-            {{- $valid = gt (toDate "2006-01-02T15:04:05Z07:00" $until | unixEpoch | int64) $now }}
+            {{- $left = sub (toDate "2006-01-02T15:04:05Z07:00" $until | unixEpoch) $now }}
+            {{- $valid = gt (int64 $left) 0 }}
             {{- end }}
             {{- $keyId := dig "keyId" "" $at }}
             {{- $value := dig "connectionDetails" "attribute.value" "" $r }}
-            {{- /* Made again by the provider? Key ID and value do not reach us together. A value
-                   that is in the copy for another key ID is still the old one. */}}
-            {{- $copies := printf "sign-in-%s." $key }}
-            {{- range $other, $copy := $observed }}
-            {{- if and (hasPrefix $copies $other) (ne $other (printf "%s%s" $copies $keyId)) (eq $value (dig "resource" "data" "clientSecret" "" $copy)) }}{{ $value = "" }}{{ end }}
+            {{- /* Made again by the provider? The new key ID and the new value may not reach us
+                   together. A known key ID needs its own value, and a new one a new value. */}}
+            {{- $fingerprint := sha256sum $value | trunc 16 }}
+            {{- range $pairs }}
+            {{- if and (eq .name $key) (ne (eq .keyId $keyId) (eq .fingerprint $fingerprint)) }}{{ $value = "" }}{{ end }}
             {{- end }}
             {{- $valid = and $valid (ne $keyId "") (ne $applicationId "") (eq (dig "applicationId" "" $at) $applicationId) }}
             {{- $_ := set $passwords $key (dict
-                  "keyId" $keyId "value" $value "age" $age "until" $until
+                  "keyId" $keyId "value" $value "age" $age "left" $left "until" $until
                   "valid" $valid
                   "usable" (and $valid (ne $value ""))
                   "healthy" (and $valid (eq (include "healthy" $r.resource | trim) "true"))
+                  "checked" (has "Update" $r.resource.spec.managementPolicies)
                   "rotation" (splitList "-" $key | last | atoi)) }}
             {{- end }}
             {{- end }}
@@ -249,20 +277,20 @@ spec:
                   (eq (toString (getResourceCondition "Ready" $push).Status) "True")
                   (hasPrefix $version (dig "status" "syncedResourceVersion" "" $push)) }}
 
-            {{- $before := dig "status" "credential" dict $app }}
             {{- $deliveries := dict }}
             {{- range dig "deliveries" list $before }}{{ $_ := set $deliveries .name . }}{{ end }}
             {{- if and $took (ne (dig $asked "keyId" "" $deliveries) $askedId) }}
-            {{- $_ := set $deliveries $asked (dict "name" $asked "keyId" $askedId "at" $push.status.refreshTime) }}
+            {{- $taken := dict "name" $asked "keyId" $askedId "at" $push.status.refreshTime }}
+            {{- with dig (printf "sign-in-%s.%s" $asked $askedId) "resource" "data" "clientSecret" "" $observed }}
+            {{- $_ := set $taken "fingerprint" (sha256sum . | trunc 16) }}
+            {{- end }}
+            {{- $_ := set $deliveries $asked $taken }}
             {{- end }}
             {{- $current := "" }}
             {{- range keys $deliveries | sortAlpha }}{{ $current = . }}{{ end }}
 
             {{- /* Never go back before this one: 1Password has it or was asked to take it. */}}
-            {{- $oldest := list $current $asked (dig "pending" "" $before) | sortAlpha | last }}
-            {{- /* Is all of that lost? Then only one made for the rotation in the file will do:
-                   an older one may be the leaked one. */}}
-            {{- $lowestRotation := ternary $rotation 0 (eq $oldest "") }}
+            {{- $oldest := list $current $asked $newestCopy (dig "pending" "" $before) | sortAlpha | last }}
             {{- $currentRotation := $rotation }}
             {{- with $current }}{{ $currentRotation = splitList "-" . | last | atoi }}{{ end }}
 
@@ -273,15 +301,28 @@ spec:
             {{- $good := and (dig "valid" false $has) (eq (dig "keyId" "" $has) (dig $current "keyId" "" $deliveries)) }}
 
             {{- /* The one to use: the newest that has waited long enough. Waiting is only
-                   for when 1Password has a good one. */}}
+                   for when 1Password has a good one, and is cut short when that one is
+                   about to expire: apps need up to an hour to read the new one.
+                   One that 1Password does not know yet must be of the rotation in the
+                   file, because an older one may have leaked. And the provider has to
+                   look once more whether Entra still has it. */}}
             {{- $active := "" }}
             {{- $waiting := false }}
+            {{- $check := list }}
+            {{- $hurry := lt (dig "left" 0 $has | int64) 10800 }}
             {{- range $key := keys $passwords | sortAlpha | reverse }}
             {{- $p := get $passwords $key }}
-            {{- if and $p.usable (ge $key $oldest) (ge (int64 $p.rotation) (int64 $lowestRotation)) (eq $active "") }}
+            {{- if and $p.usable (ge $key $oldest) (eq $active "") }}
             {{- $known := or (and (eq $key $asked) (eq $p.keyId $askedId)) (eq $p.keyId (dig $key "keyId" "" $deliveries)) }}
-            {{- $needed := ternary $waitForced $wait (gt $p.rotation $currentRotation) }}
-            {{- if or $known (and $p.healthy (or (not $good) (ge (int64 $p.age) (int64 $needed)))) }}{{ $active = $key }}{{ else if $p.healthy }}{{ $waiting = true }}{{ end }}
+            {{- $needed := ternary $waitForced $wait (or $hurry (gt $p.rotation $currentRotation)) }}
+            {{- if $known }}
+            {{- $active = $key }}
+            {{- else if and $p.healthy (ge (int64 $p.rotation) $rotation) }}
+            {{- $waiting = true }}
+            {{- if or (not $good) (ge (int64 $p.age) (int64 $needed)) }}
+            {{- if $p.checked }}{{ $active = $key }}{{ else }}{{ $check = append $check $key }}{{ end }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- end }}
 
@@ -297,10 +338,7 @@ spec:
             {{- if and (ne $active "") (ne $clientId "") }}
             {{- $p := get $passwords $active }}
             {{- $secretName = printf "%s%s.%s" $signIn $active $p.keyId }}
-            {{- /* A copy never changes: a value that arrives before its key ID must not get
-                   into the copy for the old one. */}}
-            {{- $new := dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
-            {{- $signInData = dig (printf "sign-in-%s.%s" $active $p.keyId) "resource" "data" $new $observed }}
+            {{- $signInData = dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
             {{- end }}
             {{- $delivered := and $took (eq $secretName $askedSecret) }}
             {{- $pending := "" }}
@@ -310,11 +348,11 @@ spec:
 
             {{- /* 1Password must have a good one, or one must be on its way. */}}
             {{- $first := get $passwords $wanted | default dict }}
-            {{- $lost := or (and (ne $pending "") (eq $secretName ""))
+            {{- $lost := or (and (ne $pending "") (not $signInData))
                   (and (eq $current "") (dig "healthy" false $first) (not (dig "usable" false $first))) }}
             {{- $stuck := and (eq $active "") (not $waiting) (or $lost (and (ne $current "") (not $good))) }}
-            {{- if and $stuck (not $problem) }}
-            {{- $problem = "1Password may not have a client secret that works, and there is none to give it. Raise credential.rotation by one" }}
+            {{- if and $stuck (not $gone) }}
+            {{- $problems = append $problems "1Password may not have a client secret that works, and there is none to give it. Raise credential.rotation by one" }}
             {{- end }}
 
             {{- /* Keep the wanted one and everything else, until a newer one that works
@@ -353,13 +391,13 @@ spec:
             ---
             apiVersion: {{ $app.apiVersion | toJson }}
             kind: {{ $app.kind | toJson }}
-            {{- if $problem }}
+            {{- if or $problems (not $good) }}
             metadata:
               annotations:
                 gotemplating.fn.crossplane.io/ready: "False"
             {{- end }}
             status:
-              problem: {{ $problem | toJson }}
+              problem: {{ join ". " $problems | toJson }}
               clientId: {{ $clientId | toJson }}
               servicePrincipalId: {{ dig "status" "atProvider" "objectId" "" $principal | toJson }}
               credential:
@@ -531,7 +569,7 @@ spec:
                 {{- $ready := or (lt $key $current) $works | ternary "True" "False" }}
                 {{- include "annotations" (dict "name" (printf "password-%s" $key) "ready" $ready "observed" $observed) | nindent 4 }}
             spec:
-              managementPolicies: ["Observe", "Create", "Update", "Delete"]
+              managementPolicies: {{ or (has $key $check) (dig $key "checked" false $passwords) | ternary (list "Observe" "Create" "Update" "Delete") (list "Observe" "Create" "Delete") | toJson }}
               providerConfigRef:
                 kind: ProviderConfig
                 name: apps

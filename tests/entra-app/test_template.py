@@ -105,6 +105,7 @@ class World:
         self.seen = []  # (when it was replaced, key ID) of earlier values
         self.entra_up = self.onepassword_up = self.value_arrives = True
         self.external_secrets_up = self.provider_up = True
+        self.makes_again = True  # a client secret that somebody deleted in Entra
         self.broken = set()  # what the provider gets an error for
         self.status = {}
         self.ready = {}
@@ -162,8 +163,12 @@ class World:
             kind = obj["kind"]
             if kind in ("Secret", "PushSecret"):
                 continue
-            if obj.get("status", {}).get("atProvider"):
-                # It looks again now and then, and says so when that fails.
+            at = obj.get("status", {}).get("atProvider")
+            if at and kind == "Password" and self.entra_up and self.makes_again and at["keyId"] not in self.entra:
+                obj["status"], at = {}, None
+                details.clear()
+            if at:
+                # It looks again now and then, and after a change. It says so when that fails.
                 up = "True" if self.entra_up and name not in self.broken else "False"
                 obj["status"]["conditions"] = [condition("True"), condition(up, "Synced", obj)]
                 continue
@@ -295,6 +300,8 @@ class TemplateTest(unittest.TestCase):
         ))
         self.assertIsNone(w.step())
         self.assertIsNone(w.step())
+        self.assertEqual(w.ready[""], fnv1.READY_FALSE)  # 1Password has nothing yet
+        self.assertIsNone(w.step())
         application = w.kinds("Application")["application"]["spec"]
         self.assertEqual(application["forProvider"]["owners"], [OWNER])
         self.assertEqual(application["forProvider"]["optionalClaims"], {"idToken": [{"name": "auth_time"}]})
@@ -422,7 +429,7 @@ class TemplateTest(unittest.TestCase):
     def test_text_cannot_add_objects(self):
         plain = self.world(app(roles=[{"value": "A", "displayName": "a", "description": "a"}],
                                access=[{"name": "a", "groupId": GROUP, "role": "A"}]))
-        plain.step(), plain.step()
+        plain.step(), plain.step(), plain.step()
         for bad in ('x"\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: evil\n', "{{ fail }}", "x: y #", "'"):
             w = self.world(app(
                 displayName=bad, homepage=bad, redirectURIs=[bad],
@@ -430,6 +437,7 @@ class TemplateTest(unittest.TestCase):
                 access=[{"name": "a", "groupId": GROUP, "role": "A"}],
                 credential={"item": bad, "clientIdField": bad, "clientSecretField": bad, "rotation": 0},
             ))
+            self.assertIsNone(w.step())
             self.assertIsNone(w.step())
             self.assertIsNone(w.step())
             count = lambda world: sorted(o["kind"] for o, _ in world.observed.values())
@@ -569,7 +577,7 @@ class TemplateTest(unittest.TestCase):
         w.check = lambda: None
         w.run(100 * DAY, every=12 * HOUR)
         w.entra_up = True
-        w.run(10 * MINUTE, every=5 * MINUTE)
+        w.run(10 * MINUTE, every=MINUTE)
         self.assertGreater(w.entra[w.item]["until"], w.now)
 
     def test_secret_removed_by_hand(self):
@@ -582,7 +590,7 @@ class TemplateTest(unittest.TestCase):
         w.item = None
         obj["status"] = {}
         details.clear()
-        w.run(10 * MINUTE, every=5 * MINUTE)
+        w.run(10 * MINUTE, every=MINUTE)
         self.assertIn(w.item, w.entra)
 
     def test_pushes_only_when_something_changed(self):
@@ -712,16 +720,20 @@ class TemplateTest(unittest.TestCase):
         w.run(HOUR)
         self.assertIsNone(w.item)
         w.broken.clear()
-        w.run(10 * MINUTE, every=5 * MINUTE)
+        w.run(10 * MINUTE, every=MINUTE)
         self.assertIn(w.item, w.entra)
 
-    def made_again(self):
+    def made_again(self, copy):
         """An app whose client secret was deleted in Entra. The provider has just made a new one."""
         w = self.world()
+        w.onepassword_up = copy != "not in 1Password yet"
         w.run(DAY)
+        w.makes_again = False
+        if copy == "lost":
+            w.observed.pop(next(iter(w.kinds("Secret"))))
         (name,) = w.kinds("Password")
-        w.entra.pop(w.item)
-        w.item = None
+        w.entra.clear()
+        w.item, w.onepassword_up = None, True
         new = str(uuid.uuid4())
         w.entra[new] = {"from": w.now, "until": w.now + 60 * DAY}
         identity = {"id": str(uuid.uuid4()), "keyId": new, "startDate": stamp(w.now)}
@@ -734,25 +746,128 @@ class TemplateTest(unittest.TestCase):
         self.assertAllReady(w)
         w.run(40 * DAY, every=6 * HOUR)
 
-    def test_new_key_id_arrives_before_the_new_value(self):
-        """Key ID and value are in two objects, so they do not reach the template together."""
-        w, new, at, identity, details = self.made_again()
+    def new_key_id_arrives_before_the_new_value(self, copy):
+        """Key ID and value are in two objects, so they may not reach the template together."""
+        w, new, at, identity, details = self.made_again(copy)
         at |= identity
+        w.onepassword_up = copy != "not in 1Password yet"
         w.run(10 * MINUTE, every=MINUTE)
         self.assertIsNone(w.item)  # the old value under the new key ID would be wrong
         self.assertNotIn(new, w.push()["spec"]["selector"]["secret"]["name"])
         details["attribute.value"] = f"value of {new}".encode()
+        w.onepassword_up = True
+        self.assertUsesTheNewOne(w, new)
+
+    def test_new_key_id_arrives_before_the_new_value(self):
+        self.new_key_id_arrives_before_the_new_value(copy="there")
+
+    def test_new_key_id_arrives_before_the_new_value_and_the_copy_is_lost(self):
+        self.new_key_id_arrives_before_the_new_value(copy="lost")
+
+    def test_new_key_id_arrives_before_the_new_value_and_1password_is_down(self):
+        self.new_key_id_arrives_before_the_new_value(copy="not in 1Password yet")
+
+    def new_value_arrives_before_the_new_key_id(self, copy):
+        w, new, at, identity, details = self.made_again(copy)
+        before = [(o["immutable"], o["data"]) for o in w.kinds("Secret").values()]
+        self.assertEqual([fixed for fixed, _ in before], [True] * len(before))
+        details["attribute.value"] = f"value of {new}".encode()
+        w.run(10 * MINUTE, every=MINUTE)
+        self.assertEqual([(o["immutable"], o["data"]) for o in w.kinds("Secret").values()], before)
+        at |= identity
         self.assertUsesTheNewOne(w, new)
 
     def test_new_value_arrives_before_the_new_key_id(self):
-        w, new, at, identity, details = self.made_again()
-        (copy,) = w.kinds("Secret").values()
-        self.assertIs(copy["immutable"], True)
-        details["attribute.value"] = f"value of {new}".encode()
-        w.run(10 * MINUTE, every=MINUTE)
-        self.assertEqual([o["data"] for o in w.kinds("Secret").values()], [copy["data"]])
-        at |= identity
-        self.assertUsesTheNewOne(w, new)
+        self.new_value_arrives_before_the_new_key_id(copy="there")
+
+    def test_new_value_arrives_before_the_new_key_id_and_the_copy_is_lost(self):
+        self.new_value_arrives_before_the_new_key_id(copy="lost")
+
+    def test_new_secret_deleted_while_the_provider_is_down(self):
+        """What the provider said before it stopped is no reason to use the new one."""
+        for rotation in (0, 1):
+            with self.subTest(rotation=rotation):
+                w = self.world()
+                w.run(DAY)
+                first = w.item
+                if rotation:
+                    w.composite["spec"]["credential"]["rotation"] = 1
+                else:
+                    w.now = next_period(w.now)
+                w.run(5 * MINUTE, every=MINUTE)
+                (new,) = w.entra.keys() - {first}
+                w.provider_up = False
+                w.entra.pop(new)
+                w.run(20 * DAY, every=HOUR)
+                self.assertEqual(w.item, first)
+                w.provider_up = True
+                w.run(2 * HOUR, every=5 * MINUTE)
+                self.assertNotIn(w.item, (first, new))
+                self.assertAllReady(w)
+
+    def test_renewal_just_before_the_old_one_expires(self):
+        """Entra was away for weeks. Apps still need their time to read the new one."""
+        w = self.world()
+        w.run(DAY)
+        first = w.item
+        w.entra_up = False
+        w.run(w.entra[first]["until"] - DAY - w.now, every=6 * HOUR)
+        w.run(w.entra[first]["until"] - 90 * MINUTE - w.now, every=5 * MINUTE)
+        self.assertEqual(w.item, first)
+        w.entra_up = True
+        w.run(3 * HOUR, every=5 * MINUTE)
+        self.assertNotEqual(w.item, first)
+
+    def test_bookkeeping_lost_after_a_normal_renewal(self):
+        """Both have the same rotation. What is left is the copy of the newer one."""
+        w = self.world()
+        w.run(DAY)
+        first = w.item
+        w.now = next_period(w.now)
+        w.until(lambda: w.item != first)
+        new = w.item
+        w.run(HOUR)
+        w.composite.pop("status")
+        w.observed.pop(next(iter(w.kinds("PushSecret"))))
+        w.observed[max(w.kinds("Password"))][1].clear()
+        w.run(DAY, every=5 * MINUTE)
+        self.assertEqual(w.item, new)
+        self.assertEqual([key for _, key in w.seen], [first])
+
+    def test_old_status_restored_after_a_leak(self):
+        """From a backup, for example. The PushSecret and the new value are gone too."""
+        w = self.world()
+        w.run(DAY)
+        leaked, status = w.item, w.composite["status"]
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.until(lambda: w.item != leaked, every=MINUTE)
+        new = w.item
+        w.composite["status"] = status
+        w.observed.pop(next(iter(w.kinds("PushSecret"))))
+        w.observed[max(w.kinds("Password"))][1].clear()
+        w.run(DAY, every=5 * MINUTE)
+        self.assertEqual(w.item, new)
+        self.assertEqual([key for _, key in w.seen], [leaked])
+
+    def test_replacement_lost_while_1password_still_has_to_take_it(self):
+        """The PushSecret asks for something that nobody can make again. Only a person can help."""
+        w = self.world()
+        w.run(DAY)
+        leaked = w.item
+        w.onepassword_up = False
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(HOUR, every=5 * MINUTE)
+        w.observed.pop(next(iter(w.kinds("Secret"))))
+        w.observed[max(w.kinds("Password"))][1].clear()
+        w.onepassword_up = True
+        w.run(HOUR, every=5 * MINUTE)
+        self.assertEqual(w.item, leaked)
+        self.assertIn("Raise credential.rotation", w.status["problem"])
+        self.assertNotEqual(w.ready[""], fnv1.READY_TRUE)
+        w.composite["spec"]["credential"]["rotation"] = 2
+        w.run(3 * HOUR, every=5 * MINUTE)
+        self.assertNotIn(leaked, w.entra)
+        self.assertAllReady(w)
 
     def test_leaked_secret_does_not_come_back_when_everything_is_lost(self):
         """The status, the PushSecret and the value are gone. Only the file says that one leaked."""
@@ -887,6 +1002,28 @@ class TemplateTest(unittest.TestCase):
                 w.broken.clear()
                 w.run(HOUR)
                 self.assertNotIn("restore", w.status["problem"])
+
+    def test_deleted_app_without_its_id(self):
+        """Its client secrets count for nothing then, but a new one would not help."""
+        w = self.world()
+        w.run(DAY)
+        id_ = w.application()["status"]["atProvider"].pop("id")
+        w.run(HOUR)
+        self.assertIn("restore both", w.status["problem"])
+        self.assertNotIn("credential.rotation", w.status["problem"])
+        w.application()["status"]["atProvider"]["id"] = id_
+        w.run(HOUR)
+        self.assertEqual(w.status["problem"], "")
+        self.assertAllReady(w)
+
+    def test_one_problem_does_not_hide_another(self):
+        w = self.world()
+        w.run(DAY)
+        w.settings = SETTINGS | {"external-names.groups": "/groups/other"}
+        w.broken.add("application")
+        w.run(HOUR)
+        self.assertIn("restore both", w.status["problem"])
+        self.assertIn("access entry friends", w.status["problem"])
 
     def test_app_not_made_yet_is_not_called_deleted(self):
         w = self.world()

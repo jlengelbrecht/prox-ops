@@ -182,8 +182,9 @@ requests are skipped by design.
      # PushSecret is admitted
    ```
 
-   Then what happens after creation. The provider records the Entra ID, resolves
-   the reference, and leaves an empty `initProvider` behind. Crossplane may still
+   Then what happens after creation. The ID is recorded (here as the provider; for an
+   `EntraApp` the template does it, tested further down), the provider resolves the
+   reference and leaves an empty `initProvider` behind. Crossplane may still
    change the object afterwards, but nobody can put in an ID by hand. The name in
    a reference can change; it only ever leads to another app managed here.
 

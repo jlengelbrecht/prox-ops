@@ -21,3 +21,6 @@ spec:
       namespace: flux-system
     - name: provider-azuread
       namespace: flux-system
+    # The quota that keeps pods out of identity-apps must exist before the function.
+    - name: identity-tenants
+      namespace: flux-system

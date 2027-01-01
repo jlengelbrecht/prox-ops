@@ -226,5 +226,8 @@ spec:
                             type: string
                           keyId:
                             type: string
+                          fingerprint:
+                            description: The start of a hash of the value, to tell an old value from a new one. It does not give the value away.
+                            type: string
                           at:
                             type: string
