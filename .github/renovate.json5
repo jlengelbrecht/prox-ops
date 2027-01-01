@@ -896,6 +896,25 @@
       ],
     },
     {
+      description: 'SearXNG rolling builds (YYYY.MM.DD plus commit)',
+      matchDatasources: [
+        'docker',
+      ],
+      // Matches: 2026.12.29-66aa12c6f, 2025.12.17-896863802
+      // Excludes: latest
+      // SearXNG has no releases, only a build per commit. The default versioning takes the
+      // commit for a variant that must stay the same, so it never found an update.
+      // The year is the patch number on purpose: every update is then a patch and can
+      // auto-merge, also in January. Weekly, because upstream builds several times a day.
+      versioning: 'regex:^(?<patch>\\d{4})\\.(?<build>\\d{1,2})\\.(?<revision>\\d{1,2})-[a-f0-9]+$',
+      schedule: [
+        '* * * * 1',
+      ],
+      matchPackageNames: [
+        'searxng/searxng',
+      ],
+    },
+    {
       description: 'GlycemicGPT semver releases (v-prefixed or bare)',
       matchDatasources: [
         'docker',
