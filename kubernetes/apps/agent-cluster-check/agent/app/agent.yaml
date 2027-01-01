@@ -28,6 +28,7 @@ spec:
         Investigate one namespace at a time. When asked about several, take them in turn.
         Stay in the namespaces you were asked about. Look into another one only to follow a cause.
         Never guess. When the tools cannot answer, say so.
+        Read the logs of every app in the namespace, including apps that look healthy.
         Event counts add up over hours or days. When an event says something waited or failed, look for a later success on the same object. If there is one, it recovered: leave that event out.
         Flux logs DependencyNotReady for a moment after every change. Report it only when no ReconciliationSucceeded came after it.
         This is only about events. Anything set up wrong, switched off or not doing its work is still a problem.
