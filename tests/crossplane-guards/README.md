@@ -25,21 +25,22 @@ is a placeholder.
 | V3 | `crossplane-azuread-v3-namespaces` | Invitations and groups in `identity-people`, applications, app roles, principals, passwords, role assignments and permission grants in `identity-apps`, access policies in `identity-ca` |
 | V4 | `crossplane-azuread-v4-invitations` | Guest only; no `message.additionalRecipients`; `forProvider`/`initProvider` immutable |
 | V5 | `crossplane-azuread-v5-providerconfig` | Identity namespaces only; `source: OIDCTokenFile` naming this namespace's own assertion file; `tenantID`/`clientID` matching `identity-guard-params`; no spec field outside an allowlist (so no `msiEndpoint`, `environment`, `secretRef`, `env`, `fs`); metadata-only updates are not re-checked |
-| V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; sends people back to `homelab0.org` only; no sign-in without a client secret; no `password` block, no gallery template |
+| V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; sends people back to `homelab0.org` only; no sign-in without a client secret; no `password` block, no gallery template; no field outside an allowlist |
 | V7 | `crossplane-azuread-v7-conditional-access` | Observe-only unless `identity-ca` is labelled `identity.homelab0.org/ca-write=enabled`; then break-glass exclusion, report-only on create, review annotation to enforce |
 | V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; a composed app object is only changed by Crossplane, which may record the ID from its status as external name, and nobody else can mark one as composed; Observe-only list |
-| V9 | `crossplane-azuread-v9-principals` | No `useExisting`; names an `Application` by reference, not a client ID; assignment required; the provider is the only owner |
-| V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `external-names.groups`, only to a `Principal` in `identity-apps`, by reference |
+| V9 | `crossplane-azuread-v9-principals` | No `useExisting`; names an `Application` by reference, not a client ID; assignment required; the provider is the only owner; no field outside an allowlist (so no `loginUrl`) |
+| V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `access-groups`, only to a `Principal` in `identity-apps`, by reference |
 | V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only on Microsoft Graph (`graph-principal-id`), only for a `Principal` in `identity-apps`, by reference |
 | V12 | `crossplane-azuread-v12-passwords` | An end date, 90 days after creation at most, that never changes; only for an `Application` in `identity-apps`, by reference; names the Secret for its value |
-| V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret, to the 1Password item that has the name of its `EntraApp`; never deletes a field |
+| V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret, through one named store, to the 1Password item that has the name of its `EntraApp`; never deletes a field; no spec field outside an allowlist |
 | V14 | `crossplane-azuread-v14-composed-deletes` | An app object with a controller owner or the label `crossplane.io/composite` is only deleted by Crossplane, the garbage collector or the namespace controller |
 | V15 | `crossplane-azuread-v15-app-status` | Only the provider writes the status of an app object |
 | V16 | `crossplane-azuread-v16-identity-namespaces` | `identity-people`, `identity-apps` and `identity-ca` can't be deleted |
 | V17 | `crossplane-azuread-v17-app-roles` | A role is for people only, and only for an `Application` in `identity-apps`, by reference |
-| V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
+| V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
+| V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io` |
 
-V5 to V11 read `identity-system/identity-guard-params` and deny everything
+V5 to V11 and V18 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
 
 ## Fixture to policy map
@@ -66,6 +67,7 @@ while it is missing.
 | `grp-access-02` | denied | V2 |
 | `v3-wrong-namespace` | denied | V3 |
 | `v8-unlisted-external-name` | denied | V8 |
+| `v8-access-group` | denied | V8 |
 | `v8-unlisted-create-name` | denied | V8 |
 | `grp-access-03` | denied | V8 |
 | `v8-admin-group-writable` | denied | V8 |
@@ -128,6 +130,12 @@ requests are skipped by design.
      create-names.invitations: guest-01,guest-02,guest-03
      create-names.roleassignments: plain-assignment-01
      observe-only-external-names: /groups/placeholder-admin-group-01
+     access-groups: /groups/placeholder-group-01,/groups/placeholder-access-group-01
+     app-names: >-
+       fixture-app, fixture-app-roles, v18-wrong-namespace,
+       v18.dotted-name, v18-a-name-that-is-longer-than-forty-chars, v18-resource-refs,
+       v18-other-template, v18-pinned-template, v18-template-interval,
+       v18-paused, v18-other-item, v18-longer-item
      breakglass-group-id: placeholder-breakglass-group
      graph-principal-id: placeholder-graph-principal
      owner-principal-id: placeholder-owner-principal
@@ -179,7 +187,7 @@ requests are skipped by design.
    kubectl apply --server-side --dry-run=server $as_crossplane -f "$work/composed-denied.yaml"  # all denied
    kubectl apply --server-side --dry-run=server -f "$work/composed.yaml"
      # every managed resource denied by V8, or by V2 where it has Delete; only the
-     # PushSecret is admitted
+     # PushSecret and the Secret are admitted
    ```
 
    Then what happens after creation. The ID is recorded (here as the provider; for an
@@ -246,6 +254,17 @@ requests are skipped by design.
    try $role composed-role $as_crossplane -p "$(external placeholder-id-04)"                     # denied by V8
    try $role composed-role -p "$(external placeholder-id-03)"                                    # denied by V8: not Crossplane
    try $role composed-role --subresource=status -p '{"status":{"atProvider":{"id":"placeholder-id-04"}}}'   # denied by V15
+
+   # V19: what the provider writes here has no label that another program acts on.
+   secret() { kubectl create secret generic placeholder -n identity-apps --from-literal=attribute.value=x --dry-run=client -o yaml |
+     kubectl label --local -f - "$1" -o yaml | kubectl apply --server-side --dry-run=server $as_provider -f -; }
+   secret crossplane.io/placeholder=label                                                        # admitted
+   secret grafana_dashboard=1                                                                    # denied by V19
+   kubectl create configmap placeholder -n identity-apps --dry-run=server $as_crossplane          # denied by V19
+   kubectl create configmap placeholder -n crossplane-system --dry-run=server $as_crossplane      # admitted: outside identity-apps
+   kubectl create clusterrole placeholder --verb=get --resource=pods --dry-run=server $as_crossplane   # admitted: V19 is not about objects without a namespace
+   event='{"apiVersion":"v1","kind":"Event","metadata":{"name":"placeholder","namespace":"identity-apps"},"involvedObject":{"kind":"EntraApp","name":"placeholder","namespace":"identity-apps"}}'
+   echo "$event" | kubectl create --dry-run=server $as_crossplane -f -                    # admitted: Crossplane reports what it does
 
    # Only the provider writes status.
    try $principal composed-principal --subresource=status -p '{"status":{"atProvider":{"objectId":"placeholder-id-99"}}}'                # V15

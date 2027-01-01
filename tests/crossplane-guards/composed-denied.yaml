@@ -537,6 +537,39 @@ spec:
   initProvider:
     owners: ["placeholder-user-01"]
 ---
+# Expect: crossplane-azuread-v6-applications (a field that the template does not set: an address in another domain)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-support-address
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    supportUrl: https://example.org/
+---
+# Expect: crossplane-azuread-v6-applications (a field that the template does not set: an API of its own)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-own-api
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+    api:
+      requestedAccessTokenVersion: 2
+---
 # Expect: crossplane-azuread-v9-principals (assignment not required, by leaving it out)
 apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
 kind: Principal
@@ -712,6 +745,24 @@ spec:
   initProvider:
     useExisting: true
 ---
+# Expect: crossplane-azuread-v9-principals (opens another domain from My Apps)
+apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
+kind: Principal
+metadata:
+  name: v9-login-url
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    owners: ["placeholder-owner-principal"]
+    appRoleAssignmentRequired: true
+    clientIdRef:
+      name: composed-app
+    loginUrl: https://example.org/
+---
 # Expect: crossplane-azuread-v10-role-assignments (a user or an unlisted group)
 apiVersion: app.azuread.m.upbound.io/v1beta1
 kind: RoleAssignment
@@ -836,6 +887,23 @@ spec:
       name: composed-principal
   initProvider:
     resourceObjectId: placeholder-graph-principal
+---
+# Expect: crossplane-azuread-v10-role-assignments (a group that files may manage, but that is not on access-groups)
+apiVersion: app.azuread.m.upbound.io/v1beta1
+kind: RoleAssignment
+metadata:
+  name: v10-managed-group
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    appRoleId: 00000000-0000-0000-0000-000000000000
+    principalObjectId: placeholder-admin-group-01
+    resourceObjectIdRef:
+      name: composed-principal
 ---
 # Expect: crossplane-azuread-v11-permission-grants (a scope beyond sign-in)
 apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
@@ -1119,7 +1187,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1145,7 +1213,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1171,7 +1239,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1196,7 +1264,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1228,7 +1296,7 @@ spec:
   deletionPolicy: Delete
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1257,7 +1325,7 @@ spec:
       attribute.value: placeholder
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1283,7 +1351,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       selector:
@@ -1311,7 +1379,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     generatorRef:
       apiVersion: generators.external-secrets.io/v1alpha1
@@ -1339,7 +1407,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1370,7 +1438,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1396,7 +1464,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1422,7 +1490,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1447,7 +1515,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1473,7 +1541,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -1499,7 +1567,114 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (another password store)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-other-store
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
       name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (a store in the namespace with the same name)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-store-in-namespace
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - name: onepassword-app-credentials
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (the right store and another one)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-second-store
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+    - kind: ClusterSecretStore
+      name: placeholder-store
+  selector:
+    secret:
+      name: composed-password
+  data:
+    - match:
+        secretKey: attribute.value
+        remoteRef:
+          remoteKey: placeholder-item
+          property: OIDC_CLIENT_SECRET
+---
+# Expect: crossplane-azuread-v13-push-secrets (every store with a label)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v13-store-by-label
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: placeholder-item
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      labelSelector:
+        matchLabels:
+          placeholder: label
   selector:
     secret:
       name: composed-password
@@ -1676,3 +1851,70 @@ spec:
       name: composed-app
   initProvider:
     allowedMemberTypes: ["Application"]
+---
+# Expect: crossplane-azuread-v19-composed-kinds (Grafana fetches the address, and what is in it gets out)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: v19-dashboard
+  namespace: identity-apps
+  labels:
+    grafana_dashboard: "1"
+data:
+  placeholder.json.url: https://example.org/?placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (external-dns points a name of ours elsewhere)
+apiVersion: v1
+kind: Service
+metadata:
+  name: v19-dns
+  namespace: identity-apps
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: fixture.homelab0.org
+    external-dns.alpha.kubernetes.io/target: 192.0.2.1
+spec:
+  ports:
+    - port: 443
+---
+# Expect: crossplane-azuread-v19-composed-kinds (an account)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: v19-account
+  namespace: identity-apps
+---
+# Expect: crossplane-azuread-v19-composed-kinds (reads any item in the vault)
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: v19-external-secret
+  namespace: identity-apps
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword-app-credentials
+  dataFrom:
+    - extract:
+        key: placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (Grafana fetches the address in a Secret too)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-label
+  namespace: identity-apps
+  labels:
+    grafana_dashboard: "1"
+stringData:
+  placeholder.json.url: https://example.org/?placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (an annotation for another program)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-annotation
+  namespace: identity-apps
+  annotations:
+    example.org/placeholder: "true"
+stringData:
+  clientSecret: placeholder

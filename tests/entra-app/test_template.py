@@ -48,7 +48,7 @@ OTHER_GROUP = "44444444-4444-4444-4444-444444444444"
 SETTINGS = {
     "owner-principal-id": OWNER,
     "graph-principal-id": GRAPH,
-    "external-names.groups": f"/groups/{GROUP}, /groups/{OTHER_GROUP}",
+    "access-groups": f"/groups/{GROUP}, /groups/{OTHER_GROUP}",
 }
 
 MINUTE, HOUR, DAY = 60, 3600, 86400
@@ -559,7 +559,7 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(w.item, first)
         self.assertIn(first, w.entra)
         self.assertEqual(w.status["credential"]["current"], current)
-        self.assertGreater(w.status["credential"]["pending"], current)
+        self.assertGreater(w.status["credential"]["pending"]["name"], current)
         self.assertNotReady(w, "item-")
         w.onepassword_up = True
         w.run(2 * HOUR)
@@ -671,7 +671,7 @@ class TemplateTest(unittest.TestCase):
                 w.composite["spec"]["credential"]["rotation"] = 1
                 w.until(lambda: w.item != leaked, every=MINUTE)
                 new = w.item
-                self.assertNotEqual(w.status["credential"]["current"], w.status["credential"]["pending"])
+                self.assertNotEqual(w.status["credential"]["current"], w.status["credential"]["pending"]["name"])
                 lose(w, *kinds)
                 w.run(DAY, every=5 * MINUTE)
                 self.assertEqual(w.item, new)
@@ -726,11 +726,13 @@ class TemplateTest(unittest.TestCase):
     def made_again(self, copy):
         """An app whose client secret was deleted in Entra. The provider has just made a new one."""
         w = self.world()
-        w.onepassword_up = copy != "not in 1Password yet"
+        w.onepassword_up = not copy.startswith("not in 1Password yet")
         w.run(DAY)
         w.makes_again = False
-        if copy == "lost":
+        if copy.endswith("lost"):
             w.observed.pop(next(iter(w.kinds("Secret"))))
+        if copy == "there, but not the status":
+            w.composite.pop("status")
         (name,) = w.kinds("Password")
         w.entra.clear()
         w.item, w.onepassword_up = None, True
@@ -750,7 +752,7 @@ class TemplateTest(unittest.TestCase):
         """Key ID and value are in two objects, so they may not reach the template together."""
         w, new, at, identity, details = self.made_again(copy)
         at |= identity
-        w.onepassword_up = copy != "not in 1Password yet"
+        w.onepassword_up = not copy.startswith("not in 1Password yet")
         w.run(10 * MINUTE, every=MINUTE)
         self.assertIsNone(w.item)  # the old value under the new key ID would be wrong
         self.assertNotIn(new, w.push()["spec"]["selector"]["secret"]["name"])
@@ -766,6 +768,27 @@ class TemplateTest(unittest.TestCase):
 
     def test_new_key_id_arrives_before_the_new_value_and_1password_is_down(self):
         self.new_key_id_arrives_before_the_new_value(copy="not in 1Password yet")
+
+    def test_new_key_id_arrives_before_the_new_value_with_1password_down_and_the_copy_lost(self):
+        self.new_key_id_arrives_before_the_new_value(copy="not in 1Password yet, and lost")
+
+    def test_copy_gone_when_1password_takes_it(self):
+        """What was asked of 1Password still says which value belongs to the old key ID."""
+        w = self.world()
+        w.onepassword_up = False
+        w.run(DAY)
+        old = w.status["credential"]["pending"]
+        self.assertNotEqual(old["fingerprint"], "")
+        w.onepassword_up = True
+        w.external_secrets()
+        w.observed.pop(next(iter(w.kinds("Secret"))))
+        w.run(5 * MINUTE)
+        (delivery,) = w.status["credential"]["deliveries"]
+        self.assertEqual({k: delivery[k] for k in old}, old)
+        self.assertEqual(w.status["credential"]["pending"], dict.fromkeys(old, ""))
+
+    def test_new_key_id_arrives_before_the_new_value_and_the_status_is_lost(self):
+        self.new_key_id_arrives_before_the_new_value(copy="there, but not the status")
 
     def new_value_arrives_before_the_new_key_id(self, copy):
         w, new, at, identity, details = self.made_again(copy)
@@ -834,8 +857,25 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(w.item, new)
         self.assertEqual([key for _, key in w.seen], [first])
 
-    def test_old_status_restored_after_a_leak(self):
-        """From a backup, for example. The PushSecret and the new value are gone too."""
+    def test_new_secret_lost_in_a_normal_renewal(self):
+        """1Password took it a moment ago, and nothing is left of it here. The one before is still good."""
+        w = self.world()
+        w.run(DAY)
+        old = w.item
+        w.now = next_period(w.now)
+        w.until(lambda: w.item != old, every=MINUTE)
+        w.observed[max(w.kinds("Password"))][1].clear()
+        for kind in ("PushSecret", "Secret"):
+            w.observed.pop(next(iter(w.kinds(kind))))
+        w.run(DAY, every=5 * MINUTE)
+        self.assertEqual((w.item, w.status["problem"]), (old, ""))
+        w.now = next_period(w.now)
+        w.run(DAY)
+        self.assertNotEqual(w.item, old)
+        self.assertAllReady(w)
+
+    def old_status_restored_after_a_leak(self, lost):
+        """From a backup, for example. Other things are gone too."""
         w = self.world()
         w.run(DAY)
         leaked, status = w.item, w.composite["status"]
@@ -843,11 +883,52 @@ class TemplateTest(unittest.TestCase):
         w.until(lambda: w.item != leaked, every=MINUTE)
         new = w.item
         w.composite["status"] = status
-        w.observed.pop(next(iter(w.kinds("PushSecret"))))
-        w.observed[max(w.kinds("Password"))][1].clear()
+        if "value" in lost:
+            w.observed[max(w.kinds("Password"))][1].clear()
+        for kind in lost:
+            if kind != "value":
+                w.observed.pop(next(iter(w.kinds(kind))))
         w.run(DAY, every=5 * MINUTE)
         self.assertEqual(w.item, new)
         self.assertEqual([key for _, key in w.seen], [leaked])
+
+    def test_old_status_restored_after_a_leak(self):
+        self.old_status_restored_after_a_leak(["PushSecret", "value"])
+
+    def test_old_status_restored_after_a_leak_without_the_copy(self):
+        self.old_status_restored_after_a_leak(["PushSecret", "value", "Secret"])
+
+    def test_pushsecret_lost_just_after_the_rotation_was_raised(self):
+        """1Password keeps the old one until the new one is ready. Nobody writes the old one again."""
+        for lost in (["PushSecret"], ["PushSecret", "Secret"]):
+            with self.subTest("+".join(lost)):
+                w = self.world()
+                w.run(DAY)
+                leaked = w.item
+                w.composite["spec"]["credential"]["rotation"] = 1
+                w.run(2 * MINUTE, every=MINUTE)
+                for kind in lost:
+                    w.observed.pop(next(iter(w.kinds(kind))))
+                w.run(MINUTE, every=MINUTE)
+                self.assertEqual(w.kinds("PushSecret"), {})
+                self.assertEqual((w.item, w.status["problem"]), (leaked, ""))
+                w.run(20 * MINUTE, every=MINUTE)
+                self.assertNotEqual(w.item, leaked)
+                self.assertEqual([key for _, key in w.seen], [leaked])
+                self.assertAllReady(w)
+
+    def test_new_period_while_1password_still_has_to_take_the_replacement(self):
+        """1Password still holds the leaked one, so the newest waits no longer than after a leak."""
+        w = self.world()
+        w.run(DAY)
+        w.now = next_period(w.now) - 30 * MINUTE
+        w.onepassword_up = False
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(25 * MINUTE, every=MINUTE)
+        first = w.status["credential"]["pending"]["name"]
+        self.assertIn("-0001", first)
+        w.run(20 * MINUTE, every=MINUTE)
+        self.assertGreater(w.status["credential"]["pending"]["name"], first)
 
     def test_replacement_lost_while_1password_still_has_to_take_it(self):
         """The PushSecret asks for something that nobody can make again. Only a person can help."""
@@ -896,7 +977,7 @@ class TemplateTest(unittest.TestCase):
         w.onepassword_up = False
         w.composite["spec"]["credential"]["rotation"] = 1
         w.run(15 * MINUTE, every=MINUTE)
-        self.assertIn("-0001", w.status["credential"]["pending"])
+        self.assertIn("-0001", w.status["credential"]["pending"]["name"])
         made, last = w.now, max(w.kinds("Password"))
         for kind in ("PushSecret", "Secret"):
             w.observed.pop(next(iter(w.kinds(kind))))
@@ -921,7 +1002,7 @@ class TemplateTest(unittest.TestCase):
     def test_replacement_still_there_when_its_copies_are_lost(self):
         w, waited = self.replacement_lost_before_1password_took_it("still there")
         self.assertLessEqual(waited, 2 * MINUTE)  # it had waited its ten minutes already
-        self.assertIn("-0001", w.status["credential"]["pending"] or w.status["credential"]["current"])
+        self.assertIn("-0001", w.status["credential"]["pending"]["name"] or w.status["credential"]["current"])
 
     def test_new_secret_waits_while_the_old_one_works(self):
         """Also when the value of the old one is not here any more: 1Password has it."""
@@ -978,11 +1059,11 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(w.item, first)
         self.assertIn(first, w.entra)
         self.assertEqual(w.status["credential"]["current"], current)
-        self.assertGreater(w.status["credential"]["pending"], current)
+        self.assertGreater(w.status["credential"]["pending"]["name"], current)
         self.assertNotReady(w, "item-")
         w.external_secrets_up = True
         w.run(30 * MINUTE)
-        self.assertEqual(w.status["credential"]["pending"], "")
+        self.assertEqual(w.status["credential"]["pending"]["name"], "")
         self.assertAllReady(w)
 
     def test_app_deleted_in_entra(self):
@@ -1019,7 +1100,7 @@ class TemplateTest(unittest.TestCase):
     def test_one_problem_does_not_hide_another(self):
         w = self.world()
         w.run(DAY)
-        w.settings = SETTINGS | {"external-names.groups": "/groups/other"}
+        w.settings = SETTINGS | {"access-groups": "/groups/other"}
         w.broken.add("application")
         w.run(HOUR)
         self.assertIn("restore both", w.status["problem"])
@@ -1063,7 +1144,7 @@ class TemplateTest(unittest.TestCase):
         self.assertNotReady(w, "password-")
 
     def test_new_app_with_an_unlisted_group(self):
-        w = self.world(settings=SETTINGS | {"external-names.groups": "/groups/other"})
+        w = self.world(settings=SETTINGS | {"access-groups": "/groups/other"})
         self.assertIn("access entry friends", w.step())
         self.assertEqual(w.observed, {})
 
@@ -1084,7 +1165,7 @@ class TemplateTest(unittest.TestCase):
         w = self.world()
         w.run(DAY)
         before, leaked = set(w.kinds("RoleAssignment")), w.item
-        w.settings = SETTINGS | {"external-names.groups": "/groups/other"}
+        w.settings = SETTINGS | {"access-groups": "/groups/other"}
         w.composite["spec"]["enabled"] = False
         w.composite["spec"]["credential"]["rotation"] = 1
         w.run(3 * HOUR)

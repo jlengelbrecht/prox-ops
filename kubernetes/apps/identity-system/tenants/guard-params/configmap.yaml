@@ -2,21 +2,28 @@
 # V8's other external-names.*, create-names.* and observe-only-external-names
 # keys arrive here with the first import, one key per managed resource. Until then
 # V8 denies every managed resource, except new app objects that Crossplane
-# itself composes, and a Group on the list below. That is intended: nothing is
-# imported yet.
+# itself composes. That is intended: nothing is imported yet.
 #
 # Settings for apps (EntraApp):
 #   owner-principal-id     object ID of the service principal the provider signs
 #                          in as in identity-apps, without a path in front
-#   external-names.groups  the groups that may get access to an app, each as
-#                          /groups/<object ID>, separated by commas
 #   graph-principal-id     object ID of Microsoft Graph's service principal in
 #                          this tenant, without a path in front
+#   access-groups          the groups that may get access to an app, each as
+#                          /groups/<object ID>, separated by commas. Do not put
+#                          them under external-names.groups for this: V8 would then
+#                          let a file change who is in the group.
+#   app-names              the EntraApps that may be made, separated by commas. A new
+#                          one takes over the client ID and client secret in the
+#                          1Password item with its name, so add a name only when that
+#                          app is ready to move. Removing a name changes nothing for
+#                          an EntraApp that exists, but keep it: after a rebuild it is
+#                          made again.
 #
-# The values come from the 1Password item identity-guard-params. They are not
+# The IDs come from the 1Password item identity-guard-params. They are not
 # credentials, but this repository is public and does not need to say them.
 #
-# Prune is disabled: removing this ConfigMap closes V5 to V11 - safe, but it
+# Prune is disabled: removing this ConfigMap closes V5 to V11 and V18 - safe, but it
 # stops every identity write cluster-wide, the provider's own included, until it
 # comes back. An object that is being deleted then hangs on its finalizer.
 apiVersion: v1
@@ -34,4 +41,5 @@ data:
   breakglass-group-id: "${IDENTITY_BREAKGLASS_GROUP_ID}"
   owner-principal-id: "${IDENTITY_OWNER_PRINCIPAL_ID}"
   graph-principal-id: "${IDENTITY_GRAPH_PRINCIPAL_ID}"
-  external-names.groups: "${IDENTITY_APP_GROUPS}"
+  access-groups: "${IDENTITY_APP_GROUPS}"
+  app-names: ""

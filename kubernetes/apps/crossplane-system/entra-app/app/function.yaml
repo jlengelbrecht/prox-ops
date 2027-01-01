@@ -8,8 +8,12 @@
 #
 # What holds it back: no network (./networkpolicy.yaml), no API token
 # (./deploymentruntimeconfig.yaml), no pods in identity-apps, where Crossplane puts what
-# it prints (../../../identity-system/tenants/app/resourcequotas.yaml), and V13, which
-# only lets an app write to its own 1Password item.
+# it prints (../../../identity-system/tenants/app/resourcequotas.yaml), V19, which only
+# lets it make the kinds of an EntraApp, so nothing that another program sends out or
+# acts on, and V13, which only lets an app write to its own 1Password item.
+# What is left: in the apps that exist it could replace the client ID and secret, take
+# access away, and give a listed group another role or app. And an app's name shows on
+# its sign-in page, which is a narrow way out.
 apiVersion: pkg.crossplane.io/v1
 kind: Function
 metadata:

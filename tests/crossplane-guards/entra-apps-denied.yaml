@@ -146,6 +146,20 @@ spec:
   credential:
     item: V18 longer item other
 ---
+# Expect: crossplane-azuread-v18-entra-apps (an app that nobody put on the list, so it
+# may still use a client secret made by hand)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-not-listed
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: v18-not-listed
+---
 # Expect: the definition (not plain text on one line)
 apiVersion: identity.homelab0.org/v1alpha1
 kind: EntraApp

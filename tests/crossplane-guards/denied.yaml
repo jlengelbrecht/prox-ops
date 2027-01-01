@@ -291,6 +291,25 @@ spec:
     name: people
   forProvider: {}
 ---
+# Expect: crossplane-azuread-v8-external-names (a group that may get access to apps; a
+# file may not change who is in it)
+apiVersion: groups.azuread.m.upbound.io/v1beta1
+kind: Group
+metadata:
+  name: v8-access-group
+  namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-access-group-01
+spec:
+  managementPolicies: ["Observe", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    displayName: Fixture access group
+    members: ["placeholder-user-01"]
+    owners: ["placeholder-user-01"]
+---
 # Expect: crossplane-azuread-v8-external-names (new object, name not allowlisted)
 apiVersion: groups.azuread.m.upbound.io/v1beta1
 kind: Group

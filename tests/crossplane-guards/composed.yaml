@@ -134,7 +134,7 @@ metadata:
 spec:
   secretStoreRefs:
     - kind: ClusterSecretStore
-      name: placeholder-store
+      name: onepassword-app-credentials
   selector:
     secret:
       name: composed-password
@@ -144,3 +144,18 @@ spec:
         remoteRef:
           remoteKey: Placeholder Item
           property: OIDC_CLIENT_SECRET
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: composed-sign-in
+  namespace: identity-apps
+  labels:
+    crossplane.io/composite: placeholder-item
+  annotations:
+    crossplane.io/composition-resource-name: placeholder
+type: Opaque
+immutable: true
+stringData:
+  clientId: placeholder
+  clientSecret: placeholder

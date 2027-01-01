@@ -109,18 +109,12 @@ spec:
       message: "web.homepageUrl and web.logoutUrl may only be https addresses in homelab0.org."
     - expression: >-
         variables.observeOnly ||
-        (!has(object.spec.forProvider.singlePageApplication) &&
-        !has(object.spec.forProvider.publicClient) &&
-        (!has(object.spec.forProvider.fallbackPublicClientEnabled) ||
-        !object.spec.forProvider.fallbackPublicClientEnabled) &&
         variables.web.all(w, !has(w.implicitGrant) ||
         ((!has(w.implicitGrant.accessTokenIssuanceEnabled) ||
         !w.implicitGrant.accessTokenIssuanceEnabled) &&
         (!has(w.implicitGrant.idTokenIssuanceEnabled) ||
-        !w.implicitGrant.idTokenIssuanceEnabled))))
-      message: >-
-        Only a web app with a client secret: no singlePageApplication, publicClient,
-        fallbackPublicClientEnabled or implicitGrant.
+        !w.implicitGrant.idTokenIssuanceEnabled)))
+      message: "web.implicitGrant must be off: no tokens in the address bar."
     - expression: >-
         variables.observeOnly ||
         (variables.ownerId != '' && has(object.spec.forProvider.owners) &&
@@ -129,6 +123,17 @@ spec:
       message: >-
         owners must name exactly the provider's own service principal, listed as
         owner-principal-id in identity-system/identity-guard-params.
+    # A list of what is allowed, so a field that a later provider version adds is denied
+    # until it is reviewed here. It holds what ../../entra-app/app/composition.yaml sets,
+    # and leaves out every way to sign in without a client secret: singlePageApplication,
+    # publicClient and fallbackPublicClientEnabled.
+    - expression: >-
+        variables.observeOnly || object.spec.forProvider.all(k, k in
+        ['displayName', 'optionalClaims', 'owners', 'preventDuplicateNames',
+        'requiredResourceAccess', 'signInAudience', 'web'])
+      message: >-
+        Only displayName, optionalClaims, owners, preventDuplicateNames,
+        requiredResourceAccess, signInAudience and web may be set on an Application.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -153,6 +158,8 @@ spec:
 # - appRoleAssignmentRequired must be true. Without it every account in the
 #   tenant can sign in, guests included, and V10 protects nothing.
 # - The owner rule is the one from V6: an owner here can assign people.
+# - Nothing else may be set. loginUrl, for one, is where My Apps sends people, and it
+#   could be any site.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -217,6 +224,12 @@ spec:
       message: >-
         owners must name exactly the provider's own service principal, listed as
         owner-principal-id in identity-system/identity-guard-params.
+    - expression: >-
+        variables.observeOnly || object.spec.forProvider.all(k, k in
+        ['accountEnabled', 'appRoleAssignmentRequired', 'clientId', 'clientIdRef', 'owners'])
+      message: >-
+        Only accountEnabled, appRoleAssignmentRequired, clientIdRef and owners may be set
+        on a Principal.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -237,10 +250,11 @@ spec:
 # - The target is a Principal in identity-apps. Microsoft Graph cannot be one,
 #   because it is never on the V8 list and V9 blocks the other ways in. So this
 #   kind cannot hand out directory permissions.
-# - The one who gets access must be on external-names.groups. Admission cannot
-#   ask Entra what an object ID is; a list of groups keeps users and service
-#   principals out. The list holds external names (/groups/<object ID>), while
-#   principalObjectId is the bare object ID. The provider's own references for
+# - The one who gets access must be on access-groups. Admission cannot ask Entra what
+#   an object ID is; a list of groups keeps users and service principals out. It is not
+#   V8's external-names.groups: that one lets a file manage a group, its members
+#   included. The list holds /groups/<object ID>, while principalObjectId is the bare
+#   object ID. The provider's own references for
 #   this field can only name a service principal, so they are refused.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -267,8 +281,8 @@ spec:
   variables:
     - name: groups
       expression: >-
-        has(params.data) && 'external-names.groups' in params.data
-        ? params.data['external-names.groups'].split(',').map(s, s.trim()).filter(s, s != '')
+        has(params.data) && 'access-groups' in params.data
+        ? params.data['access-groups'].split(',').map(s, s.trim()).filter(s, s != '')
         : []
     - name: resourceId
       expression: >-
@@ -295,7 +309,7 @@ spec:
         !has(object.spec.forProvider.principalObjectIdSelector)
       message: >-
         principalObjectId must be the object ID of a group listed as
-        /groups/<object ID> under external-names.groups in
+        /groups/<object ID> under access-groups in
         identity-system/identity-guard-params.
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -490,6 +504,8 @@ spec:
 # - deletionPolicy Delete would remove the field when the PushSecret goes.
 # - A template or generator could put anything in the field, so the value must
 #   come from one named Secret in this namespace.
+# - Any other field is denied until it is reviewed here, so a new version of External
+#   Secrets cannot bring another way to choose what is written, or where.
 # There is no provider exception: External Secrets only writes finalizers and
 # status, which leave spec unchanged.
 apiVersion: admissionregistration.k8s.io/v1
@@ -532,6 +548,18 @@ spec:
       message: >-
         Every data entry must name its secretKey and a property that ends in
         client ID or client secret.
+    - expression: >-
+        object.spec.all(k, k in ['data', 'deletionPolicy', 'refreshInterval',
+        'secretStoreRefs', 'selector', 'updatePolicy'])
+      message: >-
+        Only data, deletionPolicy, refreshInterval, secretStoreRefs, selector and
+        updatePolicy may be set.
+    - expression: >-
+        object.spec.secretStoreRefs.size() == 1 &&
+        object.spec.secretStoreRefs.all(r, r.all(k, k in ['kind', 'name']) &&
+        has(r.kind) && r.kind == 'ClusterSecretStore' &&
+        has(r.name) && r.name == 'onepassword-app-credentials')
+      message: "secretStoreRefs must name the ClusterSecretStore onepassword-app-credentials, nothing else."
     - expression: "object.spec.data.all(d, !has(d.metadata))"
       message: "data[].metadata is not allowed."
     - expression: >-

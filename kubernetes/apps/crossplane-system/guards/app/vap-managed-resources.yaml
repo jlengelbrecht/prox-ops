@@ -276,7 +276,7 @@ spec:
     # change, or a change to the external-name annotation, is denied like any
     # other update. If the params ConfigMap is missing, the binding denies
     # before any condition is evaluated, also for the provider, so nothing can
-    # finish deleting. Restore the ConfigMap: V5 to V11 all read it, so deleting
+    # finish deleting. Restore the ConfigMap: V5 to V11 and V18 all read it, so deleting
     # this one binding does not help.
     - name: not-a-metadata-only-update-while-deleting
       expression: >-

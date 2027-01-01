@@ -5,6 +5,10 @@
 #   A plain name without dots keeps the names of the parts of two apps apart.
 # - It is named after its 1Password item, so a file cannot replace the client secret of
 #   another app by naming that app's item. V13 has the details.
+# - Its name must be on app-names in identity-system/identity-guard-params. Most apps
+#   still have a client secret that somebody made by hand, and no EntraApp that holds
+#   the name. Without the list, a new file with such a name would replace that secret
+#   and sign people in through its own app registration.
 # - Deleting it deletes the app's access and client secrets in Entra, and the
 #   recorded IDs with them. Flux does that by itself when a file is moved or
 #   dropped by mistake. So it takes two steps: first the annotation
@@ -26,6 +30,9 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
   matchConstraints:
     resourceRules:
       - apiGroups: ["identity.homelab0.org"]
@@ -35,6 +42,11 @@ spec:
   variables:
     - name: crossplane
       expression: "request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane'"
+    - name: appNames
+      expression: >-
+        has(params.data) && 'app-names' in params.data
+        ? params.data['app-names'].split(',').map(s, s.trim()).filter(s, s != '')
+        : []
   validations:
     - expression: "request.namespace == 'identity-apps'"
       message: "An EntraApp belongs in identity-apps."
@@ -43,6 +55,11 @@ spec:
         (object.metadata.name.size() <= 40 &&
         object.metadata.name.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'))
       message: "The name may have 40 characters at most: lowercase letters, digits and hyphens."
+    - expression: "request.operation != 'CREATE' || object.metadata.name in variables.appNames"
+      message: >-
+        This name is not on app-names in identity-system/identity-guard-params. A new
+        EntraApp takes over the client ID and client secret in the 1Password item with
+        its name, so that list says which ones may.
     # Neither the name nor the item can change later.
     - expression: >-
         request.operation != 'CREATE' ||
@@ -94,4 +111,82 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: crossplane-azuread-v18-entra-apps
+  validationActions: ["Deny"]
+  paramRef:
+    name: identity-guard-params
+    namespace: identity-system
+    parameterNotFoundAction: Deny
+---
+# V19: what may be written in identity-apps with Crossplane's rights. Crossplane creates
+# whatever the template function prints, and the function can ask it for every Secret in
+# the cluster (../../entra-app/app/function.yaml). Other programs act on objects in any
+# namespace: Grafana fetches the address in a ConfigMap or Secret with the label
+# grafana_dashboard, and external-dns publishes the names on a Service. Either one would
+# let a bad version of the function out, although it has no network itself.
+# - Only the kinds the template uses, plus Crossplane's own events. A new kind in the
+#   template has to be added here.
+# - A Secret carries no label or annotation but Crossplane's own, so nothing else acts on
+#   it. This goes for the provider too, which makes the Secret with a new client secret.
+# Deleting is left alone: V14 and V18 are about that.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v19-composed-kinds
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: identity-apps
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        operations: ["CREATE", "UPDATE", "CONNECT"]
+        # A namespaceSelector does not keep out objects without a namespace, and
+        # Crossplane needs to write those: its own definitions and template versions.
+        scope: Namespaced
+  matchConditions:
+    - name: crossplane-or-the-provider
+      expression: >-
+        request.userInfo.username in
+        ['system:serviceaccount:crossplane-system:crossplane',
+        'system:serviceaccount:crossplane-system:provider-azuread']
+  variables:
+    - name: crossplane
+      expression: "request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane'"
+    - name: kind
+      expression: "request.resource.group + '/' + request.resource.resource"
+  validations:
+    - expression: >-
+        !variables.crossplane ||
+        variables.kind in ['identity.homelab0.org/entraapps',
+        'applications.azuread.m.upbound.io/applications',
+        'applications.azuread.m.upbound.io/approles',
+        'applications.azuread.m.upbound.io/passwords',
+        'serviceprincipals.azuread.m.upbound.io/principals',
+        'serviceprincipaldelegated.azuread.m.upbound.io/permissiongrants',
+        'app.azuread.m.upbound.io/roleassignments',
+        'external-secrets.io/pushsecrets',
+        '/secrets', '/events', 'events.k8s.io/events']
+      message: "Crossplane only writes the parts of an EntraApp in identity-apps."
+    - expression: >-
+        variables.kind != '/secrets' ||
+        [has(object.metadata.labels) ? object.metadata.labels : {},
+        has(object.metadata.annotations) ? object.metadata.annotations : {}].all(m,
+        m.all(k, k.startsWith('crossplane.io/')))
+      message: >-
+        A Secret that Crossplane or the provider writes here may only have labels and
+        annotations of crossplane.io. Other programs act on theirs.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v19-composed-kinds
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v19-composed-kinds
   validationActions: ["Deny"]

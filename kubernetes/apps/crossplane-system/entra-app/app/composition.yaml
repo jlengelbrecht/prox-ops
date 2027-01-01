@@ -7,8 +7,8 @@
 #   purpose. If something is missing that should be there, use fail: then nothing
 #   is changed.
 # - Print every value with toJson. A value with a line break could otherwise add a
-#   whole object of its own. Crossplane puts every object in identity-apps, but there
-#   it may write more than an app needs: any Secret, for one.
+#   whole object of its own. Crossplane puts every object in identity-apps, and V19
+#   keeps it to the kinds used here.
 # - Client secrets are passed on as they come in, in base64, and only into data:.
 #   An error message quotes the line around a mistake.
 #
@@ -30,7 +30,8 @@
 # If a renewal fails, the current secret keeps working for 60 more days and the next
 # period tries again with a new one. After a leak, raise credential.rotation: the
 # steps are the same, with 10 minutes in step 2 and 2 hours in step 3, which is
-# two rounds of the hourly refresh that brings secrets to the apps.
+# two rounds of the hourly refresh that brings secrets to the apps. Step 2 also takes 10
+# minutes when the one in use expires within 3 hours.
 # Entra's servers do not all know a change at once. In a test (2026-12-31) a deleted
 # secret was still accepted now and then for 7 minutes. So do not make step 2 shorter
 # than 10 minutes, and expect a leaked secret to work a little longer after step 4.
@@ -42,7 +43,7 @@
 #   goes to 1Password. Each client secret gets its own, so the PushSecret's spec
 #   changes with every renewal, and its status shows which version 1Password took.
 # - status.credential.deliveries says what 1Password took and when, and pending what it
-#   was asked to take. That is the memory of this template: nothing older is used
+#   has yet to take. That is the memory of this template: nothing older is used
 #   again, also when the PushSecret or a value gets lost. After a leak, the older one
 #   may be the leaked one.
 # - A name is not enough to know a client secret by. If somebody deletes one in Entra,
@@ -59,9 +60,12 @@
 # When in doubt everything stays as it is, and the EntraApp is not ready. Where a person
 # has to act, status.problem says so.
 #
-# Three limits:
+# Four limits:
 # - Nobody looks whether 1Password still has the right value. If somebody changes or
 #   deletes it there, raise credential.rotation by one.
+# - If somebody deletes a brand-new client secret in Entra while the provider or 1Password
+#   is down, it can still go to 1Password once. It is replaced when both are back, or
+#   status.problem asks for a new rotation.
 # - A group that gets another role loses the old one first, so it has no access for
 #   some seconds. The other way around a group could keep a role it should lose.
 # - The Entra IDs are only known in the cluster. After a rebuild without a backup of these
@@ -153,10 +157,10 @@ spec:
                    goes on: switching it off or replacing a leaked secret cannot wait. */}}
             {{- $problems := list }}
             {{- $groups := list }}
-            {{- range splitList "," (get $settings "external-names.groups") }}{{ $groups = append $groups (trim .) }}{{ end }}
+            {{- range splitList "," (get $settings "access-groups") }}{{ $groups = append $groups (trim .) }}{{ end }}
             {{- range $spec.access }}
             {{- if not (has (printf "/groups/%s" .groupId) $groups) }}
-            {{- $problems = append $problems (printf "access entry %s: its group is not listed in external-names.groups in identity-system/identity-guard-params" .name) }}
+            {{- $problems = append $problems (printf "access entry %s: its group is not listed in access-groups in identity-system/identity-guard-params" .name) }}
             {{- end }}
             {{- end }}
             {{- if and $problems (not $observed) }}{{ fail (first $problems) }}{{ end }}
@@ -200,10 +204,11 @@ spec:
             {{- end }}
 
             {{- /* Which value belongs to which key ID, as far as we know: from what 1Password
-                   took, and from the sign-in Secrets. */}}
+                   took or has yet to take, and from the sign-in Secrets. */}}
             {{- $before := dig "status" "credential" dict $app }}
             {{- $pairs := list }}
-            {{- range dig "deliveries" list $before }}
+            {{- $waitsFor := dig "pending" dict $before }}
+            {{- range append (dig "deliveries" list $before) $waitsFor }}
             {{- if get . "fingerprint" }}{{ $pairs = append $pairs . }}{{ end }}
             {{- end }}
             {{- $newestCopy := "" }}
@@ -281,16 +286,16 @@ spec:
             {{- range dig "deliveries" list $before }}{{ $_ := set $deliveries .name . }}{{ end }}
             {{- if and $took (ne (dig $asked "keyId" "" $deliveries) $askedId) }}
             {{- $taken := dict "name" $asked "keyId" $askedId "at" $push.status.refreshTime }}
-            {{- with dig (printf "sign-in-%s.%s" $asked $askedId) "resource" "data" "clientSecret" "" $observed }}
-            {{- $_ := set $taken "fingerprint" (sha256sum . | trunc 16) }}
+            {{- range $pairs }}
+            {{- if and (eq .name $asked) (eq .keyId $askedId) }}{{ $_ := set $taken "fingerprint" .fingerprint }}{{ end }}
             {{- end }}
             {{- $_ := set $deliveries $asked $taken }}
             {{- end }}
             {{- $current := "" }}
             {{- range keys $deliveries | sortAlpha }}{{ $current = . }}{{ end }}
 
-            {{- /* Never go back before this one: 1Password has it or was asked to take it. */}}
-            {{- $oldest := list $current $asked $newestCopy (dig "pending" "" $before) | sortAlpha | last }}
+            {{- /* Never go back before this one: 1Password has it or is asked to take it. */}}
+            {{- $oldest := list $current $asked $newestCopy | sortAlpha | last }}
             {{- $currentRotation := $rotation }}
             {{- with $current }}{{ $currentRotation = splitList "-" . | last | atoi }}{{ end }}
 
@@ -303,9 +308,10 @@ spec:
             {{- /* The one to use: the newest that has waited long enough. Waiting is only
                    for when 1Password has a good one, and is cut short when that one is
                    about to expire: apps need up to an hour to read the new one.
-                   One that 1Password does not know yet must be of the rotation in the
-                   file, because an older one may have leaked. And the provider has to
-                   look once more whether Entra still has it. */}}
+                   Anything else than what the PushSecret asks for now must be of the
+                   rotation in the file, because an older one may have leaked. And
+                   the provider has to look once more whether Entra still has it. What the
+                   status says about it is no proof: that can come from a backup. */}}
             {{- $active := "" }}
             {{- $waiting := false }}
             {{- $check := list }}
@@ -313,11 +319,12 @@ spec:
             {{- range $key := keys $passwords | sortAlpha | reverse }}
             {{- $p := get $passwords $key }}
             {{- if and $p.usable (ge $key $oldest) (eq $active "") }}
-            {{- $known := or (and (eq $key $asked) (eq $p.keyId $askedId)) (eq $p.keyId (dig $key "keyId" "" $deliveries)) }}
+            {{- $same := and (eq $key $asked) (eq $p.keyId $askedId) }}
+            {{- $allowed := ge (int64 $p.rotation) $rotation }}
             {{- $needed := ternary $waitForced $wait (or $hurry (gt $p.rotation $currentRotation)) }}
-            {{- if $known }}
+            {{- if $same }}
             {{- $active = $key }}
-            {{- else if and $p.healthy (ge (int64 $p.rotation) $rotation) }}
+            {{- else if and $p.healthy $allowed }}
             {{- $waiting = true }}
             {{- if or (not $good) (ge (int64 $p.age) (int64 $needed)) }}
             {{- if $p.checked }}{{ $active = $key }}{{ else }}{{ $check = append $check $key }}{{ end }}
@@ -332,7 +339,7 @@ spec:
             {{- if eq $secretName "" }}
             {{- $last := get $passwords $oldest | default dict }}
             {{- $copy := printf "%s.%s" $oldest (dig "keyId" "" $last) }}
-            {{- if and (dig "valid" false $last) (hasKey $observed (printf "sign-in-%s" $copy)) }}{{ $secretName = printf "%s%s" $signIn $copy }}{{ end }}
+            {{- if and (dig "valid" false $last) (ge (dig "rotation" 0 $last | int64) $rotation) (hasKey $observed (printf "sign-in-%s" $copy)) }}{{ $secretName = printf "%s%s" $signIn $copy }}{{ end }}
             {{- end }}
             {{- $signInData := dig (printf "sign-in-%s" (trimPrefix $signIn $secretName)) "resource" "data" dict $observed }}
             {{- if and (ne $active "") (ne $clientId "") }}
@@ -341,14 +348,20 @@ spec:
             {{- $signInData = dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
             {{- end }}
             {{- $delivered := and $took (eq $secretName $askedSecret) }}
-            {{- $pending := "" }}
-            {{- if not $delivered }}
-            {{- $pending = trimPrefix $signIn $secretName | splitList "." | first | default (dig "pending" "" $before) }}
+            {{- $pending := dict "name" "" "keyId" "" "fingerprint" "" }}
+            {{- if and (not $delivered) (eq $secretName "") }}
+            {{- $pending = merge (dict) $waitsFor $pending }}
+            {{- else if not $delivered }}
+            {{- $parts := trimPrefix $signIn $secretName | splitList "." }}
+            {{- $pending = dict "name" (first $parts) "keyId" (last $parts) "fingerprint" "" }}
+            {{- range $pairs }}
+            {{- if and (eq .name $pending.name) (eq .keyId $pending.keyId) }}{{ $_ := set $pending "fingerprint" .fingerprint }}{{ end }}
+            {{- end }}
             {{- end }}
 
             {{- /* 1Password must have a good one, or one must be on its way. */}}
             {{- $first := get $passwords $wanted | default dict }}
-            {{- $lost := or (and (ne $pending "") (not $signInData))
+            {{- $lost := or (and (ne $pending.name "") (not $signInData))
                   (and (eq $current "") (dig "healthy" false $first) (not (dig "usable" false $first))) }}
             {{- $stuck := and (eq $active "") (not $waiting) (or $lost (and (ne $current "") (not $good))) }}
             {{- if and $stuck (not $gone) }}

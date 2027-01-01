@@ -6,6 +6,9 @@
 #
 # This first version only makes new apps, and only web apps with a client secret.
 #
+# A new app takes two changes: its name on app-names in
+# ../../../identity-system/tenants/guard-params/configmap.yaml, then the file (V18).
+#
 # What is left out on purpose, so a file cannot ask for it: API permissions beyond
 # sign-in, accounts from other tenants, sign-in for everyone in the tenant, other
 # owners, a secret lifetime, and addresses outside our own domain. The guards in
@@ -215,7 +218,15 @@ spec:
                       type: string
                     pending:
                       description: The client secret that 1Password has yet to take. Empty most of the time.
-                      type: string
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        keyId:
+                          type: string
+                        fingerprint:
+                          description: As in deliveries.
+                          type: string
                     deliveries:
                       description: What 1Password took and when. The template needs this to never go back to an older one.
                       type: array
