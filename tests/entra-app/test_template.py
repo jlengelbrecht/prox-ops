@@ -334,6 +334,24 @@ class TemplateTest(unittest.TestCase):
             push["secretStoreRefs"], [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}]
         )
 
+    def test_provider_has_rights_to_every_active_kind(self):
+        """Without the rights to one of them, the provider stops two minutes after every start."""
+        folder = APP.parents[1] / "provider-azuread/app"
+        active = yaml.safe_load((folder / "managedresourceactivationpolicy.yaml").read_text())["spec"]["activate"]
+        allowed = {
+            f"{resource}.{group}"
+            for role in yaml.safe_load_all((folder / "rbac.yaml").read_text())
+            if role["kind"] == "ClusterRole"
+            for rule in role["rules"]
+            if {"get", "list", "watch", "update", "patch"} <= set(rule["verbs"])
+            for group in rule["apiGroups"]
+            for resource in rule["resources"]
+        }
+        self.assertIn("approles.applications.azuread.m.upbound.io", active)
+        for kind in active:
+            name, group = kind.split(".", 1)
+            self.assertLessEqual({kind, f"{name}/status.{group}"}, allowed)
+
     def test_only_passwords_and_access_may_be_deleted(self):
         w = self.world(app(roles=[{"value": "A", "displayName": "A", "description": "A"}],
                            access=[{"name": "a", "groupId": GROUP, "role": "A"}]))

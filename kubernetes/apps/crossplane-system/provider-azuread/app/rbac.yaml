@@ -5,7 +5,8 @@
 #
 # What the provider gets, and where:
 #   cluster-wide  the nine activated managed resource kinds (no create, no
-#                 delete), their status and finalizers; the provider-config
+#                 delete; AppRole in a ClusterRole of its own at the end), their
+#                 status and finalizers; the provider-config
 #                 and usage kinds; read on CRDs (SafeStart gates controllers on
 #                 them); create/patch on Events (recorded in the MR namespace).
 #   this namespace leader-election Leases (the provider uses a Lease lock, not ConfigMaps).
@@ -18,6 +19,10 @@
 #
 # A provider upgrade that adds or renames a kind must be checked against this
 # file; nothing regenerates it.
+#
+# Never take away the rights to a kind that was activated once. Crossplane does not
+# switch a kind off again, and without the rights to it the whole provider stops two
+# minutes after every start ("timed out waiting for cache to be synced").
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -32,7 +37,7 @@ rules:
     resources: ["groups", "groups/status"]
     verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["applications.azuread.m.upbound.io"]
-    resources: ["applications", "applications/status", "approles", "approles/status", "passwords", "passwords/status"]
+    resources: ["applications", "applications/status", "passwords", "passwords/status"]
     verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
     resources: ["principals", "principals/status"]
@@ -124,6 +129,38 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: provider-azuread-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: provider-azuread
+    namespace: crossplane-system
+---
+# AppRole came later than the other kinds. Its rights stand apart and are never pruned,
+# so that reverting the change that added it does not stop the provider (see above).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: provider-azuread-approles
+  labels:
+    app.kubernetes.io/name: provider-azuread
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+rules:
+  - apiGroups: ["applications.azuread.m.upbound.io"]
+    resources: ["approles", "approles/status"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: provider-azuread-approles
+  labels:
+    app.kubernetes.io/name: provider-azuread
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: provider-azuread-approles
 subjects:
   - kind: ServiceAccount
     name: provider-azuread

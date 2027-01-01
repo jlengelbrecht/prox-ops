@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - kubernetes/apps/crossplane-system/entra-app/**
+      - kubernetes/apps/crossplane-system/provider-azuread/app/**
       - tests/entra-app/**
       - .github/workflows/entra-app-tests.yaml
 

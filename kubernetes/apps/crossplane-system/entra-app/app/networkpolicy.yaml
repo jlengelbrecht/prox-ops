@@ -1,8 +1,12 @@
 ---
 # The template function sees client secrets and needs nobody: Crossplane calls it
-# on 9443 (mutual TLS), and it never opens a connection itself. The empty rule
-# under egress blocks everything, DNS included. An empty list (egress: []) would not:
-# Cilium only denies by default in a direction that has a rule.
+# on 9443 (mutual TLS), and it never opens a connection itself.
+#
+# Keep the empty rule under egress: it is what blocks everything, DNS included. Measured
+# on Cilium 1.20.6 (2026-12-31): with an empty list (egress: []) everything got out, also
+# with enableDefaultDeny set. With the empty rule nothing did.
+#
+# Prune is disabled, like for the function: it must not run without this.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -11,11 +15,16 @@ metadata:
   labels:
     app.kubernetes.io/name: function-go-templating
     app.kubernetes.io/component: networkpolicy
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   # Label set by ./deploymentruntimeconfig.yaml on the function pod template.
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: function-go-templating
+  enableDefaultDeny:
+    ingress: true
+    egress: true
   ingress:
     - fromEndpoints:
         - matchLabels:

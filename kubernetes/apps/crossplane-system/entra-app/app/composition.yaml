@@ -67,6 +67,15 @@
 # second one does not come back with the first). The rest follows by itself: access,
 # approval and, if needed, a new client secret. Tested on 2026-12-31.
 #
+# Slow now and then: when many things change at once, Crossplane can write an old status
+# back over the new one until it throttles the app (Responsive=False,
+# https://github.com/crossplane/crossplane/issues/7062). The ttl below gets the app going
+# again, so a step can take 5 minutes longer. Responsive alone is no reason for an alert.
+#
+# Undoing this with a Git revert is safe, also with apps in use (tested on 2026-12-31):
+# nothing is deleted, and apps and client secrets keep working. But nothing is renewed
+# either, while an EntraApp can still say it is ready. Put it back within 60 days.
+#
 # Prune is disabled: without the template no EntraApp is looked after.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
@@ -96,7 +105,8 @@ spec:
         source: Inline
         options: ["missingkey=error"]
         # How long an answer counts. Time alone moves the renewal forward, so the
-        # template must run again even when nothing else changes.
+        # template must run again even when nothing else changes. It also gets a
+        # throttled app going again (see "Slow now and then" above).
         ttl: 5m0s
         inline:
           template: |
