@@ -57,6 +57,7 @@ spec:
       APP_NS: kagent
       DB_HOST: kagent-db-rw
       DB_USER: kagent_dump
+      DB_REQUIRED: kagent
       DB_SECRET: kagent-db-dump
       DB_SSLMODE: require
       DB_SELECTOR_KEY: cnpg.io/cluster

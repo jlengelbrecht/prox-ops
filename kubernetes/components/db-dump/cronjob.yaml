@@ -64,6 +64,8 @@ spec:
                   value: ${DB_SSLMODE:=prefer}
                 - name: DB_NAMES
                   value: "${DB_NAMES:=}"
+                - name: DB_REQUIRED
+                  value: "${DB_REQUIRED:=}"
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
