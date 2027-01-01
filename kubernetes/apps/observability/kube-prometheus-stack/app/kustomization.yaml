@@ -5,6 +5,7 @@ resources:
   - ./helmrepository.yaml
   - ./helmrelease.yaml
   - ./grafana-externalsecret.yaml
+  - ./grafana-rbac.yaml
   - ./externalsecret-grafana-oidc.yaml
   - ./alertmanager-externalsecret.yaml
   - ./httproute.yaml

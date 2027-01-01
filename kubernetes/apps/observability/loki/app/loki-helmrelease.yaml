@@ -166,6 +166,12 @@ spec:
       analytics:
         reporting_enabled: false
 
+    # The sidecar only collects rules from the cluster, and there are none. Without
+    # it Loki's account needs no rights.
+    sidecar:
+      rules:
+        enabled: false
+
     # Monitoring
     monitoring:
       dashboards:
