@@ -221,7 +221,7 @@ GPU drivers and the NVIDIA Container Toolkit are baked into a dedicated Image Fa
 | Homepage | Dashboard for cluster services |
 | n8n | Workflow automation |
 | GlycemicGPT Discord bot | Notifications front-end |
-| Infra proxies (Proxmox, TrueNAS, offsite-backup) | Internal-only proxies for upstream gear |
+| Infra proxies (Proxmox, offsite-backup) | Internal-only proxies for upstream gear |
 
 ### CI/CD (`github-actions`)
 
@@ -246,7 +246,7 @@ prox-ops/
 │   │   ├── flux-system/     # Flux operator + instance
 │   │   ├── github-actions/  # ARC self-hosted runners
 │   │   ├── health/          # GlycemicGPT
-│   │   ├── infra-proxies/   # Internal proxies for Proxmox, TrueNAS, etc.
+│   │   ├── infra-proxies/   # Internal proxies for Proxmox, offsite backup
 │   │   ├── iot/             # Home Assistant
 │   │   ├── kube-system/     # Cilium, Multus, GPU plugins, Tetragon, ...
 │   │   ├── mcp/             # MCP servers (n8n, UniFi)
