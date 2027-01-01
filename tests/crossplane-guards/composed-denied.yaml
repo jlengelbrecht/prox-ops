@@ -570,6 +570,36 @@ spec:
     api:
       requestedAccessTokenVersion: 2
 ---
+# Expect: crossplane-azuread-v6-applications (a name that could carry data out)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-long-name
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    owners: ["placeholder-owner-principal"]
+    displayName: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+---
+# Expect: crossplane-azuread-v6-applications (characters that base64 needs)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v6-name-characters
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    owners: ["placeholder-owner-principal"]
+    displayName: "a+b/c="
+---
 # Expect: crossplane-azuread-v9-principals (assignment not required, by leaving it out)
 apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
 kind: Principal
@@ -1917,4 +1947,25 @@ metadata:
   annotations:
     example.org/placeholder: "true"
 stringData:
+  clientSecret: placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (more than a client ID and a client secret)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-other-field
+  namespace: identity-apps
+stringData:
+  clientId: 55555555-5555-5555-5555-555555555555
+  clientSecret: placeholder
+  placeholder: placeholder
+---
+# Expect: crossplane-azuread-v19-composed-kinds (something else in place of the client ID, which visitors see)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v19-secret-client-id
+  namespace: identity-apps
+stringData:
+  clientId: placeholder
   clientSecret: placeholder

@@ -25,7 +25,7 @@ is a placeholder.
 | V3 | `crossplane-azuread-v3-namespaces` | Invitations and groups in `identity-people`, applications, app roles, principals, passwords, role assignments and permission grants in `identity-apps`, access policies in `identity-ca` |
 | V4 | `crossplane-azuread-v4-invitations` | Guest only; no `message.additionalRecipients`; `forProvider`/`initProvider` immutable |
 | V5 | `crossplane-azuread-v5-providerconfig` | Identity namespaces only; `source: OIDCTokenFile` naming this namespace's own assertion file; `tenantID`/`clientID` matching `identity-guard-params`; no spec field outside an allowlist (so no `msiEndpoint`, `environment`, `secretRef`, `env`, `fs`); metadata-only updates are not re-checked |
-| V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; sends people back to `homelab0.org` only; no sign-in without a client secret; no `password` block, no gallery template; no field outside an allowlist |
+| V6 | `crossplane-azuread-v6-applications` | The provider is the only owner (`owner-principal-id`); this tenant only; asks for nothing beyond the sign-in scopes; sends people back to `homelab0.org` only; no sign-in without a client secret; no `password` block, no gallery template; a plain short name; no field outside an allowlist |
 | V7 | `crossplane-azuread-v7-conditional-access` | Observe-only unless `identity-ca` is labelled `identity.homelab0.org/ca-write=enabled`; then break-glass exclusion, report-only on create, review annotation to enforce |
 | V8 | `crossplane-azuread-v8-external-names` | External-name allowlist per kind; new objects only under allowlisted names, except app kinds that Crossplane itself composes; a composed app object is only changed by Crossplane, which may record the ID from its status as external name, and nobody else can mark one as composed; Observe-only list |
 | V9 | `crossplane-azuread-v9-principals` | No `useExisting`; names an `Application` by reference, not a client ID; assignment required; the provider is the only owner; no field outside an allowlist (so no `loginUrl`) |
@@ -38,7 +38,7 @@ is a placeholder.
 | V16 | `crossplane-azuread-v16-identity-namespaces` | `identity-people`, `identity-apps` and `identity-ca` can't be deleted |
 | V17 | `crossplane-azuread-v17-app-roles` | A role is for people only, and only for an `Application` in `identity-apps`, by reference |
 | V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
-| V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io` |
+| V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io`; one from Crossplane only holds a client ID and a client secret |
 
 V5 to V11 and V18 read `identity-system/identity-guard-params` and deny everything
 while it is missing.

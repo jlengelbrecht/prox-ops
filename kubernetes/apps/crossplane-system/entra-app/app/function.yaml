@@ -12,8 +12,10 @@
 # lets it make the kinds of an EntraApp, so nothing that another program sends out or
 # acts on, and V13, which only lets an app write to its own 1Password item.
 # What is left: in the apps that exist it could replace the client ID and secret, take
-# access away, and give a listed group another role or app. And an app's name shows on
-# its sign-in page, which is a narrow way out.
+# access away, and give a listed group another role or app. And visitors see an app's
+# name and client ID, so it could still get data out through those, piece by piece. V6
+# and V19 make that slow, not impossible. So after a bad version of this image, count
+# every Secret in the cluster as leaked, until Crossplane itself may read fewer of them.
 apiVersion: pkg.crossplane.io/v1
 kind: Function
 metadata:

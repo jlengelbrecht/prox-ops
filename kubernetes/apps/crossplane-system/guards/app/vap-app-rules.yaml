@@ -123,6 +123,14 @@ spec:
       message: >-
         owners must name exactly the provider's own service principal, listed as
         owner-principal-id in identity-system/identity-guard-params.
+    # Everyone who opens the sign-in page sees the name. The pattern is the one in
+    # ../../entra-app/app/xrd.yaml.
+    - expression: >-
+        variables.observeOnly || (has(object.spec.forProvider.displayName) &&
+        object.spec.forProvider.displayName.size() <= 80 &&
+        object.spec.forProvider.displayName.matches('^[A-Za-z0-9][A-Za-z0-9 ._()-]*$'))
+      message: >-
+        displayName may have 80 characters at most: letters, digits, spaces and . _ ( ) -
     # A list of what is allowed, so a field that a later provider version adds is denied
     # until it is reviewed here. It holds what ../../entra-app/app/composition.yaml sets,
     # and leaves out every way to sign in without a client secret: singlePageApplication,
@@ -504,8 +512,9 @@ spec:
 # - deletionPolicy Delete would remove the field when the PushSecret goes.
 # - A template or generator could put anything in the field, so the value must
 #   come from one named Secret in this namespace.
-# - Any other field is denied until it is reviewed here, so a new version of External
-#   Secrets cannot bring another way to choose what is written, or where.
+# - Any other field directly under spec is denied until it is reviewed here, so a new
+#   version of External Secrets cannot bring another way to choose what is written, or
+#   where.
 # There is no provider exception: External Secrets only writes finalizers and
 # status, which leave spec unchanged.
 apiVersion: admissionregistration.k8s.io/v1

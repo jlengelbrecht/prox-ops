@@ -127,6 +127,9 @@ spec:
 #   template has to be added here.
 # - A Secret carries no label or annotation but Crossplane's own, so nothing else acts on
 #   it. This goes for the provider too, which makes the Secret with a new client secret.
+# - A Secret from Crossplane holds a client ID and a client secret, nothing else. An app
+#   shows its client ID to every visitor, so that one has the length of a real ID: 36
+#   characters, which are 48 in base64.
 # Deleting is left alone: V14 and V18 are about that.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -180,6 +183,11 @@ spec:
       message: >-
         A Secret that Crossplane or the provider writes here may only have labels and
         annotations of crossplane.io. Other programs act on theirs.
+    - expression: >-
+        !variables.crossplane || variables.kind != '/secrets' ||
+        (has(object.data) && object.data.all(k, k in ['clientId', 'clientSecret']) &&
+        'clientId' in object.data && object.data['clientId'].size() == 48)
+      message: "A Secret from Crossplane holds clientId, a real one, and clientSecret."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
