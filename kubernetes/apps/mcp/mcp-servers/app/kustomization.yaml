@@ -5,6 +5,7 @@ resources:
   - ./externalsecret.yaml
   - ./n8n-mcp.yaml
   - ./flux-read-mcp.yaml
+  - ./mcp-searxng.yaml
   - ./redfish-mcp.yaml
   - ./unifi-mcp.yaml
   - ./networkpolicy.yaml

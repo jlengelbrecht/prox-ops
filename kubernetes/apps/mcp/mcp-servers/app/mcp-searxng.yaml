@@ -1,0 +1,108 @@
+---
+# Web search for AI agents, answered by the cluster's own SearXNG. It holds no
+# credentials and has no internet access: only SearXNG talks to search engines.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-searxng
+  namespace: mcp
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: mcp-searxng}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: mcp-searxng}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The network policy admits one DNS name. Ask for it as written, without
+      # trying the cluster's search domains first.
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: mcp-searxng}
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: mcp-searxng
+          image: docker.io/isokoliuk/mcp-searxng:2.16.0@sha256:7d7f87aee513f5a9fdd8018a5fc2e3286383a23fd613159459db1cacea940f04
+          env:
+            - {name: SEARXNG_URL, value: "http://searxng.ai.svc.cluster.local:8080"}
+            - {name: MCP_HTTP_HOST, value: "0.0.0.0"}
+            - {name: MCP_HTTP_PORT, value: "3000"}
+            # Any copy can answer any request.
+            - {name: MCP_HTTP_STATELESS, value: "true"}
+            # Counted per client address, and Open Connector is one client for all agents.
+            - {name: MCP_RATE_INIT_MAX, value: "120"}
+            # Keep answers short: agents pay for every word they read.
+            - {name: SEARXNG_MAX_RESULTS, value: "8"}
+            - {name: SEARXNG_MAX_RESULT_CHARS, value: "400"}
+          ports:
+            - {name: http, containerPort: 3000}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-searxng
+  namespace: mcp
+spec:
+  selector: {app.kubernetes.io/name: mcp-searxng}
+  ports:
+    - {name: http, port: 3000, targetPort: http}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: mcp-searxng
+  namespace: mcp
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: mcp-searxng}
+  enableDefaultDeny: {ingress: true, egress: true}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: open-connector
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns:
+              - matchName: searxng.ai.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/name: searxng
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]

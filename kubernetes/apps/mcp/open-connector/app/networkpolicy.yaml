@@ -82,6 +82,12 @@ spec:
             app.kubernetes.io/name: kagent-tools
       toPorts:
         - ports: [{port: "8084", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mcp
+            app.kubernetes.io/name: mcp-searxng
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]
     # The relay enforces POST /mcp on ingress. Use one HTTP proxy for this hop.
     - toEndpoints:
         - matchLabels:
