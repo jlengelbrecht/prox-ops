@@ -213,31 +213,6 @@ data:
             href: "{{HOMEPAGE_VAR_UNIFI_IDENTITY_URL}}"
             description: Identity Provider
 
-        - Milkyway - Guest WiFi:
-            icon: sh-unifi-guest-portal
-            href: "{{HOMEPAGE_VAR_LINK_GUESTWIFI_MILKYWAY}}"
-            description: Guest WiFi Voucher Portal
-
-        - Cosmos - Guest WiFi:
-            icon: sh-unifi-guest-portal
-            href: "{{HOMEPAGE_VAR_LINK_GUESTWIFI_COSMOS}}"
-            description: Guest WiFi Voucher Portal
-
-        - Traefik:
-            icon: traefik.png
-            href: "{{HOMEPAGE_VAR_LINK_TRAEFIK}}"
-            description: Docker Sandbox Reverse Proxy
-            widget:
-              type: traefik
-              url: "{{HOMEPAGE_VAR_LINK_TRAEFIK}}"
-              username: "{{HOMEPAGE_VAR_TRAEFIK_USERNAME}}"
-              password: "{{HOMEPAGE_VAR_TRAEFIK_PASSWORD}}"
-
-        - Certwarden:
-            icon: cert-warden.png
-            href: "{{HOMEPAGE_VAR_LINK_CERTWARDEN}}"
-            description: Certificate Management
-
         - Authentik:
             icon: authentik.png
             href: "{{HOMEPAGE_VAR_LINK_AUTHENTIK}}"
@@ -297,33 +272,6 @@ data:
               username: "{{HOMEPAGE_VAR_PROXMOX_PBS_USERNAME}}"
               password: "{{HOMEPAGE_VAR_PROXMOX_PBS_PASSWORD}}"
 
-        - Coolify:
-            icon: coolify.png
-            href: "{{HOMEPAGE_VAR_LINK_COOLIFY}}"
-            description: Application CI/CD
-
-        - TrueNAS-Heimdall:
-            icon: truenas-scale.png
-            href: "{{HOMEPAGE_VAR_LINK_TRUENAS_HEIMDALL}}"
-            description: Current Media NAS
-            widget:
-              type: truenas
-              url: "{{HOMEPAGE_VAR_LINK_TRUENAS_HEIMDALL}}"
-              key: "{{HOMEPAGE_VAR_TRUENAS_HEIMDALL_KEY}}"
-              enablePools: true
-              nasType: scale
-
-        - TrueNAS-Baldar:
-            icon: truenas-scale.png
-            href: "{{HOMEPAGE_VAR_LINK_TRUENAS_BALDAR}}"
-            description: NAS for pictures, documents, and caching
-            widget:
-              type: truenas
-              url: "{{HOMEPAGE_VAR_LINK_TRUENAS_BALDAR}}"
-              key: "{{HOMEPAGE_VAR_TRUENAS_BALDAR_KEY}}"
-              enablePools: true
-              nasType: scale
-
     - Server Management:
         - iDrac - Heimdall:
             icon: idrac.png
@@ -359,10 +307,6 @@ data:
             description: TrippLite AC Controller
 
     - Other:
-        - Wallos:
-            icon: wallos.png
-            href: "{{HOMEPAGE_VAR_LINK_WALLOS}}"
-            description: Subscription Tracker
         - Homelab0-Guides:
             icon: sh-mkdocs
             href: "{{HOMEPAGE_VAR_LINK_GUIDES}}"
@@ -375,30 +319,10 @@ data:
             icon: unifi-protect.png
             href: "{{HOMEPAGE_VAR_LINK_NVR_COSMOS}}"
             description: Network Video Recorder
-        - Nextcloud:
-            icon: nextcloud.png
-            href: "{{HOMEPAGE_VAR_LINK_NEXTCLOUD}}"
-            description: Cloud Storage
         - Wizarr:
             icon: wizarr.png
             href: "{{HOMEPAGE_VAR_LINK_WIZARR}}"
             description: Media Server Invites
-        - Bytestash:
-            icon: sh-bytestash
-            href: "{{HOMEPAGE_VAR_LINK_BYTESTASH}}"
-            description: Code Snippets
-        - IT-Tools:
-            icon: it-tools.png
-            href: "{{HOMEPAGE_VAR_LINK_ITTOOLS}}"
-            description: IT Tools
-        - Plane:
-            icon: plane.png
-            href: "{{HOMEPAGE_VAR_LINK_PLANE}}"
-            description: Project Management
-        - Hoarder:
-            icon: hoarder.png
-            href: "{{HOMEPAGE_VAR_LINK_HOARDER}}"
-            description: Hoarder
         - n8n:
             icon: n8n.png
             href: https://n8n.homelab0.org
@@ -504,10 +428,6 @@ data:
         - Wazuh:
             icon: wazuh.png
             href: "{{HOMEPAGE_VAR_LINK_WAZUH}}"
-            description: SIEM
-        - Graylog:
-            icon: graylog.png
-            href: "{{HOMEPAGE_VAR_LINK_GRAYLOG}}"
             description: SIEM
         - Grafana:
             icon: grafana.png

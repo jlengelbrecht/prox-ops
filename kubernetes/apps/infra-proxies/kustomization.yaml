@@ -6,4 +6,3 @@ resources:
   - ./base/ks.yaml
   - ./proxmox/ks.yaml
   - ./offsite-backup/ks.yaml
-  - ./truenas/ks.yaml
