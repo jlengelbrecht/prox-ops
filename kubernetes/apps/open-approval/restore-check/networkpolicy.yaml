@@ -1,0 +1,52 @@
+---
+# The copy holds real data: only the check and the CNPG operator reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: approval-db-restore
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: approval-db-restore
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: approval-restore-check
+      ports:
+        - {port: 5432, protocol: TCP}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - {port: 5432, protocol: TCP}
+        - {port: 8000, protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: approval-restore-check
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: approval-restore-check
+  enableDefaultDeny: {ingress: true, egress: true}
+  ingress:
+    - {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: approval-db-restore
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}]

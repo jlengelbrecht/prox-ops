@@ -1,0 +1,14 @@
+---
+# One-time crash-consistent recovery point before the first protected Policy,
+# which v0.2.0 can't read. approval-db-2 is the primary, and keeps PostgreSQL
+# data and WAL on the same volume. ../restore-check proves it can be restored.
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: approval-db-pre-protected
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  volumeSnapshotClassName: ceph-block-snapshot-retain
+  source:
+    persistentVolumeClaimName: approval-db-2

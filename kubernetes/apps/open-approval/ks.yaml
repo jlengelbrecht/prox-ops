@@ -44,3 +44,51 @@ spec:
   targetNamespace: open-approval
   prune: true
   wait: true
+---
+# Temporary: a snapshot of the live database before phase 5, restored into a
+# separate copy and checked there. Nothing depends on these two.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-approval-snapshot
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: open-approval-infra
+  interval: 1h
+  retryInterval: 5m
+  timeout: 5m
+  path: ./kubernetes/apps/open-approval/snapshot
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: open-approval
+  prune: true
+  wait: true
+  healthCheckExprs:
+    - apiVersion: snapshot.storage.k8s.io/v1
+      kind: VolumeSnapshot
+      current: "has(status.readyToUse) && status.readyToUse"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-approval-restore-check
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: open-approval-snapshot
+  interval: 1h
+  retryInterval: 5m
+  timeout: 10m
+  path: ./kubernetes/apps/open-approval/restore-check
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: open-approval
+  prune: true
+  wait: true
+  healthCheckExprs:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      current: "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
