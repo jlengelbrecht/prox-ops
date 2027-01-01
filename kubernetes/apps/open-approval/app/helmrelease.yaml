@@ -11,7 +11,7 @@ spec:
     name: open-approval
   values:
     image:
-      digest: sha256:08f38b51b9c408740de24b5c48ada6f209f52942141da1b570a23ea059660f7a
+      digest: sha256:748b0e179aad9176ba44bf3413c13b2db1ec9f7ae4c0d617f69537839ce7405b
     publicUrl: https://approval.homelab0.org
     # The Entra issuer, client ID and client secret, plus the database URL.
     existingSecret: open-approval-entra
@@ -19,6 +19,12 @@ spec:
       existingSecret: open-approval-owner
     policy:
       existingSecret: open-approval-policy-entra
+    # Look up the exact name first. Otherwise CoreDNS autopath answers
+    # login.microsoftonline.com.<search domain>, Cilium files the address
+    # under that name, and its rule for Entra drops the connection.
+    dnsConfig:
+      service:
+        options: [{name: ndots, value: "1"}]
     gate:
       enabled: true
       existingSecret: open-approval-gate
@@ -88,15 +94,6 @@ spec:
                 value:
                   requests: {cpu: 25m, memory: 64Mi}
                   limits: {memory: 256Mi}
-          # Ask DNS again after 1 second. The default is 5, but the readiness check
-          # gives up after 2 and a real call after 5, so one lost reply fails it.
-          - target:
-              kind: Deployment
-              name: oa-approval-protected-gate
-            patch: |
-              - op: add
-                path: /spec/template/spec/dnsConfig
-                value: {options: [{name: timeout, value: "1"}, {name: attempts, value: "3"}]}
           # The credential Gate uses the TLS listener on 8443, so drop the
           # chart's rule for plaintext 8081. The tests stop the upgrade if a new
           # chart version moves these rules.
@@ -166,12 +163,6 @@ spec:
                 value:
                   configmap.reloader.stakater.com/reload: approval-tls
                   secret.reloader.stakater.com/reload: "oa-approval-api-tls,open-approval-entra"
-              # Look up the exact name first. Otherwise CoreDNS autopath answers
-              # login.microsoftonline.com.<search domain>, Cilium files the address
-              # under that name, and its rule for Entra drops the connection.
-              - op: add
-                path: /spec/template/spec/dnsConfig
-                value: {options: [{name: ndots, value: "1"}]}
               - op: add
                 path: /spec/template/spec/volumes/-
                 value:
