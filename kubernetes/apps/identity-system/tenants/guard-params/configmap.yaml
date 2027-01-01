@@ -1,8 +1,17 @@
 ---
 # V8's other external-names.*, create-names.* and observe-only-external-names
-# keys arrive here with the first import, one key per managed resource. Until then
-# V8 denies every managed resource, except new app objects that Crossplane
-# itself composes. That is intended: nothing is imported yet.
+# keys arrive here with the first import of their kind. Until then V8 denies every
+# managed resource of that kind, except new app objects that Crossplane itself
+# composes. That is intended.
+#
+# Settings for groups:
+#   external-names.groups  the existing groups whose members a file may set, each as
+#                          /groups/<object ID>, separated by commas. Crossplane cannot
+#                          make a group: without an ID in the file it would make a
+#                          second one after a restart. Leave out every group that
+#                          opens admin tools.
+#   observe-only-external-names  the break-glass group, so that no file can change it
+#                          even if it ends up on the list above by mistake.
 #
 # Settings for apps (EntraApp):
 #   owner-principal-id     object ID of the service principal the provider signs
@@ -41,5 +50,7 @@ data:
   breakglass-group-id: "${IDENTITY_BREAKGLASS_GROUP_ID}"
   owner-principal-id: "${IDENTITY_OWNER_PRINCIPAL_ID}"
   graph-principal-id: "${IDENTITY_GRAPH_PRINCIPAL_ID}"
+  external-names.groups: "${IDENTITY_MANAGED_GROUPS}"
+  observe-only-external-names: "/groups/${IDENTITY_BREAKGLASS_GROUP_ID}"
   access-groups: "${IDENTITY_APP_GROUPS}"
   app-names: "entra-test"
