@@ -104,7 +104,7 @@ class World:
         self.item = None  # what 1Password holds
         self.seen = []  # (when it was replaced, key ID) of earlier values
         self.entra_up = self.onepassword_up = self.value_arrives = True
-        self.external_secrets_up = True
+        self.external_secrets_up = self.provider_up = True
         self.broken = set()  # what the provider gets an error for
         self.status = {}
         self.ready = {}
@@ -150,7 +150,8 @@ class World:
             if "status" in old:
                 new["status"] = old["status"]
             self.observed[name] = (new, details)
-        self.provider()
+        if self.provider_up:
+            self.provider()
         self.external_secrets()
         self.check()
         return None
@@ -312,6 +313,26 @@ class TemplateTest(unittest.TestCase):
         w.step()
         self.assertTrue(all(r == fnv1.READY_TRUE for r in w.ready.values()), w.ready)
         self.assertEqual(w.status["credential"]["deliveredAt"], stamp(w.now))
+
+    def test_fixed_settings(self):
+        """Each of these closes a gap, and nothing else would notice if it changed."""
+        self.assertEqual(STEP["input"]["ttl"], "5m0s")  # time alone moves the renewals
+        w = self.world()
+        w.run(HOUR)
+        app_ = w.application()["spec"]["forProvider"]
+        self.assertIs(app_["preventDuplicateNames"], True)  # no second app after a crash
+        self.assertEqual(app_["signInAudience"], "AzureADMyOrg")
+        self.assertEqual(
+            app_["web"]["implicitGrant"], {"accessTokenIssuanceEnabled": False, "idTokenIssuanceEnabled": False}
+        )
+        self.assertEqual(app_["web"]["homepageUrl"], w.composite["spec"]["homepage"])
+        self.assertIs(w.observed["principal"][0]["spec"]["forProvider"]["appRoleAssignmentRequired"], True)
+        push = w.push()["spec"]
+        self.assertEqual(push["refreshInterval"], "0s")  # a push writes the whole item
+        self.assertEqual((push["updatePolicy"], push["deletionPolicy"]), ("Replace", "None"))
+        self.assertEqual(
+            push["secretStoreRefs"], [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}]
+        )
 
     def test_only_passwords_and_access_may_be_deleted(self):
         w = self.world(app(roles=[{"value": "A", "displayName": "A", "description": "A"}],
@@ -494,9 +515,11 @@ class TemplateTest(unittest.TestCase):
         w.value_arrives = False
         w.run(HOUR)
         self.assertIsNone(w.item)
+        self.assertIn("Raise credential.rotation", w.status["problem"])
         w.value_arrives = True
         w.composite["spec"]["credential"]["rotation"] = 1
         w.run(HOUR)
+        self.assertEqual(w.status["problem"], "")
         self.assertIsNotNone(w.item)
 
     def test_onepassword_down_for_two_months(self):
@@ -741,6 +764,15 @@ class TemplateTest(unittest.TestCase):
         w.run(DAY)
         w.composite["spec"]["enabled"] = False
         w.broken.add("principal")
+        w.run(30 * MINUTE)
+        self.assertNotReady(w, "principal")
+
+    def test_change_that_nobody_carried_out_is_not_ready(self):
+        """The provider is not running: what it said about the version before still stands there."""
+        w = self.world()
+        w.run(DAY)
+        w.provider_up = False
+        w.composite["spec"]["enabled"] = False
         w.run(30 * MINUTE)
         self.assertNotReady(w, "principal")
 

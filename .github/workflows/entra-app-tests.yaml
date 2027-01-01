@@ -1,0 +1,35 @@
+---
+# Tests for the EntraApp template, in the function image that function.yaml pins, against
+# a simulated Entra, 1Password and clock. So an update of that image is tested too.
+# Path-filtered, so not required.
+name: "EntraApp Tests"
+
+on:
+  pull_request:
+    paths:
+      - kubernetes/apps/crossplane-system/entra-app/**
+      - tests/entra-app/**
+      - .github/workflows/entra-app-tests.yaml
+
+permissions: {}
+
+env:
+  # renovate: datasource=pypi depName=uv
+  UV_VERSION: "0.14.0"
+
+jobs:
+  test:
+    name: entra-app tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install "uv==${UV_VERSION}"
+      - run: uv run tests/entra-app/test_template.py

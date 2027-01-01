@@ -772,7 +772,7 @@
       "automerge": false,
       "pinDigests": true,
       "prBodyNotes": [
-        "**function-go-templating**: manual merge, no auto-merge. It sees the client secrets of every EntraApp. Run tests/entra-app/ against the new version before merging."
+        "**function-go-templating**: manual merge, no auto-merge. It sees the client secrets of every EntraApp. CI runs tests/entra-app/ against the new version; merge only when that passes."
       ]
     },
     // Loki, Alloy and Crossplane: keep patch and minor in separate PRs, so a pending manual

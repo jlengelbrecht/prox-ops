@@ -51,6 +51,12 @@
 # When in doubt everything stays as it is, and the EntraApp is not ready. Where a person
 # has to act, status.problem says so.
 #
+# Two limits:
+# - Nobody looks whether 1Password still has the right value. If somebody changes or
+#   deletes it there, raise credential.rotation by one.
+# - A group that gets another role loses the old one first, so it has no access for
+#   some seconds. The other way around a group could keep a role it should lose.
+#
 # The 1Password item and its field names are fixed (./xrd.yaml). A move needs both places
 # at the same time, so it would need its own steps here.
 #
@@ -261,7 +267,9 @@ spec:
             {{- end }}
 
             {{- /* 1Password must have a good one, or one must be on its way. */}}
-            {{- $lost := and (ne $pending "") (eq $secretName "") }}
+            {{- $first := get $passwords $wanted | default dict }}
+            {{- $lost := or (and (ne $pending "") (eq $secretName ""))
+                  (and (eq $current "") (dig "healthy" false $first) (not (dig "usable" false $first))) }}
             {{- $stuck := and (eq $active "") (or $lost (and (ne $current "") (not $good))) }}
             {{- if and $stuck (not $problem) }}
             {{- $problem = "1Password may not have a client secret that works, and there is none to give it. Raise credential.rotation by one" }}
