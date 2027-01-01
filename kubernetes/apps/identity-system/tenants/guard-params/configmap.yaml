@@ -6,10 +6,9 @@
 #
 # Settings for groups:
 #   external-names.groups  the existing groups whose members a file may set, each as
-#                          /groups/<object ID>, separated by commas. Crossplane cannot
-#                          make a group: without an ID in the file it would make a
-#                          second one after a restart. Leave out every group that
-#                          opens admin tools.
+#                          /groups/<object ID>, separated by commas. Make the group
+#                          in Entra first; a file can't (V20). Leave out every group
+#                          that opens admin tools.
 #   observe-only-external-names  the break-glass group, so that no file can change it
 #                          even if it ends up on the list above by mistake.
 #

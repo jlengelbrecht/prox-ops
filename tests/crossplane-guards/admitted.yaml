@@ -59,14 +59,18 @@ kind: Group
 metadata:
   name: grp-access-01
   namespace: identity-people
+  annotations:
+    crossplane.io/external-name: /groups/placeholder-group-01
 spec:
-  managementPolicies: ["Create", "Update", "Observe"]
+  managementPolicies: ["Observe", "Update"]
   providerConfigRef:
     kind: ProviderConfig
     name: people
   forProvider:
-    displayName: Fixture access group 01
+    displayName: grp-access-01
+    description: Fixture access group
     securityEnabled: true
+    members: ["placeholder-user-01"]
 ---
 apiVersion: invitations.azuread.m.upbound.io/v1beta1
 kind: Invitation

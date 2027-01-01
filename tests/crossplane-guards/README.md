@@ -39,6 +39,7 @@ is a placeholder.
 | V17 | `crossplane-azuread-v17-app-roles` | A role is for people only, and only for an `Application` in `identity-apps`, by reference |
 | V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
 | V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io`; one from Crossplane only holds a client ID and a client secret |
+| V20 | `crossplane-azuread-v20-groups` | A file never makes a group; it only sets the members, a description and the name, which is the same as `metadata.name`; so no owners, no membership rule, no `initProvider` |
 
 V5 to V11 and V18 read `identity-system/identity-guard-params` and deny everything
 while it is missing.
@@ -75,6 +76,13 @@ while it is missing.
 | `guest-03` | denied | V4 |
 | `v6-password` | denied | V6 |
 | `v7-write-without-label` | denied | V7 |
+| `v20-create` | denied | V20 |
+| `v20-owner` | denied | V20 |
+| `v20-dynamic` | denied | V20 |
+| `v20-members-selector` | denied | V20 |
+| `v20-init-provider` | denied | V20 |
+| `v20-other-name` | denied | V20 |
+| `v20-not-security` | denied | V20 |
 | `guest-01` (update) | after-setup | V4 |
 | `v7-missing-breakglass` | after-setup | V7 |
 | `v7-created-enforced` | after-setup | V7 |

@@ -142,3 +142,55 @@ spec:
     name: identity-guard-params
     namespace: identity-system
     parameterNotFoundAction: Deny
+---
+# V20: the file of a group says who is in it, and nothing else. An owner could change
+# the members outside Git, also after the file is gone, and a membership rule would put
+# people in by itself. The group has the name of its file, so it can't pose as another.
+#
+# No file makes a group. The provider does not record the ID of a new one, so it would
+# make another after a restart, and a wrong ID on the list (V8) would make one as well.
+# V2 refuses the other policies.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v20-groups
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["groups.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["groups"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  validations:
+    - expression: "!has(object.spec.managementPolicies) || !('Create' in object.spec.managementPolicies)"
+      message: "A Group cannot be created from here; make it in Entra and name it by its external name (V8)."
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on a Group."
+    - expression: >-
+        object.spec.forProvider.all(k, k in
+        ['description', 'displayName', 'members', 'securityEnabled'])
+      message: "Only description, displayName, members and securityEnabled may be set on a Group."
+    - expression: >-
+        !has(object.spec.forProvider.displayName) ||
+        object.spec.forProvider.displayName == object.metadata.name
+      message: "displayName must be the same as metadata.name."
+    - expression: "!has(object.spec.forProvider.securityEnabled) || object.spec.forProvider.securityEnabled"
+      message: "securityEnabled must be true; only a security group opens apps."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v20-groups
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v20-groups
+  validationActions: ["Deny"]
