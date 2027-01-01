@@ -7,22 +7,26 @@
 in `k8s-admin.yaml`. This directory is outside the Flux path.
 
 Use a throwaway cluster. The accounts, their rights and the workloads come from
-this repository, so a chart update that renames an account or its pods shows up
-here. Run it again when one of those charts changes, or when an app with rights
-over the whole cluster moves into an open namespace.
+this repository. The check looks up which accounts have rights over the whole
+cluster and which workloads run as them, so a renamed or new one fails it. Run it
+again when one of those charts changes, or when something new comes to these
+namespaces.
 
 1. Render the repository with the flate command from
    `.github/workflows/merge-steward.yaml` (`build all`) to `all.json`, and take
-   out what the check needs. Nothing starts: no replicas, no Secrets.
+   out what the check needs. Nothing in it starts, and it has no Secrets.
 
    ```bash
    jq '{apiVersion: "v1", kind: "List", items: [
      (if type == "array" then . else .items end)[]
      | (.metadata.namespace | IN("database", "observability")) as $here
      | select((.kind | IN("ClusterRole", "ClusterRoleBinding"))
-         or ($here and (.kind | IN("ServiceAccount", "Deployment", "StatefulSet")))
+         or ($here and (.kind | IN("ServiceAccount", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")))
          or ($here and .metadata.name == "kube-prometheus-stack-grafana" and .kind == "ConfigMap"))
-     | if .spec.replicas then .spec.replicas = 0 else . end]}' all.json > objects.json
+     | if .kind | IN("Deployment", "StatefulSet") then .spec.replicas = 0
+       elif .kind | IN("Job", "CronJob") then .spec.suspend = true
+       elif .kind == "DaemonSet" then .spec.template.spec.nodeSelector = {fixture: "never-scheduled"}
+       else . end]}' all.json > objects.json
    ```
 
 2. Load it, from the top of the repository. The PostgreSQL definitions come from

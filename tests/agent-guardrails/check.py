@@ -198,6 +198,33 @@ CASES += [
 ]
 
 
+def kubectl(*args):
+    return subprocess.run(["kubectl", *args], capture_output=True, text=True, timeout=60, check=False).stdout
+
+
+def is_powerful(namespace, account):
+    """Ask what the policy asks, from outside the policy."""
+    rights = (["list", "secrets"], ["create", "pods"], ["get", "nodes", "--subresource=proxy"],
+              ["update", "mutatingwebhookconfigurations.admissionregistration.k8s.io"])
+    who = f"--as=system:serviceaccount:{namespace}:{account}"
+    return any(kubectl("auth", "can-i", *right, "--all-namespaces", who).strip() == "yes" for right in rights)
+
+
+def workloads():
+    """The loaded workloads that run as a powerful account, by (namespace, account)."""
+    found = {}
+    for namespace in POWERFUL:
+        listed = json.loads(kubectl("get", "-n", namespace, "-o", "json",
+                                    "deployments,statefulsets,daemonsets,jobs,cronjobs"))
+        for item in listed["items"]:
+            spec = item["spec"].get("jobTemplate", item)["spec"]["template"]["spec"]
+            account = (namespace, spec.get("serviceAccountName", "default"))
+            found.setdefault(account, []).append(item["metadata"]["name"])
+    with ThreadPoolExecutor(8) as pool:
+        powerful = list(pool.map(lambda account: is_powerful(*account), found))
+    return {account: names for (account, names), yes in zip(found.items(), powerful, strict=True) if yes}
+
+
 def run(case):
     name, (args, body), expected = case
     dry_run = [] if "--raw" in args else ["--dry-run=server"]
@@ -214,8 +241,14 @@ def run(case):
 
 
 if __name__ == "__main__":
+    FOUND = workloads()
+    CASES += [(f"exec in the pods of {name}", connect(namespace, f"{name}-0", "exec"), ENTER)
+              for (namespace, _), names in FOUND.items() for name in names]
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(run, CASES))
+    table = {(namespace, account) for namespace, accounts in POWERFUL.items() for account in accounts}
+    results += [(False, f"FAIL {'/'.join(account)} is not both in the table and behind a workload with such rights")
+                for account in sorted(table ^ set(FOUND))]
     for _, line in results:
         print(line)
     failed = sum(not good for good, _ in results)
