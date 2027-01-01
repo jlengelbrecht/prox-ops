@@ -42,4 +42,4 @@ data:
   owner-principal-id: "${IDENTITY_OWNER_PRINCIPAL_ID}"
   graph-principal-id: "${IDENTITY_GRAPH_PRINCIPAL_ID}"
   access-groups: "${IDENTITY_APP_GROUPS}"
-  app-names: ""
+  app-names: "entra-test"
