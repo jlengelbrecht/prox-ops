@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - externalsecret.yaml
   - operator-externalsecret.yaml
+  - dump-login.yaml
   - entra.yaml
   - networkpolicy.yaml
   - cluster.yaml

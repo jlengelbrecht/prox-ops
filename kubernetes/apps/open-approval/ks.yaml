@@ -45,6 +45,37 @@ spec:
   prune: true
   wait: true
 ---
+# Inputs of kubernetes/components/db-dump.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: open-approval-dump
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: open-approval-infra
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./kubernetes/apps/open-approval/dump
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: open-approval
+  prune: true
+  wait: false
+  postBuild:
+    substitute:
+      APP: approval-db
+      APP_NS: open-approval
+      DB_HOST: approval-db-rw
+      DB_USER: approval_dump
+      DB_SECRET: approval-db-dump
+      DB_SSLMODE: require
+      DB_SELECTOR_KEY: cnpg.io/cluster
+      DB_SELECTOR_VALUE: approval-db
+      DUMP_SCHEDULE: "27 7 * * *"
+---
 # Temporary: a snapshot of the live database before phase 5, restored into a
 # separate copy and checked there. Nothing depends on these two.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
