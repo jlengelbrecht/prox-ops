@@ -27,7 +27,7 @@ spec:
   values:
     # No managed resource kind is active by default. The chart's ["*"] would
     # serve every CRD in the provider package; the explicit
-    # ManagedResourceActivationPolicy in ../../provider-azuread activates eight.
+    # ManagedResourceActivationPolicy in ../../provider-azuread activates nine.
     provider:
       defaultActivations: []
 

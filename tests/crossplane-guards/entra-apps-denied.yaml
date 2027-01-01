@@ -1,0 +1,319 @@
+# EntraApps that must be DENIED when Flux applies them (README.md, step 9), by the
+# policy in the "Expect:" line, or by the schema in the definition itself. Placeholder
+# values only.
+---
+# Expect: crossplane-azuread-v18-entra-apps (another namespace)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-wrong-namespace
+  namespace: identity-people
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: crossplane-azuread-v18-entra-apps (a dot in the name)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18.dotted-name
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: crossplane-azuread-v18-entra-apps (name too long)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-a-name-that-is-longer-than-forty-chars
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: crossplane-azuread-v18-entra-apps (claims objects of another app)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-resource-refs
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+  crossplane:
+    resourceRefs:
+      - apiVersion: applications.azuread.m.upbound.io/v1beta1
+        kind: Password
+        name: placeholder-password-99
+---
+# Expect: crossplane-azuread-v18-entra-apps (picks the template)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: v18-other-template
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+  crossplane:
+    compositionRef:
+      name: placeholder-composition
+---
+# Expect: the definition (address outside our domain)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-other-domain
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.example.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (our domain as part of another)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-lookalike-domain
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://homelab0.org.example.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (ends like our domain)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-lookalike-suffix
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.nothomelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (our domain as a user name)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-user-info
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org@example.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (no encryption)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-http
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["http://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (any address)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-wildcard
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://*.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (a second line after a good address)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-second-line
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback\nhttps://example.org/"]
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (no address)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-no-redirect
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: []
+  access: []
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (more than sign-in)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-other-scope
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+  scopes: ["openid", "offline_access"]
+---
+# Expect: the definition (no openid)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-no-openid
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+  scopes: ["email"]
+---
+# Expect: the definition (access to a role that does not exist)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-role-unknown
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access:
+    - name: readers
+      groupId: 33333333-3333-3333-3333-333333333333
+      role: Writer
+  credential:
+    item: placeholder-item
+  roles:
+    - value: Reader
+      displayName: Reader
+      description: Placeholder
+---
+# Expect: the definition (access without a role while there are roles)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-role-missing
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access:
+    - name: readers
+      groupId: 33333333-3333-3333-3333-333333333333
+  credential:
+    item: placeholder-item
+  roles:
+    - value: Reader
+      displayName: Reader
+      description: Placeholder
+---
+# Expect: the definition (access to a role while there are none)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-role-without-roles
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access:
+    - name: readers
+      groupId: 33333333-3333-3333-3333-333333333333
+      role: Reader
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (group by name)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-group-name
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access:
+    - name: readers
+      groupId: some-group
+  credential:
+    item: placeholder-item
+---
+# Expect: the definition (a field that is not a client secret)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-other-field
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+    clientSecretField: database-password
+---
+# Expect: the definition (the secret in the client ID field)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-swapped-fields
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: placeholder-item
+    clientSecretField: clientId
+---
+# Expect: the definition (an item in another vault)
+apiVersion: identity.homelab0.org/v1alpha1
+kind: EntraApp
+metadata:
+  name: xrd-item-path
+  namespace: identity-apps
+spec:
+  displayName: Fixture app
+  redirectURIs: ["https://fixture.homelab0.org/callback"]
+  access: []
+  credential:
+    item: vaults/other/items/placeholder

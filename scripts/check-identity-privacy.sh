@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# This repository is public. Real Entra IDs, tenant names and email addresses are
+# not credentials, but they help an attacker. They belong in 1Password or in the
+# private identity repository. This check looks for them in the identity folders.
+#
+# It prints only the file and line, never the value: the CI log is public too.
+# Run it before you push: scripts/check-identity-privacy.sh
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+folders=(
+  kubernetes/apps/crossplane-system
+  kubernetes/apps/identity-system
+  tests/crossplane-guards
+  tests/entra-app
+)
+
+# Allowed: placeholders that start with one repeated digit (11111111-...), and
+# Microsoft's own IDs, which are the same in every tenant: Microsoft Graph and its
+# openid, profile and email permissions.
+id='(?i)\b(?!(\d)\1{7}-)'
+id+='(?!00000003-0000-0000-c000-000000000000)'
+id+='(?!37f7f235-527c-4136-accd-4a02d197296e)'
+id+='(?!14dad69e-099b-42c9-810b-d002981feec1)'
+id+='(?!64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0)'
+id+='[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b'
+tenant='(?i)[\w-]+\.onmicrosoft\.com'
+email='(?i)[\w.+-]+@(?!example\.(?:com|org|net)\b)(?!github\.com/)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}'
+declare -A patterns=([id]=$id [tenant]=$tenant [email]=$email)
+
+status=0
+for kind in "${!patterns[@]}"; do
+  # git grep: 0 = found, 1 = nothing found, anything else = the check itself failed.
+  rc=0
+  found=$(git grep --untracked -nIP -e "${patterns[$kind]}" -- "${folders[@]}") || rc=$?
+  ((rc <= 1)) || { echo "The check for '$kind' did not run." >&2; exit 2; }
+  ((rc == 0)) || continue
+  status=1
+  while IFS=: read -r file line _; do
+    echo "$file:$line: looks like a real $kind; keep it in 1Password or the private repository"
+  done <<<"$found"
+done
+((status)) || echo "No real IDs, tenant names or email addresses in the identity folders."
+exit "$status"

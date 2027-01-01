@@ -361,10 +361,14 @@ spec:
     parameterNotFoundAction: Deny
 ---
 # V12: a client secret belongs to an app managed here and lives at most 90 days
-# from the moment it is created. startDate and endDate are refused because a
-# policy cannot read the clock, so it cannot tell how far away a date is.
-# rotateWhenChanged is refused because the provider cannot replace a secret in
-# place; a new secret is a new Password object.
+# from the moment its object is created, and the date cannot move after that. A
+# policy cannot read the clock, but a new object already carries the API server's
+# creation time, which a request cannot choose.
+# - endDateRelative is refused: provider-azuread v2.5.0 drops it without an error,
+#   and the secret then lives two years.
+# - startDate is refused: a secret for later is not needed and hides a mistake.
+# - rotateWhenChanged is refused because the provider cannot replace a secret in
+#   place; a new secret is a new Password object.
 #
 # A Password that may create must name the Secret it writes to. Entra shows the
 # value once, so without that Secret it is lost, and nothing reports an error.
@@ -400,15 +404,21 @@ spec:
     - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
       message: "initProvider must be empty on a Password."
     - expression: >-
-        has(object.spec.forProvider.endDateRelative) &&
-        object.spec.forProvider.endDateRelative.matches('^[1-9][0-9]{0,3}h$') &&
-        duration(object.spec.forProvider.endDateRelative) <= duration('2160h')
-      message: "endDateRelative must be set in whole hours, 2160h (90 days) at most."
+        has(object.spec.forProvider.endDate) &&
+        object.spec.forProvider.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$') &&
+        (request.operation == 'CREATE'
+        ? timestamp(object.spec.forProvider.endDate) <=
+        timestamp(object.metadata.creationTimestamp) + duration('2160h')
+        : (has(oldObject.spec.forProvider.endDate) &&
+        object.spec.forProvider.endDate == oldObject.spec.forProvider.endDate))
+      message: >-
+        endDate must be set (like 2027-01-31T00:00:00Z), at most 90 days after
+        the object is created, and cannot change.
     - expression: >-
         !has(object.spec.forProvider.startDate) &&
-        !has(object.spec.forProvider.endDate) &&
+        !has(object.spec.forProvider.endDateRelative) &&
         !has(object.spec.forProvider.rotateWhenChanged)
-      message: "startDate, endDate and rotateWhenChanged are not allowed; use endDateRelative."
+      message: "startDate, endDateRelative and rotateWhenChanged are not allowed; use endDate."
     - expression: >-
         (has(object.spec.managementPolicies) &&
         !('Create' in object.spec.managementPolicies)) ||
@@ -498,8 +508,9 @@ spec:
   validationActions: ["Deny"]
 ---
 # V14: a composed object is only deleted by Crossplane or by Kubernetes cleaning
-# up. Nothing is deleted in Entra, but the recorded ID is lost with the object:
-# Crossplane would compose it again and create a second app or secret. Flux
+# up. An app and its roles stay in Entra, but the recorded ID is lost with the
+# object, and Crossplane would compose it again and create a second app. Access and
+# client secrets do go in Entra (V2). Flux
 # deletes by itself when an apply is refused and the manifest carries
 # kustomize.toolkit.fluxcd.io/force, so a refusal by V8 alone is not enough.
 #
@@ -526,7 +537,7 @@ spec:
     resourceRules:
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications", "passwords"]
+        resources: ["applications", "approles", "passwords"]
         operations: ["DELETE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -564,7 +575,8 @@ spec:
 ---
 # V15: only the provider writes the status of an app object. The provider takes
 # the IDs behind a reference to a Principal from its status, so a forged one could
-# send a RoleAssignment to another service principal, Microsoft Graph included.
+# send a RoleAssignment to another service principal, Microsoft Graph included. And
+# Crossplane records the ID in the status as the object's external name (V8).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -577,7 +589,7 @@ spec:
     resourceRules:
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications/status", "passwords/status"]
+        resources: ["applications/status", "approles/status", "passwords/status"]
         operations: ["UPDATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -637,4 +649,62 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   policyName: crossplane-azuread-v16-identity-namespaces
+  validationActions: ["Deny"]
+---
+# V17: an AppRole belongs to an app managed here and is for people. A role that
+# allows "Application" could be given to another program, which V10 does not look
+# at. The name in the token is the role's value; it means something to that one app
+# only.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v17-app-roles
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["applications.azuread.m.upbound.io"]
+        apiVersions: ["*"]
+        resources: ["approles"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
+    - name: spec-changed
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: appId
+      expression: >-
+        has(object.spec.forProvider.applicationId)
+        ? object.spec.forProvider.applicationId : ''
+    - name: oldAppId
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.spec.forProvider.applicationId)
+        ? oldObject.spec.forProvider.applicationId : ''
+  validations:
+    - expression: "!has(object.spec.initProvider) || dyn(object.spec.initProvider).size() == 0"
+      message: "initProvider must be empty on an AppRole."
+    - expression: >-
+        has(object.spec.forProvider.allowedMemberTypes) &&
+        object.spec.forProvider.allowedMemberTypes.size() == 1 &&
+        object.spec.forProvider.allowedMemberTypes[0] == 'User'
+      message: "allowedMemberTypes must be exactly User."
+    - expression: >-
+        has(object.spec.forProvider.applicationIdRef) &&
+        !has(object.spec.forProvider.applicationIdSelector) &&
+        (variables.appId == '' || variables.appId == variables.oldAppId)
+      message: >-
+        The app must be named through applicationIdRef (an Application in
+        identity-apps), not by a literal ID or a selector.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v17-app-roles
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v17-app-roles
   validationActions: ["Deny"]

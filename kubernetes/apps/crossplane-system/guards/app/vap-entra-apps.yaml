@@ -1,0 +1,68 @@
+---
+# V18: an EntraApp (../../entra-app/app/xrd.yaml) is the file everything about one
+# sign-in app is composed from.
+# - It lives in identity-apps, the only namespace where its parts are allowed (V3).
+#   A plain name without dots keeps the names of the parts of two apps apart.
+# - Deleting it deletes the app's access and client secrets in Entra, and the
+#   recorded IDs with them. Flux does that by itself when a file is moved or
+#   dropped by mistake. So it takes two steps: first the annotation
+#   identity.homelab0.org/retire: "true", then the file. There is no exception for
+#   the namespace controller; V16 keeps the namespace.
+# - spec.crossplane is Crossplane's own bookkeeping. It lists the objects that
+#   belong to the app: Crossplane reads the client secrets of everything on that
+#   list and deletes what the template does not print. It also says which template
+#   is used.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crossplane-azuread-v18-entra-apps
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["identity.homelab0.org"]
+        apiVersions: ["*"]
+        resources: ["entraapps"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  variables:
+    - name: crossplane
+      expression: "request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane'"
+  validations:
+    - expression: "request.namespace == 'identity-apps'"
+      message: "An EntraApp belongs in identity-apps."
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (object.metadata.name.size() <= 40 &&
+        object.metadata.name.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'))
+      message: "The name may have 40 characters at most: lowercase letters, digits and hyphens."
+    - expression: >-
+        request.operation != 'DELETE' ||
+        (has(oldObject.metadata.annotations) &&
+        'identity.homelab0.org/retire' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['identity.homelab0.org/retire'] == 'true')
+      message: >-
+        Deleting an EntraApp takes away everyone's access and its client secrets.
+        Set the annotation identity.homelab0.org/retire to "true" first.
+    - expression: >-
+        request.operation != 'CREATE' || variables.crossplane ||
+        !has(object.spec.crossplane) ||
+        object.spec.crossplane.all(k, k == 'compositionUpdatePolicy')
+      message: "spec.crossplane is set by Crossplane."
+    - expression: >-
+        request.operation != 'UPDATE' || variables.crossplane ||
+        (has(object.spec.crossplane) == has(oldObject.spec.crossplane) &&
+        (!has(object.spec.crossplane) ||
+        object.spec.crossplane == oldObject.spec.crossplane))
+      message: "spec.crossplane is set by Crossplane."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crossplane-azuread-v18-entra-apps
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: crossplane-azuread-v18-entra-apps
+  validationActions: ["Deny"]

@@ -1,0 +1,20 @@
+---
+# Runs the template in ./composition.yaml. Pinned by tag and digest and never
+# merged automatically, like provider-azuread: this pod is handed every client
+# secret of every EntraApp.
+apiVersion: pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-go-templating
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  package: ghcr.io/crossplane-contrib/function-go-templating:v0.13.4@sha256:ce0576044829a05435774a7c8db49a13a034550086e66292215364e1ff514454
+  packagePullPolicy: IfNotPresent
+  revisionActivationPolicy: Automatic
+  # Rollback is a Git revert, not a stale revision left on the cluster.
+  revisionHistoryLimit: 1
+  runtimeConfigRef:
+    apiVersion: pkg.crossplane.io/v1beta1
+    kind: DeploymentRuntimeConfig
+    name: function-go-templating

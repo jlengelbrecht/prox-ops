@@ -5,5 +5,6 @@ resources:
   - ./namespaces.yaml
   - ./rbac.yaml
   - ./externalsecret-provider-ids.yaml
+  - ./app-credentials-store.yaml
   - ./ks-guard-params.yaml
   - ./ks-providerconfigs.yaml

@@ -4,7 +4,7 @@
 # this pod "*" on every Secret, ConfigMap, Event and Lease in the cluster.
 #
 # What the provider gets, and where:
-#   cluster-wide  the eight activated managed resource kinds (no create, no
+#   cluster-wide  the nine activated managed resource kinds (no create, no
 #                 delete), their status and finalizers; the provider-config
 #                 and usage kinds; read on CRDs (SafeStart gates controllers on
 #                 them); create/patch on Events (recorded in the MR namespace).
@@ -32,7 +32,7 @@ rules:
     resources: ["groups", "groups/status"]
     verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["applications.azuread.m.upbound.io"]
-    resources: ["applications", "applications/status", "passwords", "passwords/status"]
+    resources: ["applications", "applications/status", "approles", "approles/status", "passwords", "passwords/status"]
     verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
     resources: ["principals", "principals/status"]

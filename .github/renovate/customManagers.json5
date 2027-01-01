@@ -421,6 +421,20 @@
     },
     {
       "customType": "regex",
+      // Same as provider-azuread above, for the function that runs the EntraApp template.
+      "description": "Track the function-go-templating Crossplane package (tag + digest) in Function.spec.package",
+      "managerFilePatterns": [
+        "/^kubernetes/apps/crossplane-system/entra-app/app/function\\.yaml$/"
+      ],
+      "matchStrings": [
+        // Matches: package: ghcr.io/crossplane-contrib/function-go-templating:v0.13.4@sha256:<64 hex>
+        "package:\\s*(?<depName>ghcr\\.io/crossplane-contrib/function-go-templating):(?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       // The README's "Proxmox Provider" badge shows the pinned bpg/proxmox version as
       // static text (shields.io cannot read HCL). Same datasource as terraform/versions.tf,
       // so the "Terraform: Providers" group bumps the badge in the same PR.

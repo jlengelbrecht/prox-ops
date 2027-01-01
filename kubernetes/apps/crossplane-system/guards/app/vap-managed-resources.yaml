@@ -1,7 +1,7 @@
 ---
 # Shared shape of the managed resource policies below:
 #
-# - They match the eight activated kinds only.
+# - They match the nine activated kinds only.
 # - Requests from the provider's own ServiceAccount are skipped. The provider
 #   writes finalizers, the external-name annotation after a create, and
 #   resolved references; it already holds the Graph credential, so these
@@ -17,6 +17,12 @@
 # LateInitialize, and an Observe-only MR carries an external name. Only a client
 # secret (applications Password) may write a connection secret: that Secret is
 # the one place the value exists after Entra creates it.
+#
+# Delete has one exception: a RoleAssignment or a Password that Crossplane itself
+# writes. Without it, taking a group out of an EntraApp would leave its access in
+# Entra, and a leaked client secret would stay valid until it runs out. Neither
+# holds anything that is lost for good: Crossplane makes a new one. An app, a
+# service principal, a role or an approval can never be deleted from here.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -37,7 +43,7 @@ spec:
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications", "passwords"]
+        resources: ["applications", "approles", "passwords"]
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -70,13 +76,22 @@ spec:
         has(object.metadata.annotations) &&
         'crossplane.io/external-name' in object.metadata.annotations
         ? object.metadata.annotations['crossplane.io/external-name'] : ''
+    - name: mayDelete
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane' &&
+        ((request.resource.group == 'app.azuread.m.upbound.io' &&
+        request.resource.resource == 'roleassignments') ||
+        (request.resource.group == 'applications.azuread.m.upbound.io' &&
+        request.resource.resource == 'passwords'))
   validations:
     - expression: >-
         variables.policies.size() > 0 &&
-        variables.policies.all(p, !(p in ['*', 'Delete', 'LateInitialize']))
+        variables.policies.all(p, !(p in ['*', 'LateInitialize'])) &&
+        (!('Delete' in variables.policies) || variables.mayDelete)
       message: >-
         spec.managementPolicies must be set and must not contain '*', 'Delete'
-        or 'LateInitialize' (an absent field defaults to '*').
+        or 'LateInitialize' (an absent field defaults to '*'). Only a
+        RoleAssignment or a Password that Crossplane composes may have 'Delete'.
     - expression: >-
         has(object.spec.providerConfigRef) &&
         object.spec.providerConfigRef.kind == 'ProviderConfig'
@@ -123,7 +138,7 @@ spec:
         operations: ["CREATE"]
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications", "passwords"]
+        resources: ["applications", "approles", "passwords"]
         operations: ["CREATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -145,8 +160,9 @@ spec:
     - name: home
       expression: >-
         {'invitations': 'identity-people', 'groups': 'identity-people',
-        'applications': 'identity-apps', 'principals': 'identity-apps',
-        'passwords': 'identity-apps', 'roleassignments': 'identity-apps',
+        'applications': 'identity-apps', 'approles': 'identity-apps',
+        'principals': 'identity-apps', 'passwords': 'identity-apps',
+        'roleassignments': 'identity-apps',
         'permissiongrants': 'identity-apps', 'accesspolicies': 'identity-ca'}
   validations:
     - expression: >-
@@ -154,7 +170,7 @@ spec:
         variables.home[request.resource.resource] == request.namespace
       message: >-
         Wrong namespace for this kind: invitations and groups belong in
-        identity-people, applications, principals, passwords,
+        identity-people, applications, approles, principals, passwords,
         roleassignments and permissiongrants in identity-apps, accesspolicies
         in identity-ca.
 ---
@@ -178,16 +194,19 @@ spec:
 # ConfigMap exists every request is denied (parameterNotFoundAction: Deny).
 #
 # One exception to create-names: Crossplane itself may create new objects of the
-# app kinds (applications, principals, passwords, roleassignments,
+# app kinds (applications, approles, principals, passwords, roleassignments,
 # permissiongrants) under any name. It only does so from a Composition, and
 # those live in this repository. A plain manifest, applied by Flux or by hand,
 # still needs the list, and cannot change an object once Crossplane composes it.
+# Crossplane also records the external name of such an object, but only the ID the
+# provider itself reports in the status, which nobody else can write (V15). The
+# provider would do this itself with LateInitialize, which V2 forbids.
 # Nobody can adopt an existing Entra object off the list, Crossplane included:
 # the external name must be listed, or be the one the provider recorded.
 #
 # ConfigMap keys, each a comma-separated list (<kind> is the plural resource:
-# invitations, groups, applications, principals, passwords, roleassignments,
-# permissiongrants, accesspolicies):
+# invitations, groups, applications, approles, principals, passwords,
+# roleassignments, permissiongrants, accesspolicies):
 #   external-names.<kind>         external names an MR of that kind may carry
 #   create-names.<kind>           metadata.name values that may create a new
 #                                 object (no external name yet)
@@ -229,7 +248,7 @@ spec:
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
-        resources: ["applications", "passwords"]
+        resources: ["applications", "approles", "passwords"]
         operations: ["CREATE", "UPDATE"]
       - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
         apiVersions: ["*"]
@@ -298,8 +317,8 @@ spec:
         : []
     - name: appKind
       expression: >-
-        variables.kind in ['applications', 'principals', 'passwords',
-        'roleassignments', 'permissiongrants']
+        variables.kind in ['applications', 'approles', 'principals',
+        'passwords', 'roleassignments', 'permissiongrants']
     # True for an app kind written by Crossplane itself. Two Kubernetes
     # controllers may update such an object without changing its spec: the
     # garbage collector, to drop an owner reference, and the storage version
@@ -326,6 +345,13 @@ spec:
         (has(o.metadata.ownerReferences) &&
         o.metadata.ownerReferences.exists(r, has(r.controller) && r.controller)) ||
         (has(o.metadata.labels) && 'crossplane.io/composite' in o.metadata.labels))
+    # The ID the provider found in Entra for this object. From the old object: a
+    # request cannot bring its own status along.
+    - name: reportedId
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.status) &&
+        has(oldObject.status.atProvider) && has(oldObject.status.atProvider.id)
+        ? oldObject.status.atProvider.id : ''
     - name: observeOnlyNames
       expression: >-
         'observe-only-external-names' in variables.data
@@ -341,7 +367,9 @@ spec:
         variables.externalName in variables.allowedExternalNames) ||
         (variables.externalName == variables.oldExternalName &&
         (object.metadata.name in variables.allowedCreateNames ||
-        variables.composedAppKind))
+        variables.composedAppKind)) ||
+        (variables.composedAppKind && variables.externalName != '' &&
+        variables.externalName == variables.reportedId)
       message: >-
         This managed resource's external name (or, for a new object, its
         name) is not on the allowlist in identity-system/identity-guard-params.

@@ -1,0 +1,27 @@
+---
+# The template function sees client secrets and needs nobody: Crossplane calls it
+# on 9443 (mutual TLS), and it never opens a connection itself. `egress: []`
+# turns on default-deny for that direction with no rule at all, DNS included.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: function-go-templating
+  namespace: crossplane-system
+  labels:
+    app.kubernetes.io/name: function-go-templating
+    app.kubernetes.io/component: networkpolicy
+spec:
+  # Label set by ./deploymentruntimeconfig.yaml on the function pod template.
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: function-go-templating
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: crossplane-system
+            app: crossplane
+      toPorts:
+        - ports:
+            - port: "9443"
+              protocol: TCP
+  egress: []

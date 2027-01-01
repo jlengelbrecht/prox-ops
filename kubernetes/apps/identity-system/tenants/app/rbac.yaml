@@ -6,10 +6,11 @@
 # manages it.
 #
 # `delete` is in every verb list because Flux needs it to prune a removed
-# managed resource. That is safe: V2 forces every managed resource's
-# managementPolicies to exclude Delete, so a Kubernetes delete only orphans
-# the object from Crossplane's management - it never deletes the Entra
-# object.
+# object. For people and conditional access that is safe: V2 forces every
+# managed resource's managementPolicies to exclude Delete, so a Kubernetes
+# delete only orphans the object from Crossplane's management - it never
+# deletes the Entra object. Deleting an EntraApp does take access away, so V18
+# asks for an annotation first.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -61,11 +62,8 @@ metadata:
   name: flux-identity-apps
   namespace: identity-apps
 rules:
-  - apiGroups: ["applications.azuread.m.upbound.io"]
-    resources: ["applications"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
-    resources: ["principals"]
+  - apiGroups: ["identity.homelab0.org"]
+    resources: ["entraapps"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -88,9 +86,8 @@ subjects:
 # not next to the provider's other rights, because this namespace is created
 # after the provider.
 #
-# flux-identity-apps above gets no rights on client secrets, role assignments or
-# permission grants: those come from Crossplane's own template, not from plain
-# files in the identity repository.
+# flux-identity-apps above only gets EntraApp. The objects behind it come from
+# Crossplane's own template, never from plain files in the identity repository.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -113,6 +110,44 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: provider-azuread
+    namespace: crossplane-system
+---
+# Crossplane writes the objects behind an EntraApp, in this namespace only. What it
+# may read is in ../../../crossplane-system/entra-app/app/rbac.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: crossplane-entra-app
+  namespace: identity-apps
+rules:
+  - apiGroups: ["applications.azuread.m.upbound.io"]
+    resources: ["applications", "approles", "passwords"]
+    verbs: ["create", "update", "patch", "delete"]
+  - apiGroups: ["serviceprincipals.azuread.m.upbound.io"]
+    resources: ["principals"]
+    verbs: ["create", "update", "patch", "delete"]
+  - apiGroups: ["app.azuread.m.upbound.io"]
+    resources: ["roleassignments"]
+    verbs: ["create", "update", "patch", "delete"]
+  - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+    resources: ["permissiongrants"]
+    verbs: ["create", "update", "patch", "delete"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["pushsecrets"]
+    verbs: ["create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: crossplane-entra-app
+  namespace: identity-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: crossplane-entra-app
+subjects:
+  - kind: ServiceAccount
+    name: crossplane
     namespace: crossplane-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1

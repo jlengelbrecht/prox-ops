@@ -17,3 +17,6 @@ spec:
       namespace: flux-system
     - name: identity-secret-store
       namespace: flux-system
+    # The files in apps/ are EntraApps; this serves that kind.
+    - name: crossplane-entra-app
+      namespace: flux-system

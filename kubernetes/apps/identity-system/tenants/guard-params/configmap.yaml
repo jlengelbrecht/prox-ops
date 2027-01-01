@@ -1,18 +1,20 @@
 ---
-# V8's external-names.*, create-names.* and observe-only-external-names keys
-# arrive here with the first import, one key per managed resource. Until then
+# V8's other external-names.*, create-names.* and observe-only-external-names
+# keys arrive here with the first import, one key per managed resource. Until then
 # V8 denies every managed resource, except new app objects that Crossplane
-# itself composes. That is intended: nothing is imported yet.
+# itself composes, and a Group on the list below. That is intended: nothing is
+# imported yet.
 #
-# Three more settings come with the first app. Until then V6, V9, V10 and V11
-# deny every app, role assignment and permission grant that is more than
-# Observe-only:
+# Settings for apps (EntraApp):
 #   owner-principal-id     object ID of the service principal the provider signs
 #                          in as in identity-apps, without a path in front
 #   external-names.groups  the groups that may get access to an app, each as
-#                          /groups/<object ID>
+#                          /groups/<object ID>, separated by commas
 #   graph-principal-id     object ID of Microsoft Graph's service principal in
 #                          this tenant, without a path in front
+#
+# The values come from the 1Password item identity-guard-params. They are not
+# credentials, but this repository is public and does not need to say them.
 #
 # Prune is disabled: removing this ConfigMap closes V5 to V11 - safe, but it
 # stops every identity write cluster-wide, the provider's own included, until it
@@ -30,3 +32,6 @@ data:
   client-id.identity-apps: "${IDENTITY_CLIENT_ID_APPS}"
   client-id.identity-ca: "${IDENTITY_CLIENT_ID_CA}"
   breakglass-group-id: "${IDENTITY_BREAKGLASS_GROUP_ID}"
+  owner-principal-id: "${IDENTITY_OWNER_PRINCIPAL_ID}"
+  graph-principal-id: "${IDENTITY_GRAPH_PRINCIPAL_ID}"
+  external-names.groups: "${IDENTITY_APP_GROUPS}"

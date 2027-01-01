@@ -3,21 +3,108 @@
 # in the "Expect:" line above it. Each one differs from the allowed app in
 # composed.yaml in one place. Never applied by Flux. Placeholder values only.
 ---
-# Expect: crossplane-azuread-v2-managed-resources (Delete in managementPolicies)
+# Expect: crossplane-azuread-v2-managed-resources (Delete on an app)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: v2-app-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture composed app
+    owners: ["placeholder-owner-principal"]
+---
+# Expect: crossplane-azuread-v2-managed-resources (Delete on a service principal)
+apiVersion: serviceprincipals.azuread.m.upbound.io/v1beta1
+kind: Principal
+metadata:
+  name: v2-principal-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    appRoleAssignmentRequired: true
+    owners: ["placeholder-owner-principal"]
+    clientIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v2-managed-resources (Delete on an approval)
+apiVersion: serviceprincipaldelegated.azuread.m.upbound.io/v1beta1
+kind: PermissionGrant
+metadata:
+  name: v2-grant-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    claimValues: ["openid"]
+    resourceServicePrincipalObjectId: placeholder-graph-principal
+    servicePrincipalObjectIdRef:
+      name: composed-principal
+---
+# Expect: crossplane-azuread-v2-managed-resources (Delete on a role)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v2-role-delete
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v2-managed-resources ("*" on a kind that may have Delete)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
-  name: v2-password-delete
+  name: v2-password-all
   namespace: identity-apps
 spec:
-  managementPolicies: ["Observe", "Create", "Delete"]
+  managementPolicies: ["*"]
   providerConfigRef:
     kind: ProviderConfig
     name: apps
   writeConnectionSecretToRef:
-    name: v2-password-delete
+    name: v2-password-all
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v2-managed-resources (LateInitialize on a kind that may have Delete)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Password
+metadata:
+  name: v2-password-late-initialize
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update", "LateInitialize", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  writeConnectionSecretToRef:
+    name: v2-password-late-initialize
+  forProvider:
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -52,7 +139,7 @@ spec:
   writeConnectionSecretToRef:
     name: v3-password-namespace
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -89,7 +176,7 @@ spec:
   writeConnectionSecretToRef:
     name: v8-composed-adopt-password
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -703,7 +790,7 @@ spec:
   initProvider:
     claimValues: ["Directory.Read.All"]
 ---
-# Expect: crossplane-azuread-v12-passwords (lives longer than 90 days)
+# Expect: crossplane-azuread-v12-passwords (lives an hour longer than 90 days)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
@@ -717,7 +804,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-too-long
   forProvider:
-    endDateRelative: 2161h
+    endDate: "END_TOO_LATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -738,11 +825,11 @@ spec:
     applicationIdRef:
       name: composed-app
 ---
-# Expect: crossplane-azuread-v12-passwords (not in whole hours)
+# Expect: crossplane-azuread-v12-passwords (end date with a time zone)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
-  name: v12-other-unit
+  name: v12-other-format
   namespace: identity-apps
 spec:
   managementPolicies: ["Observe", "Create", "Update"]
@@ -750,17 +837,17 @@ spec:
     kind: ProviderConfig
     name: apps
   writeConnectionSecretToRef:
-    name: v12-other-unit
+    name: v12-other-format
   forProvider:
-    endDateRelative: 90h9999999m
+    endDate: "2027-01-31T00:00:00+00:00"
     applicationIdRef:
       name: composed-app
 ---
-# Expect: crossplane-azuread-v12-passwords (fixed end date next to the relative one)
+# Expect: crossplane-azuread-v12-passwords (relative end date, which the provider drops)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
 kind: Password
 metadata:
-  name: v12-end-date
+  name: v12-relative-end
   namespace: identity-apps
 spec:
   managementPolicies: ["Observe", "Create", "Update"]
@@ -768,12 +855,12 @@ spec:
     kind: ProviderConfig
     name: apps
   writeConnectionSecretToRef:
-    name: v12-end-date
+    name: v12-relative-end
   forProvider:
-    endDateRelative: 2160h
+    endDateRelative: 1h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
-    endDate: "2099-01-01T00:00:00Z"
 ---
 # Expect: crossplane-azuread-v12-passwords (start date in the future)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
@@ -789,7 +876,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-start-date
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
     startDate: "2099-01-01T00:00:00Z"
@@ -808,7 +895,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-literal-app
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationId: /applications/placeholder-app-99
 ---
 # Expect: crossplane-azuread-v12-passwords (no place to store the value)
@@ -823,7 +910,7 @@ spec:
     kind: ProviderConfig
     name: apps
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
 ---
@@ -841,7 +928,7 @@ spec:
   writeConnectionSecretToRef:
     name: v12-init-provider
   forProvider:
-    endDateRelative: 2160h
+    endDate: "END_DATE"
     applicationIdRef:
       name: composed-app
   initProvider:
@@ -1043,3 +1130,170 @@ spec:
         kind: PushSecretMetadata
         spec:
           tags: ["placeholder"]
+---
+# Expect: crossplane-azuread-v3-namespaces (an AppRole in identity-people)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v3-role-namespace
+  namespace: identity-people
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: people
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v8-external-names (existing role that is not on the external-name list)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v8-composed-adopt-role
+  namespace: identity-apps
+  annotations:
+    crossplane.io/external-name: placeholder-role-99
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (a role for programs)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-for-programs
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["Application"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (a role for people and programs)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-also-for-programs
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User", "Application"]
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (app by literal ID)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-literal-app
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationId: placeholder-app-99
+---
+# Expect: crossplane-azuread-v17-app-roles (a literal ID next to the reference)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-reference-and-literal
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationId: placeholder-app-99
+    applicationIdRef:
+      name: composed-app
+---
+# Expect: crossplane-azuread-v17-app-roles (app by label)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-selector
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+    applicationIdSelector:
+      matchLabels:
+        placeholder: label
+---
+# Expect: crossplane-azuread-v17-app-roles (member types through initProvider)
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: AppRole
+metadata:
+  name: v17-init-provider
+  namespace: identity-apps
+spec:
+  managementPolicies: ["Observe", "Create", "Update"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    roleId: 99999999-9999-4999-8999-999999999999
+    value: Reader
+    displayName: Reader
+    description: Placeholder
+    allowedMemberTypes: ["User"]
+    applicationIdRef:
+      name: composed-app
+  initProvider:
+    allowedMemberTypes: ["Application"]
