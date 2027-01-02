@@ -495,6 +495,7 @@ class TemplateTest(unittest.TestCase):
         specs_ = {n: o["spec"] for n, o in w.kinds("PushSecret").items()}
         w.run(40 * DAY, every=3 * HOUR)
         self.assertEqual((w.item, w.status["retire"], w.status["problem"]), (item, "ready", ""))
+        self.assertEqual(w.entra, entra)  # none that nobody uses either
         while not w.status["problem"]:
             w.run(DAY, every=DAY)
         self.assertIn("gets no new client secret", w.status["problem"])
@@ -505,7 +506,7 @@ class TemplateTest(unittest.TestCase):
         del w.composite["metadata"]["annotations"]
         w.step()
         self.assertEqual(w.status["retire"], "")
-        w.run(HOUR)
+        w.run(2 * HOUR)
         self.assertNotEqual(w.item, item)
         self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Update"])
         self.assertEqual({o["spec"]["deletionPolicy"] for o in w.kinds("PushSecret").values()}, {"None"})
@@ -711,8 +712,11 @@ class TemplateTest(unittest.TestCase):
         for minutes in range(5):
             w = self.world()
             w.run(DAY)
+            w.now = next_period(w.now)
+            w.run(30 * MINUTE, every=5 * MINUTE)
+            self.assertEqual(len(w.entra), 2)  # the new one is there, and waits its hour
             w.composite["metadata"] |= RETIRE
-            w.run(35 * DAY, every=6 * HOUR)
+            w.run(DAY)
             old, w.onepassword_up = w.item, False
             for push in w.kinds("PushSecret").values():
                 push["status"]["syncedResourceVersion"] = ""  # External Secrets tries something
@@ -721,6 +725,30 @@ class TemplateTest(unittest.TestCase):
             w.onepassword_up = True
             w.run(HOUR)
             self.assertNotEqual(w.item, old)
+            self.assertAllReady(w)
+
+    def test_mark_taken_off_while_external_secrets_is_at_work(self):
+        """It has read the order to delete, and looks for the Secret some time later."""
+        for key in ("clientId", "clientSecret"):
+            w = self.world()
+            w.run(DAY)
+            old, w.onepassword_up = w.item, False
+            w.composite["metadata"] |= RETIRE
+            w.step()
+            read = json.dumps(w.push(key))
+            self.assertIn(FINALIZER, read)
+            del w.composite["metadata"]["annotations"]
+            w.composite["spec"]["credential"]["rotation"] = 1
+            w.external_secrets_up, w.onepassword_up = False, True
+            for _ in range(30):
+                w.run(MINUTE, every=MINUTE)
+                before = w.item, w.client_id, list(w.seen)
+                w.deliver(json.loads(read))  # World checks that the field is not emptied
+                w.item, w.client_id, w.seen = before
+            w.external_secrets_up = True
+            w.run(HOUR, every=5 * MINUTE)
+            self.assertNotEqual(w.item, old)
+            self.assertEqual(len(w.copies()), 1)
             self.assertAllReady(w)
 
     def test_field_emptied_by_external_secrets(self):

@@ -64,7 +64,7 @@
 # When in doubt everything stays as it is, and the EntraApp is not ready. Where a person
 # has to act, status.problem says so.
 #
-# Four limits:
+# Five limits:
 # - Nobody looks whether 1Password still has the right value. If somebody changes or
 #   deletes it there, raise credential.rotation by one.
 # - If somebody deletes a brand-new client secret in Entra while the provider or 1Password
@@ -75,6 +75,10 @@
 #   to take access away, the provider keeps trying, but the EntraApp does not show it.
 #   Then there is a RoleAssignment that stays in deletion. The same goes for an old
 #   client secret.
+# - The two fields are written one after the other. If 1Password refuses only one of them, for
+#   example because the item has that label twice, the item holds a pair that does not fit.
+#   That matters when the item held another app registration before. The EntraApp is not
+#   ready then, and the old client secret stays in Entra.
 # - The Entra IDs are only known in the cluster. After a rebuild without a backup of these
 #   objects, the same file asks for a new app, and Entra refuses it because the name is
 #   taken (preventDuplicateNames). The app keeps working until its client secret expires.
@@ -99,7 +103,7 @@
 #   its parts must be ready before that. status.retire says when, and V18 waits for it.
 # - Until then nothing changes for the people who use the app, and without the annotation
 #   everything is as it was. V21 refuses a deletion for an app that is not marked.
-# - A marked app is frozen: nothing new goes to 1Password, also when the rotation is raised.
+# - A marked app is frozen: it gets no new client secret, also when the rotation is raised.
 #   So the order to delete is given once, and nothing can come between that and the deletion.
 #   After a leak, delete the EntraApp, which ends the client secret too, or take the mark off.
 #   If the mark stays for so long that the client secret is about to expire, status.problem
@@ -112,9 +116,9 @@
 #   again (2.15.0, tried on 2027-01-02, and the same in 3.0.0). So each field has its own.
 # - With the order to delete, External Secrets also empties a field when the Secret it reads
 #   is not there, and does not fill it again by itself. So a PushSecret only gets that order
-#   when its Secret is there, and all those Secrets stay until the order is gone. If somebody
-#   deletes one by hand in the seconds before External Secrets is done, the field is emptied
-#   too early, and status.problem says how to fill it again.
+#   when its Secret is there, and all those Secrets stay until External Secrets has taken its
+#   finalizer off again. If somebody deletes one by hand in the seconds before External Secrets
+#   is done, the field is emptied too early, and status.problem says how to fill it again.
 # - Not known here, so it stays: what the app had before a rebuild without a backup (see
 #   the limits above), and an app registration whose making was cut off before its ID was
 #   recorded. Nobody can sign in to either one for long, and a new app cannot take the name.
@@ -128,7 +132,9 @@
 # Undoing this with a Git revert is safe, also with apps in use (tested on 2026-12-31):
 # nothing is deleted, and apps and client secrets keep working. But nothing is renewed
 # either, while an EntraApp can still say it is ready. Put it back before the earliest
-# status.credential.expiresAt; that is almost 60 days if no renewal failed before.
+# status.credential.expiresAt; that is almost 60 days if no renewal failed before. One
+# exception: before going back to a version with one PushSecret for both fields, take the
+# mark to retire off every app and wait until it is ready. Otherwise the client ID goes.
 #
 # Prune is disabled: without the template no EntraApp is looked after.
 apiVersion: apiextensions.crossplane.io/v1
@@ -402,7 +408,7 @@ spec:
             {{- $secretName = printf "%s%s.%s" $signIn $active $p.keyId }}
             {{- $signInData = dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
             {{- end }}
-            {{- /* Nothing new for an app that is marked to be retired. */}}
+            {{- /* Nothing else for an app that is marked to be retired. */}}
             {{- if and $retire (ne $secretName $askedSecret) }}
             {{- $secretName = $askedSecret }}
             {{- $signInData = dig (printf "sign-in-%s" (trimPrefix $signIn $secretName)) "resource" "data" dict $observed }}
@@ -452,7 +458,7 @@ spec:
             {{- else }}
             {{- $p := get $passwords $asked | default dict }}
             {{- if or (ne (dig "keyId" "" $p) $askedId) (lt (dig "left" 0 $p | int64) 1209600) (lt (dig "rotation" 0 $p | int64) $rotation) }}
-            {{- $problems = append $problems "An app that is marked to be retired gets no new client secret. Remove its file, or take the mark off" }}
+            {{- $problems = append $problems "An app that is marked to be retired gets no new client secret. Remove its file once status.retire says ready, or take the mark off" }}
             {{- end }}
             {{- end }}
             {{- end }}
@@ -470,7 +476,8 @@ spec:
 
             {{- /* Keep the wanted one and everything else, until a newer one that works
                    has been in 1Password long enough. */}}
-            {{- $keepKeys := list $wanted }}
+            {{- $keepKeys := list }}
+            {{- if or (not $retire) (hasKey $passwords $wanted) }}{{ $keepKeys = list $wanted }}{{ end }}
             {{- range $key, $p := $passwords }}
             {{- $expired := false }}
             {{- range $deliveries }}
@@ -698,10 +705,10 @@ spec:
                 endDate: {{ dateInZone "2006-01-02T15:04:05Z" $end "UTC" | toJson }}
             {{- end }}
 
-            {{- /* With an order to delete around, every Secret there is stays. See "Retiring an
-                   app" above. */}}
+            {{- /* With an order to delete around, every Secret there is stays. The finalizer says
+                   that External Secrets may still be working on it. See "Retiring an app". */}}
             {{- $copies := dict }}
-            {{- if or $retire (eq $fields.clientId.policy "Delete") (eq $fields.clientSecret.policy "Delete") }}
+            {{- if or $retire (eq $fields.clientId.policy "Delete") (eq $fields.clientSecret.policy "Delete") $fields.clientId.finalizer $fields.clientSecret.finalizer }}
             {{- range $resourceName, $r := $observed }}
             {{- if hasPrefix "sign-in-" $resourceName }}{{ $_ := set $copies $resourceName $r.resource.data }}{{ end }}
             {{- end }}

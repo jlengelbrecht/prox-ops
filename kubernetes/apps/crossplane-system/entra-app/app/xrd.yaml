@@ -205,7 +205,7 @@ spec:
                   description: Why a part of the file is not carried out. Empty most of the time.
                   type: string
                 retire:
-                  description: Empty for an app in use. For one that is marked to be retired, waiting or ready. Only when it says ready, the EntraApp can be deleted.
+                  description: Empty for an app in use. For one that is marked to be retired, waiting or ready. Only when it says ready, the EntraApp can be deleted. Still waiting after an hour, and problem is empty? Take the mark off, raise credential.rotation by one, and mark it again half an hour later.
                   type: string
                 clientId:
                   type: string
