@@ -382,6 +382,32 @@ class Contract(unittest.TestCase):
         with self.assertRaises(sqlite3.Error):
             shadow.snapshot()
 
+    def test_existing_pin_survives_outage_but_cannot_qualify_until_reverified(self):
+        self.observer()
+        self.run_job()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        self.clock.return_value += correlation.MAX_AGE
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        self.feed["at"] = self.clock.return_value
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        self.channel.unlink()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+
+    def test_withdrawal_survives_failure_of_final_drop_scan(self):
+        self.observer()
+        self.run_job()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        with (
+            patch.object(shadow, "links", side_effect=[shadow.links(), {}]),
+            patch.object(shadow, "active", side_effect=[shadow.active(), OSError()]),
+            self.assertRaises(OSError),
+        ):
+            shadow.snapshot()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
     def test_changed_feed_mid_read_invalidates_snapshot(self):
         self.observer()
         self.run_job()

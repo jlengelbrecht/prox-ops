@@ -138,13 +138,25 @@ def history(path):
         raise
 
 
-def pin(db, header, head, link, engine, pack):
+def commitment(link, engine, pack):
+    return sha(encode([link[0], engine, pack])) if link else None
+
+
+def pin(db, header, head, feed, engine, pack):
     """A lost or changed binding permanently retires this attempt."""
     key = head["attempt"]
-    intent = None
+    if feed is None:
+        # Unknown on first sight cannot establish authority. Preserve an
+        # existing pin through an outage, without returning a usable intent.
+        with db:
+            db.execute(
+                "INSERT OR IGNORE INTO pins(attempt,revoked) VALUES (?,1)", (key,)
+            )
+        return None
+    link = feed.get(key)
+    intent = commitment(link, engine, pack)
     if link:
-        intent, target, grab, c = link
-        intent = sha(encode([intent, engine, pack]))
+        _, target, grab, c = link
         if (c["source"], c["category"], c["manifest"]) != (
             head["source"],
             head["category"],

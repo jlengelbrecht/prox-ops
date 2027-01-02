@@ -67,7 +67,31 @@ def links():
             evidence(ROOT / "feed/current.json", OWNERS["feed"], 65536)
         )
     except INVALID:
-        return {}
+        return None  # Distinct from a fresh, explicitly empty batch.
+
+
+def inputs(history):
+    """Commit withdrawals on each read before any further filesystem access."""
+    feed = links()
+    pinned = history.execute(
+        "SELECT attempt,intent FROM pins WHERE revoked=0"
+    ).fetchall()
+    retire = "UPDATE pins SET revoked=1 WHERE attempt=?"
+    if feed is not None:
+        with history:
+            history.executemany(
+                retire,
+                [
+                    (key,)
+                    for key, intent in pinned
+                    if correlation.commitment(feed.get(key), ENGINE, PACK) != intent
+                ],
+            )
+    keys = active()
+    live = {k for _, k in keys}
+    with history:
+        history.executemany(retire, [(k,) for k, _ in pinned if k not in live])
+    return feed, keys
 
 
 def workers(db, history):
@@ -103,7 +127,7 @@ def workers(db, history):
     return records
 
 
-def observe(db, history, source, key, link, batch):
+def observe(db, history, source, key, feed, batch):
     row = db.execute("SELECT manifest FROM batches WHERE attempt=?", (key,)).fetchone()
     if not row:
         return "hold", ["no-whole-job"]
@@ -112,7 +136,7 @@ def observe(db, history, source, key, link, batch):
     require(
         head["source"] == source and head["attempt"] == key and "profile" not in head
     )
-    intent = correlation.pin(history, header, head, link, ENGINE, PACK)
+    intent = correlation.pin(history, header, head, feed, ENGINE, PACK)
     prior = correlation.prior(history, head)
     if not intent:
         if prior is True:
@@ -153,42 +177,16 @@ def snapshot():
         db.execute("SELECT outcome FROM intake LIMIT 0")
         with closing(correlation.history(ROOT / "history/shadow.db")) as history:
             batch = workers(db, history)
-            keys = active()
-            current = links()
-            # Removing a drop also retires a previously correlated attempt.
-            with history:
-                live = {k for _, k in keys}
-                pinned = history.execute(
-                    "SELECT attempt FROM pins WHERE revoked=0"
-                ).fetchall()
-                history.executemany(
-                    "UPDATE pins SET revoked=1 WHERE attempt=?",
-                    [row for row in pinned if row[0] not in live],
-                )
+            current, keys = inputs(history)
             for source, key in keys:
                 try:
-                    outcome, codes = observe(
-                        db, history, source, key, current.get(key), batch
-                    )
+                    outcome, codes = observe(db, history, source, key, current, batch)
                 except INVALID:
                     outcome, codes = "hold", ["invalid-input"]
                 counts[outcome] += 1
                 reasons.update(codes)
             stable = batch == workers(db, history)
-            final = links()
-            remaining = active()
-            if current != final or keys != remaining:
-                # A withdrawal observed at the end of the pass must survive
-                # even if an older feed is replayed before the next poll.
-                with history:
-                    history.executemany(
-                        "UPDATE pins SET revoked=1 WHERE attempt=?",
-                        [
-                            (k,)
-                            for s, k in keys
-                            if (s, k) not in remaining or current.get(k) != final.get(k)
-                        ],
-                    )
+            if (current, keys) != inputs(history):
                 raise ValueError("changed batch")
             require(stable)
     return {
