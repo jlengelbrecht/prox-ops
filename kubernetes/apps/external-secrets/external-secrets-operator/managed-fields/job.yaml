@@ -1,10 +1,11 @@
 ---
-# Looks once which objects still name v1beta1 in metadata.managedFields, and writes it in its
-# log. It changes nothing. A change to this Job needs another name.
+# Rewrites the entries in metadata.managedFields that still name v1beta1, and nothing else in
+# those objects. It is only done when no object of the four kinds names it any more. Running it
+# again does no harm. A change to this Job needs another name.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: external-secrets-managed-fields-look
+  name: external-secrets-managed-fields-rewrite
 spec:
   backoffLimit: 1
   activeDeadlineSeconds: 600
@@ -23,21 +24,18 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: look
+        - name: rewrite
           image: ghcr.io/controlplaneio-fluxcd/flux-operator-cli:v0.62.1@sha256:a99df9f7c6e17a25ace20518d5e037175670a9654ed71f8c6c76fb3af9f39915
           command: [sh, -euc]
           args:
             - |
+              for kind in ExternalSecret ClusterSecretStore; do
+                flux-operator migrate resources --kind="$kind" --api-version=external-secrets.io/v1 -A --timeout=5m
+              done
               for kind in ExternalSecret ClusterExternalSecret SecretStore ClusterSecretStore; do
-                echo "== $kind"
-                names=$(kubectl get "$kind.v1.external-secrets.io" -A -o name)
-                if [ -z "$names" ]; then echo "there are none"; continue; fi
-                flux-operator migrate resources --kind="$kind" --api-version=external-secrets.io/v1 -A --dry-run --timeout=5m
-                entries=$(kubectl get "$kind.v1.external-secrets.io" -A -o go-template='{{range $o := .items}}{{range .metadata.managedFields}}{{or $o.metadata.namespace "-"}}/{{$o.metadata.name}}{{"\t"}}{{.operation}}{{"\t"}}{{.manager}}{{"\t"}}{{or .subresource "-"}}{{"\t"}}{{.apiVersion}}{{"\n"}}{{end}}{{end}}')
-                echo "how many objects have which entry:"
-                echo "$entries" | cut -f2- | sort | uniq -c
-                echo "the same manager twice on one object, with two versions (a rewrite keeps only one of them):"
-                echo "$entries" | awk -F'\t' '{ k = $1 FS $2 FS $3 FS $4; if (k in v && v[k] != $5) print k; v[k] = $5 }'
+                old=$(kubectl get "$kind.v1.external-secrets.io" -A -o go-template='{{range $o := .items}}{{range .metadata.managedFields}}{{if ne .apiVersion "external-secrets.io/v1"}}{{or $o.metadata.namespace "-"}}/{{$o.metadata.name}} {{.manager}} {{.apiVersion}}{{"\n"}}{{end}}{{end}}{{end}}')
+                if [ -n "$old" ]; then echo "$kind, still old:"; echo "$old"; exit 1; fi
+                echo "$kind: no old entries"
               done
           env:
             - name: HOME
