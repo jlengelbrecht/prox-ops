@@ -1113,7 +1113,7 @@ Service and DNS while other senders rely on them. No PVC deletion is needed.
 
 ## Read-only Wazuh MCP
 
-The [GenSecAI server](https://github.com/gensecaihq/Wazuh-MCP-Server)
+The [GenSecAI server](https://github.com/alokemajumder/Wazuh-MCP-Server)
 runs separately in `siem`. Its single tool `get_alerts_aggregated` counts only
 indexed rules 100101 and 100102 by Wazuh ingestion time. Use
 `timestamp_start` of `now-5m`, `now-15m`, `now-30m`, `now-1h`, `now-6h`,
