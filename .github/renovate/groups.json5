@@ -182,10 +182,12 @@
       "separateMinorPatch": true
     },
     {
-      "description": "Security - External Secrets",
-      "groupName": "🔐 Security: Secrets",
+      // "connect" is the chart of 1Password Connect. As "/connect/" it also took in Open
+      // Connector, and External Secrets then waited two months for the others in this group.
+      "description": "Security - 1Password",
+      "groupName": "🔐 Security: 1Password",
       "matchDatasources": ["docker", "helm"],
-      "matchPackageNames": ["/external-secrets/", "/1password/", "/onepassword/", "/connect/"],
+      "matchPackageNames": ["/1password/", "/onepassword/", "connect"],
       "separateMinorPatch": true
     },
     {

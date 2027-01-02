@@ -622,6 +622,12 @@
       separateMinorPatch: true,
     },
     {
+      description: 'Keep Open Connector patches separate from minor upgrades',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['ghcr.io/oomol-lab/open-connector'],
+      separateMinorPatch: true,
+    },
+    {
       description: 'Wait 3 days for database updates',
       minimumReleaseAge: '3 days',
       prBodyNotes: [
@@ -944,7 +950,8 @@
       description: 'Cap open major-update PRs so they cannot fill the shared queue',
       matchUpdateTypes: ['major'],
       // FileFlows' YY roll-over reads as a major but auto-merges; it uses the global limits.
-      matchPackageNames: ['!revenz/fileflows'],
+      // External Secrets has its own rule at the end.
+      matchPackageNames: ['!revenz/fileflows', '!external-secrets'],
       prConcurrentLimit: 10,
       branchConcurrentLimit: 15,
       // A major never merges by itself, so it waits on the Dependency Dashboard until
@@ -1261,6 +1268,19 @@
       matchFileNames: ['kubernetes/apps/siem/yara-x/app/**'],
       groupName: 'YARA-X inspection worker',
       automerge: false,
+      ignoreTests: false,
+    },
+    {
+      // Nearly every secret goes through it, and it was left a year behind when minors and
+      // majors waited for a person. Instead the job in flux-local.yaml tries each update with
+      // every ExternalSecret, and the merge queue judges it and watches it afterwards.
+      description: 'External Secrets: merge every update, majors too, after a week and its upgrade test',
+      matchDatasources: ['helm'],
+      matchPackageNames: ['external-secrets'],
+      matchUpdateTypes: ['major', 'minor', 'patch'],
+      minimumReleaseAge: '7 days',
+      automerge: true,
+      automergeType: 'pr',
       ignoreTests: false,
     },
   ],

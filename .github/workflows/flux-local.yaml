@@ -117,6 +117,40 @@ jobs:
           fi
           python tests/litellm/qualify_stock_image.py "${args[@]}"
 
+  # Renovate merges External Secrets by itself, so an update must pass this first.
+  external-secrets-upgrade:
+    name: External Secrets Upgrade
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the PR merged into its base
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Detect External Secrets changes
+        id: changes
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- kubernetes/apps/external-secrets/external-secrets-operator tests/external-secrets .github/workflows/flux-local.yaml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Setup Python
+        if: steps.changes.outputs.changed == 'true'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - name: Upgrade it on a throwaway cluster, with every ExternalSecret
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          python -m pip install PyYAML==6.0.3
+          old="$(git show HEAD^1:kubernetes/apps/external-secrets/external-secrets-operator/app/helmrelease.yaml | sed -nE 's/^ +version: *"?([0-9][0-9A-Za-z.+-]*)"?$/\1/p')"
+          python tests/external-secrets/test_upgrade.py "$old"
+
   test:
     name: Flux Local Test
     needs: pre-job
@@ -410,14 +444,14 @@ jobs:
 
   flux-local-status:
     name: Flux Local Success
-    needs: ["pre-job", "test", "diff", "nyctr-release-match", "litellm-stock-image"]
+    needs: ["pre-job", "test", "diff", "nyctr-release-match", "litellm-stock-image", "external-secrets-upgrade"]
     runs-on: ubuntu-latest
     if: ${{ always() }}
     steps:
       # This aggregate is already required by the main-branch ruleset.
       # Missing, skipped or cancelled release checks must never count as green.
       - name: Required release guard passed?
-        if: ${{ needs.nyctr-release-match.result != 'success' || needs.litellm-stock-image.result != 'success' || needs.pre-job.result != 'success' }}
+        if: ${{ needs.nyctr-release-match.result != 'success' || needs.litellm-stock-image.result != 'success' || needs.external-secrets-upgrade.result != 'success' || needs.pre-job.result != 'success' }}
         run: exit 1
 
       # Check the test job - diff jobs are informational
