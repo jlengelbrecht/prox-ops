@@ -27,7 +27,7 @@ SERVERS = [("external-secrets", "onepassword-connect"), ("identity-system", "one
 FAKE = "http://fake.fake.svc:8080"
 # API versions that the live cluster stores nothing in any more: every object was written again and
 # status.storedVersions of the CRDs was cleaned. This fresh cluster cannot know that.
-MIGRATED = set()
+MIGRATED = {"v1beta1"}
 TMP = pathlib.Path(tempfile.mkdtemp())
 
 
