@@ -90,12 +90,15 @@ class Gate:
         if last is not None:
             links[last] = links.pop(last)
         headers = {k: self.headers[k] for k in links}
-        updated, _ = revalidate.check_sources(
-            active, headers, self.snapshot, first_failure=True
-        )
-        if updated == active:
-            return False
+        # Reserve the write before a remote observation. An audit reader
+        # cannot then prevent us from committing a known withdrawal.
         with db:
+            db.execute("BEGIN EXCLUSIVE")
+            updated, _ = revalidate.check_sources(
+                active, headers, self.snapshot, first_failure=True
+            )
+            if updated == active:
+                return False
             db.execute("UPDATE batch SET pending=?", (updated,))
         return True
 

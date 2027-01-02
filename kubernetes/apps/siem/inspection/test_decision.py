@@ -456,19 +456,56 @@ class Contract(unittest.TestCase):
             self.clock.return_value -= 1
             return result
 
-        with patch.object(decision, "evaluate", side_effect=rollback):
-            with self.assertRaises(ValueError):
-                gate.record(self.key, evidence, self.confirm)
+        with (
+            patch.object(decision, "evaluate", side_effect=rollback),
+            self.assertRaises(ValueError),
+        ):
+            gate.record(self.key, evidence, self.confirm)
         self.assertEqual(self.recorded(gate), [])
 
-    def test_publisher_refuses_busy_commit_lock(self):
+    def test_publisher_refuses_busy_locks_before_read_and_commit(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
         gate = self.publisher()
+        snapshot = Mock(wraps=gate.snapshot)
         reader = sqlite3.connect(gate.path.as_uri() + "?mode=ro", uri=True)
-        try:
+
+        def audit():
             reader.execute("BEGIN")
             reader.execute("SELECT * FROM simulated").fetchall()
+
+        def observe(key):
+            # A new reader arriving during the sweep cannot prevent its commit.
             with self.assertRaises(sqlite3.OperationalError):
-                gate.record(self.key, self.proof, self.confirm)
+                audit()
+            reader.rollback()
+            return gate.snapshot(key)
+
+        try:
+            reader.execute("PRAGMA busy_timeout=0")
+            audit()
+            with self.assertRaises(sqlite3.OperationalError):
+                replace(gate, snapshot=snapshot).reconcile(self.exchange)
+            snapshot.assert_not_called()
+            reader.rollback()
+
+            # Acquire a reader only after both source sweeps finish.
+            def busy_digest():
+                digest = gate.installed()
+                if snapshot.call_count == 4:
+                    audit()
+                return digest
+
+            with self.assertRaises(sqlite3.OperationalError):
+                replace(gate, snapshot=snapshot, installed=busy_digest).record(
+                    self.key, self.proof, self.confirm
+                )
+            self.assertEqual(snapshot.call_count, 4)
+            reader.rollback()
+            (self.root / f"{1:032x}" / "first.mp4").unlink()
+            updated = replace(gate, snapshot=observe).reconcile(self.exchange)
+            self.assertEqual(list(correlation.correlate(updated)), [self.key])
         finally:
             reader.close()
         self.assertEqual(self.recorded(gate), [])
