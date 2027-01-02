@@ -337,6 +337,34 @@ class Contract(unittest.TestCase):
         self.channel.write_bytes(old)
         self.assertEqual(shadow.snapshot()["counts"]["hold"], 4)
 
+    def test_retry_cannot_extend_release_deadline(self):
+        key = self.submit(members={"clip.mp4": VIDEO})
+        intake.process(self.db, "q", key, 8)
+        job, = (self.root / "inbox").iterdir()
+        with patch.object(inspect_job, "antivirus", side_effect=ConnectionResetError):
+            inspect_job.process(job, "av")
+            self.clock.return_value += 45
+            inspect_job.process(job, "av")
+        self.clock.return_value += 90
+        self.collect(key)
+        deadline = self.now + inspect_job.TTL
+        self.assertEqual(self.check("candidate")["expires"], deadline)
+        name, raw = self.args["av"][0]
+        receipt = json.loads(raw)
+        report = json.loads(self.args["reports"][0][1])
+        self.assertEqual(receipt["at"], self.now)
+        self.assertEqual(report["at"], self.now + 135)
+        self.assertEqual(report["expires"], deadline)
+        report["pack"] = assets.PACK
+        request = dict(job=name, route="q", policy=authority.POLICY,
+                       action="release", until=deadline)
+        self.clock.return_value = deadline - 1
+        authority.validate(name, VIDEO, request, receipt, report)
+        self.clock.return_value = deadline
+        self.check("hold")
+        with self.assertRaises(ValueError):
+            authority.validate(name, VIDEO, request | {"until": deadline + 1}, receipt, report)
+
     def test_delayed_av_retry_respects_binding_and_positive_history(self):
         self.observer()
         self.run_job()

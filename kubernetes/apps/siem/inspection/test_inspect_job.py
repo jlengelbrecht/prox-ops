@@ -96,7 +96,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(list((gate.AV / gate.ATTEMPTS).iterdir())), 2)
 
     def test_restart_spends_slot_and_revalidates_bytes(self):
-        self.assertEqual(gate.reserve_scan(self.job), 1)
+        self.assertEqual(gate.reserve_scan(self.job)[0], 1)
         self.age_scan(1, 50)
         self.job.write_bytes(b"changed")
         with patch.object(gate, "antivirus") as scan:
@@ -106,7 +106,7 @@ class Contract(unittest.TestCase):
 
     def test_abandoned_attempts_are_bounded(self):
         for i in (1, 2, 3):
-            self.assertEqual(gate.reserve_scan(self.job), i)
+            self.assertEqual(gate.reserve_scan(self.job)[0], i)
             self.age_scan(i, 100)
         with patch.object(gate, "antivirus") as scan:
             gate.cycle("av")
@@ -114,7 +114,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.verdict(), "hold")
 
     def test_expired_retry_and_unsafe_marker(self):
-        self.assertEqual(gate.reserve_scan(self.job), 1)
+        self.assertEqual(gate.reserve_scan(self.job)[0], 1)
         self.age_scan(1, gate.TTL + 1)
         with self.assertRaises(ValueError):
             gate.reserve_scan(self.job)

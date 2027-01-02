@@ -195,6 +195,7 @@ def reserve_scan(job):
         sync_directory(AV)
 
     now = time.time()
+    started = now
     previous = 0.0
     for number, delay in enumerate((0, *RETRY_DELAYS), start=1):
         marker = root / f"{job.name}.{number}"
@@ -206,12 +207,17 @@ def reserve_scan(job):
             # One writer per volume. Exclusive names survive restarts and
             # prevent overlapping workers from claiming the same scan ID.
             with marker.open("xb") as stream:
+                # Persist the worker clock used for the receipt, including
+                # across a restart on a different node or filesystem clock.
+                os.utime(stream.fileno(), (now, now))
                 os.fsync(stream.fileno())
             sync_directory(root)
-            return number
+            return number, int(started)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
         require(info.st_nlink == 1 and info.st_size == 0)
         previous = info.st_mtime
+        if number == 1:
+            started = previous
         require(-5 <= now - previous < TTL)
     raise ValueError("scan budget exhausted")
 
@@ -294,9 +300,10 @@ def process(job, role):
     report = {"job": job.name, "at": int(time.time())}
     try:
         if role == "av":
-            number = reserve_scan(job)
-            if number is None:
+            slot = reserve_scan(job)
+            if slot is None:
                 return
+            number, report["at"] = slot
         data = read(job, MAX_SIZE)
         require(hashlib.sha256(data).hexdigest() == JOB.fullmatch(job.name)[2])
         report["bytes"] = len(data)
