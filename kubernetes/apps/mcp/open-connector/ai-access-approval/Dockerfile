@@ -1,4 +1,4 @@
-FROM ghcr.io/oomol-lab/open-connector:v1.11.0@sha256:6d19b9bd61cab8599415a3264e23b10051499d1822dcc590be1fe5255f07b751 AS runtime
+FROM ghcr.io/oomol-lab/open-connector:v1.13.0@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b AS runtime
 FROM docker.io/library/node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 RUN apk add --no-cache git
 WORKDIR /src
