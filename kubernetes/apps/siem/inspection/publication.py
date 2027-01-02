@@ -13,6 +13,7 @@ from pathlib import Path
 
 import correlation
 import decision
+import reinspect
 import revalidate
 import whole
 from sources import require, sha
@@ -173,14 +174,21 @@ class Gate:
                 quarantined=item.quarantined,
             )
             require(result["disposition"] == "candidate")
+            feed_at = json.loads(active)["at"]
+            earliest, deadline = reinspect.intersect_databases(
+                max(wall, feed_at),
+                min(
+                    feed_at + correlation.MAX_AGE,
+                    result["expires"],
+                    wall + ROUND_SECONDS,
+                ),
+                item,
+            )
             with db:
                 db.execute(
                     "INSERT INTO simulated VALUES (?,?,?,?)",
                     (attempt, result["binding"], sha(active), time.time()),
                 )
                 # Last check inside the transaction. A timeout rolls back the record.
-                _links(active)
-                require(
-                    wall <= time.time() < min(result["expires"], wall + ROUND_SECONDS)
-                )
                 require(0 <= time.monotonic() - start < ROUND_SECONDS)
+                require(earliest <= time.time() < deadline)

@@ -418,6 +418,29 @@ class Contract(unittest.TestCase):
             gate.record(self.key, self.proof, cancel)
         self.assertEqual(self.recorded(gate), [])
 
+    def test_publisher_expiry_between_evaluation_and_commit(self):
+        gate = self.publisher()
+        evaluate = decision.evaluate
+
+        def tick(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            self.assertEqual(result["disposition"], "candidate")
+            self.clock.return_value += 1
+            return result
+
+        built = time.gmtime(self.now - 72 * 3600 + 1)
+        database = self.policy["engine"] + "/12345/" + time.strftime(
+            "%a %b %d %H:%M:%S %Y", built
+        )
+        old = {k: self.change(k, database=database) for k in ("av", "reports")}
+        with patch.object(decision, "evaluate", side_effect=tick):
+            with patch.dict(self.args, old), self.assertRaises(ValueError):
+                gate.record(self.key, self.proof, self.confirm)
+            self.clock.return_value = self.now + correlation.MAX_AGE - 1
+            with self.assertRaises(ValueError):
+                gate.record(self.key, self.proof, self.confirm)
+        self.assertEqual(self.recorded(gate), [])
+
     def test_publisher_source_changed_during_confirmation(self):
         gate = self.publisher()
 
