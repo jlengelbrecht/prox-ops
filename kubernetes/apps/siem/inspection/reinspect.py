@@ -134,7 +134,6 @@ def reserve(
 
     receipt = {
         "schema": "shadow-rescan-v1",
-        "at": int(time.time()),
         "parent": held.attempt,
         "pin": held.pinned,
         "control": control.attempt,
@@ -149,6 +148,14 @@ def reserve(
         and not journal.is_symlink()
         and not journal.stat().st_mode & 0o077
     )
+    # A large envelope can take us across the feed, evidence or database
+    # freshness deadline. Revalidate after hashing, before spending the parent.
+    _verify(db, control, links, engine, pack, "candidate")
+    _verify(db, held, links, engine, pack, "hold")
+    now = time.time()
+    require(0 <= now - doc["at"] < correlation.MAX_AGE)
+    require(0 <= now - old["at"] < inspect_job.TTL)
+    receipt["at"] = int(now)
     with (journal / held.attempt).open("xb") as out:
         out.write(correlation.encode(receipt))
         out.flush()

@@ -587,6 +587,27 @@ class Contract(unittest.TestCase):
             self.assertEqual(sum(task.result() for task in attempts), 1)
         self.assertEqual(len(list(args["journal"].iterdir())), 1)
 
+    def test_rescan_expiry_during_preparation_leaves_approval_unused(self):
+        args = self.reinspection()
+        decode = whole.decode
+
+        def advance_during_decode(*values):
+            result = decode(*values)
+            self.clock.return_value += 0.02
+            return result
+
+        for deadline in (
+            self.feed["at"] + correlation.MAX_AGE,
+            self.now + inspect_job.TTL,
+        ):
+            if deadline == self.now + inspect_job.TTL:
+                args["feed"] = encode(self.feed | {"at": deadline - 1})
+            self.clock.return_value = deadline - 0.01
+            with patch.object(whole, "decode", side_effect=advance_during_decode):
+                with self.assertRaises(ValueError):
+                    reinspect.reserve(self.db, **args)
+            self.assertFalse(list(args["journal"].iterdir()))
+
     def test_rescan_requires_recovery_after_the_hold(self):
         args = self.reinspection(delay=0)
         with self.assertRaises(ValueError):
