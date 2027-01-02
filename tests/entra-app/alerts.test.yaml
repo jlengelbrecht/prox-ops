@@ -149,11 +149,11 @@ tests:
           - {labels: '{alertname="PushSecretNotReady",namespace="identity-apps",name="p"}', value: 1}
           - {labels: '{alertname="ExternalSecretNotReady",namespace="a",name="s"}', value: 1}
 
-  - name: one part runs without a working pod, one is gone
+  - name: two parts run without a working pod, one is gone
     interval: 1m
     input_series:
       - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="crossplane"}'
-        values: '1x60'
+        values: '0x60'
       - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="provider-azuread-1a"}'
         values: '0x60'
     promql_expr_test:
@@ -163,6 +163,7 @@ tests:
       - expr: count by (part) (ALERTS{alertname="EntraControllerDown",alertstate="firing"})
         eval_time: 31m
         exp_samples:
+          - {labels: '{part="crossplane"}', value: 1}
           - {labels: '{part="function-go-templating"}', value: 1}
           - {labels: '{part="provider-azuread"}', value: 1}
 
@@ -176,3 +177,7 @@ tests:
       - expr: count(ALERTS{alertname="EntraMetricsMissing",alertstate="firing"}) > bool 0
         eval_time: 31m
         exp_samples: [{labels: '{}', value: 1}]
+      # Nobody knows whether Crossplane runs, so nothing claims that it does not.
+      - expr: count(ALERTS{alertname="EntraControllerDown"}) or vector(0)
+        eval_time: 40m
+        exp_samples: [{labels: '{}', value: 0}]

@@ -48,7 +48,7 @@ spec:
             namespace: identity-apps
           annotations:
             summary: "The client secret of Entra app {{ $labels.entra_app }} was not renewed"
-            description: "It has {{ $value | humanizeDuration }} left. A renewal is at least two weeks late. Look at the EntraApp first. Raising credential.rotation in its file asks for a new one, but check before that the ExternalSecret of the app works: the old client secret is then deleted 2 hours after the new one is in 1Password. The number can never go down again; the cluster refuses that, for every app file at once."
+            description: "It has {{ $value | humanizeDuration }} left. A renewal is at least two weeks late. Look at the EntraApp first. Raising credential.rotation in its file asks for a new one, but check before that the ExternalSecret of the app works and that the app picks up a new value: the old client secret is then deleted 2 hours after the new one is in 1Password. The number can never go down again; the cluster refuses that, for every app file at once."
 
         - alert: EntraAppSecretAboutToExpire
           expr: max by (entra_app) (kube_entra_app_secret_expires_timestamp_seconds) - time() < 14 * 86400
@@ -59,7 +59,7 @@ spec:
             namespace: identity-apps
           annotations:
             summary: "Nobody can sign in to {{ $labels.entra_app }} in {{ $value | humanizeDuration }}"
-            description: "Its client secret expires then and no new one is in 1Password. Raise credential.rotation in its file. If that does not help within half an hour, make a client secret by hand in Entra and put it in the 1Password item of the app. The next renewal replaces it there; delete it in Entra after that."
+            description: "Its client secret expires then and no new one is in 1Password. Raise credential.rotation in its file. If that does not help within half an hour, make a client secret by hand in Entra and put it in the 1Password item of the app. The next renewal replaces it there. Delete it in Entra a few hours after that, once the app has the new one."
 
         - alert: EntraAppSecretDateUnknown
           expr: |
@@ -130,12 +130,16 @@ spec:
             description: "Failing for two hours. The app keeps the last value it got, which stops working when it is replaced in 1Password or expires. Its Ready condition says why: often an item or field that was renamed."
 
         # When one of these stops, everything above keeps its last state and looks healthy.
-        # The names end in a hash that changes with the version.
+        # The names end in a hash that changes with the version. The last line keeps it
+        # quiet when kube-state-metrics itself is away; EntraMetricsMissing covers that.
         - alert: EntraControllerDown
           expr: |
-            label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="crossplane"} > 0), "part", "crossplane", "", "")
-            or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"function-go-templating-.+"} > 0), "part", "function-go-templating", "", "")
-            or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"provider-azuread-.+"} > 0), "part", "provider-azuread", "", "")
+            (
+              label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="crossplane"} > 0), "part", "crossplane", "", "")
+              or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"function-go-templating-.+"} > 0), "part", "function-go-templating", "", "")
+              or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"provider-azuread-.+"} > 0), "part", "provider-azuread", "", "")
+            )
+            and on () count(kube_deployment_status_replicas_available)
           for: 30m
           labels:
             severity: warning
@@ -143,7 +147,7 @@ spec:
             namespace: crossplane-system
           annotations:
             summary: "{{ $labels.part }} is not running"
-            description: "No working pod for 30 minutes. Sign-in goes on, but nothing in Entra follows the files and no client secret is renewed. The other alerts on Entra cannot see this, because the objects keep their last state."
+            description: "No working pod for 30 minutes. Sign-in goes on, but changes to the files may not reach Entra and no client secret is renewed. The other alerts on Entra cannot see this, because the objects keep their last state."
 
         # There is always at least one group. An app is not certain yet: add
         # absent(kube_entra_app_created_timestamp_seconds) with the first lasting one.
