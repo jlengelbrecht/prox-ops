@@ -110,7 +110,8 @@ def initialize(path):
           BEGIN;
           CREATE TABLE pins(attempt TEXT PRIMARY KEY, intent TEXT,
               target TEXT, grab TEXT UNIQUE, revoked INTEGER NOT NULL);
-          CREATE TABLE members(job TEXT PRIMARY KEY, attempt TEXT NOT NULL REFERENCES pins);
+          CREATE TABLE members(job TEXT PRIMARY KEY, attempt TEXT NOT NULL REFERENCES pins,
+              digest TEXT NOT NULL);
           CREATE TABLE detections(job TEXT PRIMARY KEY, digest TEXT NOT NULL, seen INTEGER NOT NULL);
           CREATE INDEX live_pins ON pins(attempt) WHERE revoked=0;
           CREATE INDEX by_content ON detections(digest);
@@ -182,12 +183,15 @@ def pin(db, header, head, feed, engine, pack):
             return None
         for item in head["members"]:
             name = whole.member_name(key, item)
-            db.execute("INSERT OR IGNORE INTO members VALUES (?,?)", (name, key))
+            db.execute(
+                "INSERT OR IGNORE INTO members VALUES (?,?,?)",
+                (name, key, item["digest"]),
+            )
             require(
                 db.execute(
-                    "SELECT attempt FROM members WHERE job=?", (name,)
+                    "SELECT attempt,digest FROM members WHERE job=?", (name,)
                 ).fetchone()
-                == (key,)
+                == (key, item["digest"])
             )
     return intent
 
@@ -204,7 +208,7 @@ def prior(db, head):
         return True
     if db.execute(
         """SELECT 1 FROM pins current JOIN pins related USING(target)
-        JOIN members ON members.attempt=related.attempt JOIN detections USING(job)
+        JOIN members ON members.attempt=related.attempt JOIN detections USING(digest)
         WHERE current.attempt=? LIMIT 1""",
         (head["attempt"],),
     ).fetchone():

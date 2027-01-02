@@ -369,6 +369,27 @@ class Contract(unittest.TestCase):
         self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
         self.assertEqual(shadow.snapshot()["counts"]["candidate"], 0)
 
+    def test_replacement_of_target_quarantined_by_content(self):
+        self.observer()
+        self.run_job(members={"original.mp4": VIDEO + b"flagged"})
+        name, raw = self.args["av"][0]
+        (self.root / "av" / name).write_bytes(
+            encode(json.loads(raw) | {"av": "detected"})
+        )
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
+        self.run_job(ROUTES[3], {"renamed.mp4": VIDEO + b"flagged"})
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 2)
+        next((self.root / "sab").iterdir()).unlink()
+        for group in ("requests", "grabs", "completions"):
+            self.feed[group].pop()
+        self.run_job(ROUTES[2], {"replacement.mp4": VIDEO})
+        for group in ("grabs", "requests"):
+            self.feed[group][-1]["target"] = "t2"
+        self.publish()
+        self.assertEqual(
+            shadow.snapshot()["counts"], {"candidate": 0, "hold": 1, "quarantine": 1}
+        )
+
     def test_history_loss_never_bootstraps_or_replaces(self):
         self.observer()
         self.run_job()
