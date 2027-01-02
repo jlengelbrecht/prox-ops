@@ -444,6 +444,7 @@ class Contract(unittest.TestCase):
             "feed": encode(self.feed),
             "engine": self.policy["engine"],
             "pack": self.policy["pack"],
+            "batch_inputs": {held.attempt: 2, healthy.attempt: 1},
             "approved_pin": held.pinned,
             "generation": f"{self.seq:032x}",
             "envelope": envelope,
@@ -543,6 +544,48 @@ class Contract(unittest.TestCase):
         deny(feed=encode(self.feed))
         self.clock.return_value += correlation.MAX_AGE
         deny()
+
+    def test_rescan_checks_whole_batch_capacity_before_spending(self):
+        args = self.reinspection()
+        batch = args["batch_inputs"]
+        others = {f"{n:032x}": 0 for n in range(10, 24)}
+        a, b = list(others)[:2]
+        for invalid in (
+            batch | others,  # Sixteen retained parents already.
+            batch | {a: 8, b: 4},  # Fifteen inputs plus two new ones.
+            batch | {a: -1},
+            batch | {a: True},
+            batch | {args["held"].attempt: 1},
+            {args["held"].attempt: 2},
+        ):
+            with self.assertRaises(ValueError):
+                reinspect.reserve(self.db, **(args | {"batch_inputs": invalid}))
+            self.assertFalse(list(args["journal"].iterdir()))
+        others.popitem()
+        args["batch_inputs"] = batch | others | {a: 8, b: 3}
+        self.assertTrue(reinspect.reserve(self.db, **args))  # Exactly 16 of each.
+
+    def test_rescan_concurrent_reservations_have_one_winner(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+        from threading import Barrier
+
+        args = self.reinspection()
+        path = (self.root / "state/intake.db").as_uri() + "?mode=ro"
+        gate = Barrier(2, timeout=10)
+
+        def reserve_once():
+            with closing(sqlite3.connect(path, uri=True)) as db:
+                gate.wait()
+                try:
+                    return bool(reinspect.reserve(db, **args))
+                except FileExistsError:
+                    return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(reserve_once) for _ in range(2)]
+            self.assertEqual(sum(task.result() for task in attempts), 1)
+        self.assertEqual(len(list(args["journal"].iterdir())), 1)
 
     def test_rescan_requires_recovery_after_the_hold(self):
         args = self.reinspection(delay=0)

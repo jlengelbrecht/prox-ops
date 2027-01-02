@@ -66,6 +66,7 @@ def reserve(
     feed,
     engine,
     pack,
+    batch_inputs,
     approved_pin,
     generation,
     envelope,
@@ -83,11 +84,22 @@ def reserve(
     old = _verify(db, held, links, engine, pack, "hold")
     healthy = _verify(db, control, links, engine, pack, "candidate")
     require(healthy["at"] > max(json.loads(raw)["at"] for _, raw in held.reports))
+    # The old drop and its inputs stay charged even after its feed link retires.
+    # Include the entire batch, including unrelated jobs and unlinked drops.
+    require(type(batch_inputs) is dict and len(batch_inputs) + 1 <= 16)
+    require(links.keys() <= batch_inputs.keys())
+    for attempt, count in batch_inputs.items():
+        require(ID.fullmatch(attempt) and type(count) is int and 0 <= count <= 8)
+    for head in (old, healthy):
+        require(batch_inputs[head["attempt"]] == len(head["members"]))
+    require(sum(batch_inputs.values()) + len(old["members"]) <= 16)
+
     doc = json.loads(feed)
     previous = links[held.attempt][3]
     require(generation != previous["generation"])
     identity = correlation.encode([old["source"], generation, previous["identity"]])
     key = sha(identity)[:32]
+    require(key not in batch_inputs)
     header, jobs = whole.decode(envelope, old["source"], key)
     new = json.loads(header)
     require(new == dict(old, attempt=key, at=new["at"]) and jobs)
