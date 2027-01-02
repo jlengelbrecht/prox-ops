@@ -92,7 +92,7 @@ spec:
         - name: keeper
           restartPolicy: Always
           # Use the versions the live pods run.
-          image: clickhouse/clickhouse-keeper:26.12.13.5
+          image: clickhouse/clickhouse-keeper:26.12.14.7
           command: ["clickhouse-keeper", "--config-file=/config/keeper.xml"]
           securityContext: &locked
             allowPrivilegeEscalation: false
