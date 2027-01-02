@@ -239,8 +239,19 @@ def recover(target):
             if isinstance(row, dict) and row.get("job") == target.name and (
                 row.get("av") == "detected" or row.get("result") == "quarantine"
             ):
-                os.link(path, target)
-                sync_directory(target.parent)
+                # The previous writer may have stopped after flush but before
+                # chmod/fsync. Publish only the same durable, readable inode.
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                try:
+                    current = os.fstat(fd)
+                    require(os.path.samestat(tmp, current) and tmp.st_ctime_ns == current.st_ctime_ns)
+                    os.fchmod(fd, 0o644)
+                    os.fsync(fd)
+                    require(os.path.samestat(current, path.lstat()))
+                    os.link(path, target)
+                    sync_directory(target.parent)
+                finally:
+                    os.close(fd)
     else:
         require(tmp.st_nlink == 2 and os.path.samestat(tmp, published))
     path.unlink()

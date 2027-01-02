@@ -142,6 +142,21 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.verdict(), "quarantine")
         self.assertFalse(gate.pending(self.receipt).exists())
 
+    def test_recovery_sync_failure_retains_pending_positive(self):
+        pending = gate.pending(self.receipt)
+        raw = json.dumps(self.record | {"av": "detected"}).encode()
+        pending.write_bytes(raw)
+        pending.chmod(0o600)
+        with patch.object(os, "fsync", side_effect=OSError("sync failed")):
+            with self.assertRaises(OSError):
+                gate.recover(self.receipt)
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(pending.read_bytes(), raw)
+        gate.recover(self.receipt)
+        self.assertEqual(self.receipt.read_bytes(), raw)
+        self.assertEqual(self.receipt.stat().st_mode & 0o777, 0o644)
+        self.assertFalse(pending.exists())
+
     def test_wrong_bytes(self):
         self.job.write_bytes(b"changed")
         with patch.object(gate, "antivirus") as av:
