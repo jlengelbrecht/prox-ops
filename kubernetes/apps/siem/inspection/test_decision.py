@@ -611,6 +611,46 @@ class Contract(unittest.TestCase):
             decoding.assert_called_once()
             self.assertFalse(list(args["journal"].iterdir()))
 
+    def test_rescan_uses_earliest_database_expiry_across_both_jobs(self):
+        from dataclasses import replace
+
+        args = self.reinspection()
+        deadline = int(time.time()) + 1
+        stamp = time.gmtime(deadline - 72 * 3600)
+        database = self.policy["engine"] + "/12344/" + time.strftime(
+            "%a %b %d %H:%M:%S %Y", stamp
+        )
+
+        def age_records(records):
+            result = []
+            for name, raw in records:
+                row = json.loads(raw)
+                if "database" in row:
+                    raw = encode(row | {"database": database})
+                result.append((name, raw))
+            return result
+
+        decode = whole.decode
+
+        def finish_at_expiry(*values):
+            result = decode(*values)
+            self.clock.return_value = deadline
+            return result
+
+        for role in ("control", "held"):
+            item = args[role]
+            older = replace(
+                item, av=age_records(item.av), reports=age_records(item.reports)
+            )
+            self.clock.return_value = deadline - 0.01
+            with (
+                patch.object(whole, "decode", side_effect=finish_at_expiry) as decoding,
+                self.assertRaises(ValueError),
+            ):
+                reinspect.reserve(self.db, **(args | {role: older}))
+            decoding.assert_called_once()
+            self.assertFalse(list(args["journal"].iterdir()))
+
     def test_rescan_requires_recovery_after_the_hold(self):
         args = self.reinspection(delay=0)
         with self.assertRaises(ValueError):

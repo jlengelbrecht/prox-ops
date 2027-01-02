@@ -1,5 +1,6 @@
 """Trusted synthetic controller only. Spend one rescan approval, never a release."""
 
+import datetime as dt
 import json
 import os
 import time
@@ -56,6 +57,31 @@ def _verify(db, item, links, engine, pack, expected):
                 )
             )
     return head
+
+
+def _window(feed_at, old, healthy, held, control):
+    """Intersect the verified JOB2, feed and ClamAV windows for one final check."""
+    # The feed is at least as recent as the successor and both sets of
+    # reports. Each AV start is at or after its parent capture.
+    start = feed_at
+    end = min(
+        feed_at + correlation.MAX_AGE,
+        old["at"] + inspect_job.TTL,
+        healthy["at"] + inspect_job.TTL,
+    )
+    for item in (held, control):
+        for _, raw in item.av:
+            row = json.loads(raw)
+            if inspect_job.is_retry_hold(row):
+                continue
+            # Mirror inspect_job.fresh for the final instant after preparation.
+            stamp = row["database"].split("/")[2]
+            built = dt.datetime.strptime(stamp, "%a %b %d %H:%M:%S %Y").replace(
+                tzinfo=dt.UTC
+            )
+            start = max(start, built.timestamp() - 300)
+            end = min(end, built.timestamp() + 72 * 3600)
+    return start, end
 
 
 def reserve(
@@ -148,13 +174,10 @@ def reserve(
         and not journal.is_symlink()
         and not journal.stat().st_mode & 0o077
     )
-    # A large envelope can take us across the feed, evidence or database
-    # freshness deadline. Revalidate after hashing, before spending the parent.
-    _verify(db, control, links, engine, pack, "candidate")
-    _verify(db, held, links, engine, pack, "hold")
+    # Sample once after hashing. Sequential checks can cross an earlier deadline.
+    start, end = _window(doc["at"], old, healthy, held, control)
     now = time.time()
-    require(0 <= now - doc["at"] < correlation.MAX_AGE)
-    require(0 <= now - old["at"] < inspect_job.TTL)
+    require(start <= now < end)
     receipt["at"] = int(now)
     with (journal / held.attempt).open("xb") as out:
         out.write(correlation.encode(receipt))
