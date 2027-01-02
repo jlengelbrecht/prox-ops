@@ -1,0 +1,50 @@
+---
+# Copy this file to a temporary directory alongside rules.yaml (the .spec of
+# credential-alerts.yaml). Run promtool test rules alerts.test.yaml there, with a version
+# that knows start_timestamp: 3.15.1 does, 3.8.1 does not.
+#
+# 2027-06-19 is the first date in the file, 46 days after the start. When that entry
+# goes, take the next one.
+rule_files: [rules.yaml]
+evaluation_interval: 1h
+tests:
+  - name: quiet until 45 days before, a second alert from 14 days before, and on after it
+    interval: 1h
+    start_timestamp: 2027-05-04T00:00:00Z
+    input_series: []
+    alert_rule_test:
+      - {eval_time: 23h, alertname: CredentialExpiresSoon}
+      - eval_time: 2d
+        alertname: CredentialExpiresSoon
+        exp_alerts:
+          - exp_labels: {severity: warning, component: renew-by-hand, credential: The client secret of SOCFortress CoPilot}
+            exp_annotations:
+              summary: "The client secret of SOCFortress CoPilot: 44d 0h 0m 0s left"
+              description: "The client secret of SOCFortress CoPilot: 44d 0h 0m 0s left. Nothing renews this by itself. Make a new one, put it where it is used, try a sign-in, and only then delete the old one. Then change the date in credential-alerts.yaml."
+      - {eval_time: 31d, alertname: CredentialAboutToExpire}
+      - eval_time: 33d
+        alertname: CredentialAboutToExpire
+        exp_alerts:
+          - exp_labels: {severity: critical, component: renew-by-hand, credential: The client secret of SOCFortress CoPilot}
+            exp_annotations:
+              summary: "The client secret of SOCFortress CoPilot: only 13d 0h 0m 0s left"
+              description: "The client secret of SOCFortress CoPilot: 13d 0h 0m 0s left. Whatever signs in with it stops working then. Renew it now, then change the date in credential-alerts.yaml."
+      # The day itself, and much later.
+      - eval_time: 47d
+        alertname: CredentialAboutToExpire
+        exp_alerts:
+          - exp_labels: {severity: critical, component: renew-by-hand, credential: The client secret of SOCFortress CoPilot}
+            exp_annotations:
+              summary: "The client secret of SOCFortress CoPilot: expired"
+              description: "The client secret of SOCFortress CoPilot: the date has passed, so whatever signs in with it has stopped working. Renew it now, then change the date in credential-alerts.yaml."
+    promql_expr_test:
+      # The first alert goes on, muted by the second.
+      - expr: count(ALERTS{alertstate="firing"}) by (alertname)
+        eval_time: 47d
+        exp_samples:
+          - {labels: '{alertname="CredentialAboutToExpire"}', value: 1}
+          - {labels: '{alertname="CredentialExpiresSoon"}', value: 1}
+      # Every date is a day of its own credential, and all of them are there.
+      - expr: count(credential_expires_timestamp_seconds % 86400 == 0)
+        eval_time: 0h
+        exp_samples: [{labels: '{}', value: 7}]
