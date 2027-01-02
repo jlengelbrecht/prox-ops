@@ -14,6 +14,7 @@ resources:
   - etcd-backup-alerts.yaml
   - openbao-alerts.yaml
   - spire-alerts.yaml
+  - entra-alerts.yaml
   - open-flow-approval-alerts.yaml
   - object-store-alerts.yaml
   - plex-proxy-alerts.yaml

@@ -1,0 +1,165 @@
+---
+# Entra sign-in that Crossplane looks after: the apps (EntraApp), the groups, and the
+# way their client secrets take through 1Password to the apps. The kube_entra_* series
+# come from kube-state-metrics (customResourceState in ../helmrelease.yaml).
+#
+# A healthy renewal never trips these. An EntraApp is not ready for seconds only, and
+# the client secret in 1Password is replaced every 30 days with about 90 days left, so
+# it never has less than about 60.
+#
+# The Responsive condition is left out on purpose: Crossplane sets it to False now and
+# then while everything works (see the EntraApp template).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: entra-alerts
+  namespace: observability
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: entra-alerts
+      rules:
+        # "unless" also catches an app without any status.
+        - alert: EntraAppNotReady
+          expr: |
+            max by (entra_app) (kube_entra_app_created_timestamp_seconds)
+            unless on (entra_app) (
+              max by (entra_app) (kube_entra_app_condition{type="Ready"}) == 1
+              and on (entra_app)
+              max by (entra_app) (kube_entra_app_condition{type="Synced"}) == 1
+            )
+          for: 1h
+          labels:
+            severity: warning
+            component: entra
+            namespace: identity-apps
+          annotations:
+            summary: "Entra app {{ $labels.entra_app }} is not ready"
+            description: "Not ready or not synced for an hour. Sign-in may or may not still work: the app could be gone from Entra, or only its renewal could be stuck. Read status.problem of the EntraApp first, then its conditions, then the objects behind it in identity-apps."
+
+        - alert: EntraAppSecretExpiresSoon
+          expr: max by (entra_app) (kube_entra_app_secret_expires_timestamp_seconds) - time() < 45 * 86400
+          for: 1h
+          labels:
+            severity: warning
+            component: entra
+            namespace: identity-apps
+          annotations:
+            summary: "The client secret of Entra app {{ $labels.entra_app }} was not renewed"
+            description: "It has {{ $value | humanizeDuration }} left. A renewal is at least two weeks late. Look at the EntraApp first. Raising credential.rotation in its file asks for a new one, but check before that the ExternalSecret of the app works and that the app picks up a new value: the old client secret is then deleted 2 hours after the new one is in 1Password. The number can never go down again; the cluster refuses that, for every app file at once."
+
+        - alert: EntraAppSecretAboutToExpire
+          expr: max by (entra_app) (kube_entra_app_secret_expires_timestamp_seconds) - time() < 14 * 86400
+          for: 5m
+          labels:
+            severity: critical
+            component: entra
+            namespace: identity-apps
+          annotations:
+            summary: "Nobody can sign in to {{ $labels.entra_app }} in {{ $value | humanizeDuration }}"
+            description: "Its client secret expires then and no new one is in 1Password. Raise credential.rotation in its file. If that does not help within half an hour, make a client secret by hand in Entra and put it in the 1Password item of the app. The next renewal replaces it there. Delete it in Entra a few hours after that, once the app has the new one."
+
+        - alert: EntraAppSecretDateUnknown
+          expr: |
+            max by (entra_app) (kube_entra_app_created_timestamp_seconds)
+            unless on (entra_app) max by (entra_app) (kube_entra_app_secret_expires_timestamp_seconds)
+          for: 1h
+          labels:
+            severity: warning
+            component: entra
+            namespace: identity-apps
+          annotations:
+            summary: "Nobody knows when the client secret of {{ $labels.entra_app }} expires"
+            description: "The EntraApp does not say what is in 1Password, so the alerts on its expiry are blind. Usually nothing was delivered yet: look at the PushSecret in identity-apps."
+
+        - alert: EntraGroupNotSynced
+          expr: |
+            max by (entra_group) (kube_entra_group_created_timestamp_seconds)
+            unless on (entra_group) (
+              max by (entra_group) (kube_entra_group_condition{type="Ready"}) == 1
+              and on (entra_group)
+              max by (entra_group) (kube_entra_group_condition{type="Synced"}) == 1
+            )
+          for: 1h
+          labels:
+            severity: warning
+            component: entra
+            namespace: identity-people
+          annotations:
+            summary: "Group {{ $labels.entra_group }} in Entra may differ from its file"
+            description: "Not ready or not synced for an hour, so a change of members may be half done or not done at all. The Synced condition of the Group says why. An ID that does not exist is the usual reason. An error about mail_nickname means that the group itself was not found."
+
+        # The EntraApp itself does not show this: it forgets an object as soon as it asks
+        # for its deletion.
+        - alert: EntraRemovalStuck
+          expr: time() - max by (customresource_kind, object) (kube_entra_deletion_timestamp_seconds) > 1800
+          for: 5m
+          labels:
+            severity: critical
+            component: entra
+            namespace: identity-apps
+          annotations:
+            summary: "{{ $labels.customresource_kind }} {{ $labels.object }} is still in Entra"
+            description: "It should be gone since {{ $value | humanizeDuration }}. So a group may still have access (RoleAssignment), or an old client secret may still work (Password). Look at the Synced condition of the object in identity-apps, and remove it in Entra by hand if it is urgent."
+
+        # How a new client secret gets from the cluster to 1Password.
+        - alert: PushSecretNotReady
+          expr: max by (exported_namespace, name) (pushsecret_status_condition{condition="Ready",status="False"}) == 1
+          for: 1h
+          labels:
+            severity: warning
+            component: external-secrets
+            namespace: '{{ $labels.exported_namespace }}'
+          annotations:
+            summary: "PushSecret {{ $labels.exported_namespace }}/{{ $labels.name }} does not reach 1Password"
+            description: "Failing for an hour. 1Password keeps the value it has. Check the 1Password Connect server and the access of its token. If this PushSecret no longer exists, restart the external-secrets pod: it keeps reporting deleted ones."
+
+        # And from 1Password to every app, not only the ones with Entra. An app that misses
+        # a renewal keeps the old client secret, which is deleted after 7 days.
+        - alert: ExternalSecretNotReady
+          expr: max by (exported_namespace, name) (externalsecret_status_condition{condition="Ready",status="False"}) == 1
+          for: 2h
+          labels:
+            severity: warning
+            component: external-secrets
+            namespace: '{{ $labels.exported_namespace }}'
+          annotations:
+            summary: "ExternalSecret {{ $labels.exported_namespace }}/{{ $labels.name }} does not update"
+            description: "Failing for two hours. The app keeps the last value it got, which stops working when it is replaced in 1Password or expires. Its Ready condition says why: often an item or field that was renamed."
+
+        # When one of these stops, everything above keeps its last state and looks healthy.
+        # The names end in a hash that changes with the version. The last line keeps it
+        # quiet when kube-state-metrics itself is away; EntraMetricsMissing covers that.
+        - alert: EntraControllerDown
+          expr: |
+            (
+              label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="crossplane"} > 0), "part", "crossplane", "", "")
+              or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"function-go-templating-.+"} > 0), "part", "function-go-templating", "", "")
+              or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"provider-azuread-.+"} > 0), "part", "provider-azuread", "", "")
+            )
+            and on () count(kube_deployment_status_replicas_available)
+          for: 30m
+          labels:
+            severity: warning
+            component: entra
+            namespace: crossplane-system
+          annotations:
+            summary: "{{ $labels.part }} is not running"
+            description: "No working pod for 30 minutes. Sign-in goes on, but changes to the files may not reach Entra and no client secret is renewed. The other alerts on Entra cannot see this, because the objects keep their last state."
+
+        # There is always at least one group. An app is not certain yet: add
+        # absent(kube_entra_app_created_timestamp_seconds) with the first lasting one.
+        - alert: EntraMetricsMissing
+          expr: |
+            absent(kube_entra_group_created_timestamp_seconds)
+            or absent(externalsecret_status_condition)
+          for: 30m
+          labels:
+            severity: warning
+            component: entra
+            namespace: observability
+          annotations:
+            summary: "The alerts on Entra sign-in are blind"
+            description: "kube-state-metrics reports no group from Crossplane, or External Secrets reports nothing. Check both pods, their scrape targets, and customResourceState in the kube-prometheus-stack HelmRelease."
