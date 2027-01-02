@@ -33,9 +33,11 @@ spec:
                 names=$(kubectl get "$kind.v1.external-secrets.io" -A -o name)
                 if [ -z "$names" ]; then echo "there are none"; continue; fi
                 flux-operator migrate resources --kind="$kind" --api-version=external-secrets.io/v1 -A --dry-run --timeout=5m
-                entries=$(kubectl get "$kind.v1.external-secrets.io" -A -o go-template='{{range .items}}{{range .metadata.managedFields}}{{.apiVersion}} {{.operation}} {{.manager}} {{.subresource}}{{"\n"}}{{end}}{{end}}')
-                echo "how many objects have which entries:"
-                echo "$entries" | sort | uniq -c
+                entries=$(kubectl get "$kind.v1.external-secrets.io" -A -o go-template='{{range $o := .items}}{{range .metadata.managedFields}}{{or $o.metadata.namespace "-"}}/{{$o.metadata.name}}{{"\t"}}{{.operation}}{{"\t"}}{{.manager}}{{"\t"}}{{or .subresource "-"}}{{"\t"}}{{.apiVersion}}{{"\n"}}{{end}}{{end}}')
+                echo "how many objects have which entry:"
+                echo "$entries" | cut -f2- | sort | uniq -c
+                echo "the same manager twice on one object, with two versions (a rewrite keeps only one of them):"
+                echo "$entries" | awk -F'\t' '{ k = $1 FS $2 FS $3 FS $4; if (k in v && v[k] != $5) print k; v[k] = $5 }'
               done
           env:
             - name: HOME
