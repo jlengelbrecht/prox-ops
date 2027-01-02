@@ -23,6 +23,9 @@ JOB = re.compile(r"([0-9a-f]{32})-([0-9a-f]{64})\.(mp4|bin)")
 MAX_SIZE = 32 * 1024**2
 TTL = 900
 LIMIT = 64
+ATTEMPTS = ".attempts"
+# One initial scan and two retries. The first delay exceeds normal pod termination.
+RETRY_DELAYS = (45, 90)
 
 
 def require(condition):
@@ -59,7 +62,9 @@ def send(command, data=b""):
         while not reply.endswith(b"\0"):
             sock.settimeout(end - time.monotonic())
             part = sock.recv(1024)
-            require(part and len(reply) + len(part) <= 1024)
+            if not part:
+                raise ConnectionError("clamd closed the stream")
+            require(len(reply) + len(part) <= 1024)
             reply.extend(part)
         return reply[:-1].decode("ascii")
 
@@ -84,7 +89,7 @@ def antivirus(data):
     try:
         require(fresh(send(b"zVERSION\0")) == before)
     except (OSError, ValueError, OverflowError):
-        if result != "detected":
+        if result == "ok":
             raise
         return {"av": result, "database": before, "freshness": "incomplete"}
     return {"av": result, "database": before, "freshness": "verified"}
@@ -178,6 +183,39 @@ def pending(target):
     return target.with_name("." + target.name + ".pending")
 
 
+def reserve_scan(job):
+    """Charge a distinct AV invocation before streaming. Missing final != free retry."""
+    root = AV / ATTEMPTS
+    try:
+        root.mkdir(mode=0o700)
+    except FileExistsError:
+        info = root.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid())
+    else:
+        sync_directory(AV)
+
+    now = time.time()
+    previous = 0.0
+    for number, delay in enumerate((0, *RETRY_DELAYS), start=1):
+        marker = root / f"{job.name}.{number}"
+        try:
+            info = marker.lstat()
+        except FileNotFoundError:
+            if number > 1 and now < previous + delay:
+                return None
+            # One writer per volume. Exclusive names survive restarts and
+            # prevent overlapping workers from claiming the same scan ID.
+            with marker.open("xb") as stream:
+                os.fsync(stream.fileno())
+            sync_directory(root)
+            return number
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
+        require(info.st_nlink == 1 and info.st_size == 0)
+        previous = info.st_mtime
+        require(-5 <= now - previous < TTL)
+    raise ValueError("scan budget exhausted")
+
+
 def recover(target):
     # Each role has a single Recreate writer and its own output claim.
     # Only that writer removes its private pending name. Never modify a final name.
@@ -190,7 +228,19 @@ def recover(target):
     try:
         published = target.lstat()
     except FileNotFoundError:
-        require(tmp.st_nlink == 1)  # Interrupted before commit. Rescan from scratch.
+        require(tmp.st_nlink == 1)
+        # A crash between fsync and publication must not turn a positive
+        # into a fresh clean scan. Only salvage a complete positive, never a pass.
+        if 0 < tmp.st_size <= 2048:
+            try:
+                row = json.loads(read(path, 2048))
+            except (ValueError, RecursionError):
+                row = None
+            if isinstance(row, dict) and row.get("job") == target.name and (
+                row.get("av") == "detected" or row.get("result") == "quarantine"
+            ):
+                os.link(path, target)
+                sync_directory(target.parent)
     else:
         require(tmp.st_nlink == 2 and os.path.samestat(tmp, published))
     path.unlink()
@@ -206,8 +256,11 @@ def commit(target, report):
         os.fsync(tmp.fileno())
     try:
         os.link(path, target)
-    finally:
+    except FileExistsError:
         path.unlink()
+        raise
+    sync_directory(target.parent)
+    path.unlink()
     sync_directory(target.parent)
 
 
@@ -229,11 +282,24 @@ def process(job, role):
             return
     report = {"job": job.name, "at": int(time.time())}
     try:
+        if role == "av":
+            number = reserve_scan(job)
+            if number is None:
+                return
         data = read(job, MAX_SIZE)
         require(hashlib.sha256(data).hexdigest() == JOB.fullmatch(job.name)[2])
         report["bytes"] = len(data)
         if role == "av":
-            report.update(antivirus(data))
+            try:
+                report.update(antivirus(data))
+            except (ConnectionError, FileNotFoundError, TimeoutError):
+                # Only retry clamd transport loss, never a returned verdict,
+                # stale definitions, invalid input or a failed integrity check.
+                if number > len(RETRY_DELAYS):
+                    raise
+                print(json.dumps({"event": "inspection_retry", "role": role,
+                                  "attempt": number}), flush=True)
+                return
         else:
             receipt = json.loads(read(AV / job.name, 2048))
             if receipt.get("av") == "detected":
@@ -241,7 +307,7 @@ def process(job, role):
                 report.update(result="quarantine", av="detected", freshness="incomplete")
             report.update(assess(job, data, receipt))
     except Exception:
-        # One-shot attempts. Never retry a failed job into a candidate.
+        # Final records are immutable, including exhausted and non-retryable holds.
         report.setdefault("result", "hold")
     commit(target, report)
     print(json.dumps({"event": "inspection", "role": role,

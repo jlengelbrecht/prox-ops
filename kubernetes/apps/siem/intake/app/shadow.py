@@ -101,7 +101,11 @@ def workers(db, history):
     records = {"av": {}, "reports": {}}
     for folder, bucket in records.items():
         with os.scandir(ROOT / folder) as entries:
-            names = [e.name for e in itertools.islice(entries, inspect_job.LIMIT + 1)]
+            # AV invocation markers are separate from the 64 receipt slots.
+            files = (e.name for e in entries if not (
+                folder == "av" and e.name == inspect_job.ATTEMPTS and e.is_dir(follow_symlinks=False)
+            ))
+            names = list(itertools.islice(files, inspect_job.LIMIT + 1))
         require(len(names) <= inspect_job.LIMIT)
         for name in names:
             match = inspect_job.JOB.fullmatch(name)

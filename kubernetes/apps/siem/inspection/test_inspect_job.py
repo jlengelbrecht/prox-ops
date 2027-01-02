@@ -1,6 +1,7 @@
 """Offline contract tests. No real scanner, mounts or network needed."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -50,12 +51,96 @@ class Contract(unittest.TestCase):
             gate.cycle("av")
         self.assertEqual(json.loads(self.receipt.read_bytes())["av"], "ok")
 
+    def age_scan(self, number, age):
+        path = gate.AV / gate.ATTEMPTS / f"{self.job.name}.{number}"
+        now = time.time()
+        os.utime(path, (now - age, now - age))
+
     def test_unavailable(self):
-        gate.cycle("combine")
-        self.assertFalse(self.target.exists())
-        with patch.object(gate, "send", side_effect=TimeoutError):
-            gate.cycle("av")
+        with patch.object(gate, "send", side_effect=TimeoutError) as send:
+            for attempt in (1, 2, 3):
+                gate.cycle("av")
+                gate.cycle("av")
+                self.assertEqual(send.call_count, attempt)
+                if attempt < 3:
+                    gate.cycle("combine")
+                    self.assertFalse(self.receipt.exists() or self.target.exists())
+                    self.age_scan(attempt, 100)
         self.assertEqual(self.verdict(), "hold")
+        with patch.object(gate, "antivirus") as scan:
+            gate.cycle("av")
+            scan.assert_not_called()
+
+    def test_socket_eof_is_a_transport_error(self):
+        with patch.object(gate.socket, "socket") as connection:
+            connection.return_value.__enter__.return_value.recv.return_value = b""
+            with self.assertRaises(ConnectionError):
+                gate.send(b"zVERSION\0")
+
+    def test_incomplete_verdict_survives_failed_recheck(self):
+        db = self.record["database"]
+        replies = [db, "stream: Encrypted FOUND", ConnectionResetError()]
+        with patch.object(gate, "send", side_effect=replies):
+            gate.cycle("av")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["av"], "incomplete")
+
+    def test_interrupted_stream_retries_on_fresh_database(self):
+        db = self.record["database"]
+        with patch.object(gate, "send", side_effect=[db, ConnectionResetError()]):
+            gate.cycle("av")
+        self.age_scan(1, 50)
+        with patch.object(gate, "send", side_effect=[db, "stream: control FOUND", db]):
+            gate.cycle("av")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["av"], "detected")
+        self.assertEqual(self.verdict(), "quarantine")
+        self.assertEqual(len(list((gate.AV / gate.ATTEMPTS).iterdir())), 2)
+
+    def test_restart_spends_slot_and_revalidates_bytes(self):
+        self.assertEqual(gate.reserve_scan(self.job), 1)
+        self.age_scan(1, 50)
+        self.job.write_bytes(b"changed")
+        with patch.object(gate, "antivirus") as scan:
+            gate.cycle("av")
+            scan.assert_not_called()
+        self.assertEqual(self.verdict(), "hold")
+
+    def test_abandoned_attempts_are_bounded(self):
+        for i in (1, 2, 3):
+            self.assertEqual(gate.reserve_scan(self.job), i)
+            self.age_scan(i, 100)
+        with patch.object(gate, "antivirus") as scan:
+            gate.cycle("av")
+            scan.assert_not_called()
+        self.assertEqual(self.verdict(), "hold")
+
+    def test_expired_retry_and_unsafe_marker(self):
+        self.assertEqual(gate.reserve_scan(self.job), 1)
+        self.age_scan(1, gate.TTL + 1)
+        with self.assertRaises(ValueError):
+            gate.reserve_scan(self.job)
+        marker = gate.AV / gate.ATTEMPTS / f"{self.job.name}.1"
+        marker.unlink()
+        marker.symlink_to(self.job)
+        with self.assertRaises(ValueError):
+            gate.reserve_scan(self.job)
+
+    def test_no_retry_of_scanner_limit(self):
+        db = self.record["database"]
+        with patch.object(gate, "send", side_effect=[db, "stream: Limits.Exceeded FOUND", db]):
+            gate.cycle("av")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["av"], "incomplete")
+        self.age_scan(1, 50)
+        with patch.object(gate, "antivirus") as scan:
+            gate.cycle("av")
+            scan.assert_not_called()
+
+    def test_restart_preserves_unpublished_positive(self):
+        gate.pending(self.receipt).write_text(json.dumps(self.record | {"av": "detected"}))
+        with patch.object(gate, "antivirus") as scan:
+            gate.cycle("av")
+            scan.assert_not_called()
+        self.assertEqual(self.verdict(), "quarantine")
+        self.assertFalse(gate.pending(self.receipt).exists())
 
     def test_wrong_bytes(self):
         self.job.write_bytes(b"changed")
