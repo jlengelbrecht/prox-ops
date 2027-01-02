@@ -1279,6 +1279,11 @@
       matchPackageNames: ['external-secrets'],
       matchUpdateTypes: ['major', 'minor', 'patch'],
       minimumReleaseAge: '7 days',
+      // The updates that wait for a person fill the limits, and this one would never start.
+      prConcurrentLimit: 0,
+      branchConcurrentLimit: 0,
+      prHourlyLimit: 0,
+      prPriority: 10,
       automerge: true,
       automergeType: 'pr',
       ignoreTests: false,
