@@ -1,6 +1,6 @@
 # SEC-07 · Whole-job inspection and decision contract
 
-**Local, synthetic only.** [decision.py](decision.py) produces one advisory result for a complete download attempt. It has no publisher, approval client, credentials, network connection or write path. It runs outside the [deployed pilot](README.md). The live downloaders and importers continue to use their existing paths.
+**Synthetic shadow mode.** [decision.py](../intake/app/decision.py) produces one advisory result for a complete download attempt. It has no publisher, approval client, credentials, network connection or write path. The [intake observer](../intake/README.md#whole-job-observer) reports aggregate counts for the deployed pilot. It models synthetic intent and a negative prior quarantine state. Real request identity and durable quarantine remain prerequisites for any production use. The live downloaders and importers continue to use their existing paths.
 
 ```mermaid
 flowchart LR
@@ -73,4 +73,4 @@ for suite in intake/app inspection release/app; do
 done
 ```
 
-[Contract tests](test_decision.py) use real completion adapters with fixture callbacks, SQLite, worker serialization and simulated engine responses. They cover all four routes, interrupted writes, duplicate content, late evidence and changed intent. A real scanner rehearsal remains a separate qualification. Production adoption also requires authenticated inputs, durable quarantine, measured capacity, protected storage and independent authorization. No approval product is required for this evaluator. Reverting the local module, tests, workflow step and documentation leaves the pilot unchanged.
+[Contract tests](test_decision.py) use real completion adapters with fixture callbacks, SQLite, worker serialization and simulated engine responses. They cover all four routes, interrupted writes, duplicate content, late evidence and changed intent. A real scanner rehearsal remains a separate qualification. Production adoption also requires authenticated inputs, durable quarantine, measured capacity, protected storage and independent authorization. No approval product is required for this evaluator. Reverting the observer integration rolls only the intake Deployment and removes its observer ConfigMaps. Preserve the existing intake ledger and queues.

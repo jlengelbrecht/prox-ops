@@ -59,7 +59,48 @@ spec:
             - {name: state, mountPath: /state}
             - {name: inbox, mountPath: /inbox}
             - {name: scratch, mountPath: /tmp}
+        - name: shadow
+          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          command: ["python3", "-IB", "/code/shadow.py"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: "1", memory: 384Mi}
+          readinessProbe:
+            exec:
+              command: ["python3", "-IB", "/code/shadow.py", "health"]
+            periodSeconds: 15
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: observer, mountPath: /code, readOnly: true}
+            - {name: torrent, mountPath: /q, readOnly: true}
+            - {name: nzb, mountPath: /sab, readOnly: true}
+            - {name: state, mountPath: /state, readOnly: true}
+            - {name: inbox, mountPath: /inbox, readOnly: true}
+            - {name: av, mountPath: /av, readOnly: true}
+            - {name: reports, mountPath: /reports, readOnly: true}
+            - {name: heartbeat, mountPath: /tmp}
       volumes:
+        - name: observer
+          projected:
+            sources:
+              - configMap:
+                  name: intake-code
+                  items:
+                    - {key: sources.py, path: sources.py}
+                    - {key: whole.py, path: whole.py}
+              - configMap: {name: intake-shadow}
+              - configMap: {name: intake-inspection}
+        - name: av
+          persistentVolumeClaim: {claimName: inspection-av, readOnly: true}
+        - name: reports
+          persistentVolumeClaim: {claimName: inspection-reports, readOnly: true}
+        - name: heartbeat
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: code
           configMap: {name: intake-code}
         - name: torrent

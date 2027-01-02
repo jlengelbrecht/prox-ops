@@ -3,6 +3,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: malware-scanning
 resources:
+  - runtime
   - storage.yaml
   - worker.yaml
 configMapGenerator:
@@ -11,3 +12,7 @@ configMapGenerator:
       - intake.py
       - sources.py
       - whole.py
+  - name: intake-shadow
+    files:
+      - decision.py
+      - shadow.py
