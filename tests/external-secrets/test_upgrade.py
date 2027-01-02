@@ -9,9 +9,10 @@ applies from this repository and made-up values from a stand-in for 1Password Co
 
 It fails when an ExternalSecret or store is not ready on one of the two versions, when the
 upgrade changes a Secret, when the new version cannot generate one afresh, or when a PushSecret
-does not deliver a renewal, or leaves its fields behind once it is deleted. Needs docker, kind,
-helm and kubectl. The new version is the one in the HelmRelease. Files count as they are in the
-Git index.
+does not deliver a renewal, or leaves its fields behind once it is deleted. It also fails when the
+new version drops an API version that the live cluster may still have objects stored in. Needs
+docker, kind, helm and kubectl. The new version is the one in the HelmRelease. Files count as they
+are in the Git index.
 """
 import collections, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 import yaml
@@ -24,6 +25,9 @@ VAULTS = {"onepassword-connect": "Automation", "onepassword-identity": "Identity
           "onepassword-openbao": "OpenBao-Automation", "onepassword-app-credentials": "Automation"}
 SERVERS = [("external-secrets", "onepassword-connect"), ("identity-system", "onepassword-connect"), ("fake", "fake")]
 FAKE = "http://fake.fake.svc:8080"
+# API versions that the live cluster stores nothing in any more: every object was written again and
+# status.storedVersions of the CRDs was cleaned. This fresh cluster cannot know that.
+MIGRATED = set()
 TMP = pathlib.Path(tempfile.mkdtemp())
 
 
@@ -201,6 +205,10 @@ def secrets():
     return keep
 
 
+def api_versions():
+    return {f"{crd['metadata']['name']} {version['name']}" for crd in get("crd") for version in crd["spec"]["versions"]}
+
+
 def push(item, number):
     """Asks for a new pair of values, as entra-app does for a renewal: the same PushSecret, another Secret."""
     values = {key: f"{item}-{number}-{key}" for key in "ab"}
@@ -243,9 +251,12 @@ def main(old, new):
         apply(objects)
         wanted = {"before-the-upgrade": push("before-the-upgrade", 1)}
         until(f"all ready on {old}", lambda: not_delivered(wanted), 150)
-        before = secrets()
+        before, served = secrets(), api_versions()
 
         install(new)
+        if dropped := {entry for entry in served - api_versions() if entry.split()[1] not in MIGRATED}:
+            sys.exit(f"{new} drops these API versions:\n" + "\n".join(sorted(dropped)) + "\nThe live cluster refuses its CRDs while "
+                     "status.storedVersions still lists them. Migrate the live cluster first, then add them to MIGRATED.")
         # The webhook is away for a moment when the old pod stops. Flux tries again, and so does this.
         until(f"{new} takes every object", lambda: refused(objects))
         started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

@@ -13,3 +13,39 @@ spec:
     name: flux-system
   wait: true
   timeout: 5m
+---
+# Only until the move off v1beta1 is done. It is ready when all four CRDs store nothing but
+# v1. Then remove it with its folder, and add v1beta1 to MIGRATED in
+# tests/external-secrets/test_upgrade.py.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: external-secrets-migration
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: external-secrets-operator
+  interval: 10m
+  path: ./kubernetes/apps/external-secrets/external-secrets-operator/migration
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  healthChecks:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      name: externalsecrets.external-secrets.io
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      name: clusterexternalsecrets.external-secrets.io
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      name: secretstores.external-secrets.io
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      name: clustersecretstores.external-secrets.io
+  healthCheckExprs:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      current: status.storedVersions == ['v1']
+  timeout: 5m
