@@ -485,6 +485,26 @@ class TemplateTest(unittest.TestCase):
         w.step()
         self.assertEqual(w.status["retire"], "waiting")
 
+    def test_retired_app_that_lost_its_first_pushsecret(self):
+        """1Password took the first value, and the PushSecret is lost before we saw that."""
+        for copies in (True, False):
+            w = self.world()
+            while not w.item:
+                w.step()
+            self.assertEqual(w.status["credential"]["current"], "")
+            for name in [*w.kinds("PushSecret"), *(() if copies else w.kinds("Secret"))]:
+                del w.observed[name]
+            w.composite["spec"]["credential"]["rotation"] = 1  # so the first one is not used again
+            w.composite["metadata"] |= RETIRE
+            w.external_secrets_up = False
+            for _ in range(30):
+                w.now += MINUTE
+                w.step()
+                self.assertEqual(w.status["retire"], "waiting")
+            w.external_secrets_up = True
+            w.run(HOUR)
+            self.assertEqual(w.status["retire"], "ready")
+
     def test_retired_app_that_is_gone_in_entra_already(self):
         w = self.retired(broken={"application", "principal"})
         self.assertEqual(w.status["retire"], "ready")
@@ -499,6 +519,7 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Delete"])
         self.assertFalse(w.kinds("PushSecret"))
         self.assertEqual(w.status["retire"], "waiting")
+        self.assertIn("never got an ID", w.status["problem"])
         w.run(HOUR)
         self.assertEqual(w.status["retire"], "ready")
         w.application()["metadata"]["annotations"][PENDING] = "no time"
@@ -517,7 +538,16 @@ class TemplateTest(unittest.TestCase):
             w = self.world(app() | {"metadata": app()["metadata"] | RETIRE}, settings=settings)
             w.run(HOUR)
             self.assertNotIn("atProvider", w.application()["status"])
-            self.assertEqual(w.status["retire"], "ready")
+            self.assertEqual((w.status["retire"], "ID" in w.status["problem"]), ("ready", False))
+        # Without the mark it is a new app like any other: first its group must be listed.
+        del w.composite["metadata"]["annotations"]
+        w.run(HOUR)
+        self.assertNotIn("atProvider", w.application()["status"])
+        self.assertEqual((w.status["retire"], w.item), ("", None))
+        self.assertIn("not listed", w.status["problem"])
+        w.settings = SETTINGS
+        w.run(HOUR)
+        self.assertAllReady(w)
 
     def test_app_is_made_only_once(self):
         w = self.world()

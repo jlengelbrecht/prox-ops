@@ -100,7 +100,10 @@
 # - External Secrets deletes the whole 1Password item when no field, file or section is left
 #   in it. If somebody deleted the item before, it cannot find it, and the PushSecret stays
 #   in deletion: then remove its finalizer.
-# - After a rebuild without a backup, what the app had before stays: see the limits above.
+# - Not known here, so it stays: what the app had before a rebuild without a backup (see
+#   the limits above), and an app registration whose making was cut off before its ID was
+#   recorded. Nobody can sign in to either one for long, and a new app cannot take the name.
+# - The file put back later makes a new app, with a new client ID.
 #
 # Slow now and then: when many things change at once, Crossplane can write an old status
 # back over the new one until it throttles the app (Responsive=False,
@@ -173,7 +176,8 @@ spec:
             {{- end }}
 
             {{- /* V10 refuses a group that is not on the list. A new app is not made then,
-                   and one that is marked to be retired is not made anyway.
+                   and one that is marked to be retired is not made anyway (see hold for
+                   when that mark goes away again).
                    For an existing one the access stays as it is, and everything else
                    goes on: switching it off or replacing a leaked secret cannot wait. */}}
             {{- $problems := list }}
@@ -383,7 +387,8 @@ spec:
                    the PushSecret must have got their order to delete, and External Secrets
                    must have put its finalizer there and know what it wrote.
                    No ID means that there is nothing in Entra to delete. But the provider may
-                   be making the app right now, and it only gives up after an hour. */}}
+                   be making the app right now, and it only gives up after an hour. That hour
+                   is also the time to read the message. */}}
             {{- $retireState := "" }}
             {{- if $retire }}
             {{- $marks := dig "metadata" "annotations" dict $application }}
@@ -391,9 +396,12 @@ spec:
             {{- $known := ne (dig "crossplane.io/external-name" "" $marks) "" }}
             {{- if and (not $known) (eq $applicationId "") }}
             {{- $known = eq $tried "" }}
+            {{- if $tried }}
+            {{- $problems = append $problems "This app never got an ID. If Entra has an app registration with its name that nobody made by hand, delete it there" }}
+            {{- end }}
             {{- if regexMatch $time $tried }}{{ $known = gt (sub $now (toDate "2006-01-02T15:04:05Z07:00" $tried | unixEpoch)) 3600 }}{{ end }}
             {{- end }}
-            {{- $pushKnown := and (eq $current "") (eq $secretName "") }}
+            {{- $pushKnown := and (eq $current "") (eq $secretName "") (eq $pending.name "") }}
             {{- if $push }}
             {{- $pushKnown = and $delivered (eq $push.spec.deletionPolicy "Delete")
                   (has "pushsecret.externalsecrets.io/finalizer" (dig "metadata" "finalizers" list $push)) }}
@@ -426,11 +434,11 @@ spec:
             {{- end }}
 
             {{- /* An app and its enterprise app are made once, never a second time. See
-                   "Deleted in Entra by mistake" above. */}}
+                   "Deleted in Entra by mistake" above. hold: not now either. */}}
             {{- define "once" }}
             {{- $object := dig .name "resource" dict .observed }}
             {{- $made := or (dig "status" "atProvider" "id" "" $object) (dig "metadata" "annotations" "crossplane.io/external-name" "" $object) }}
-            {{- ne $made "" | ternary (list "Observe" "Update") (list "Observe" "Create" "Update") | toJson }}
+            {{- or (ne $made "") (dig "hold" false .) | ternary (list "Observe" "Update") (list "Observe" "Create" "Update") | toJson }}
             {{- end }}
 
             {{- define "annotations" }}
@@ -477,7 +485,7 @@ spec:
             spec:
               {{- /* On its way out it is not made or changed any more. The provider knows no
                      set with Update and Delete but without Create. */}}
-              managementPolicies: {{ if $retire }}["Observe", "Delete"]{{ else }}{{ include "once" (dict "name" "application" "observed" $observed) }}{{ end }}
+              managementPolicies: {{ if $retire }}["Observe", "Delete"]{{ else }}{{ include "once" (dict "name" "application" "observed" $observed "hold" $keepAccess) }}{{ end }}
               providerConfigRef:
                 kind: ProviderConfig
                 name: apps

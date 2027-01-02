@@ -126,8 +126,8 @@ spec:
     - match:
         secretKey: clientSecret
         remoteRef:
-          remoteKey: fixture-app-roles
-          property: clientSecret
+          remoteKey: Fixture App_roles
+          property: OIDC_CLIENT_SECRET
 ---
 # Expect: crossplane-azuread-v21-retired-apps (another field of the marked app)
 apiVersion: external-secrets.io/v1alpha1
@@ -182,3 +182,30 @@ spec:
         remoteRef:
           remoteKey: Fixture App
           property: clientSecret
+---
+# Expect: crossplane-azuread-v21-retired-apps (another field of an app that is in use)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v21-push-write-other-field
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: fixture-app-roles
+      uid: FIXTURE_APP_ROLES_UID
+      controller: true
+spec:
+  deletionPolicy: None
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: placeholder-sign-in
+  data:
+    - match:
+        secretKey: clientSecret
+        remoteRef:
+          remoteKey: Fixture App_roles
+          property: ADMIN_CLIENT_SECRET

@@ -42,7 +42,7 @@ is a placeholder.
 | V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`, and Crossplane must have prepared it (`status.retire`); only Crossplane writes `spec.crossplane`; no annotations for the template function |
 | V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io`; one from Crossplane only holds a client ID and a client secret |
 | V20 | `crossplane-azuread-v20-groups` | A file never makes a group; it only sets the members, a description and the name, which is on `group-names` and the same as `metadata.name`; so no owners, no membership rule, no `initProvider`; names at least one member, because the provider ignores an empty list and the last one would stay in |
-| V21 | `crossplane-azuread-v21-retired-apps` | Deleting an app in Entra, or its own two fields in 1Password, only for an `EntraApp` with the annotation `identity.homelab0.org/retire: "true"`, also when that was taken away again |
+| V21 | `crossplane-azuread-v21-retired-apps` | Deleting an app in Entra, or its fields in 1Password, only for an `EntraApp` with the annotation `identity.homelab0.org/retire: "true"`, also when that was taken away again; an `EntraApp` only writes the two fields that it names |
 
 V5 to V11, V18 and V20 read `identity-system/identity-guard-params` and deny everything
 while it is missing. V21 reads the `EntraApp` objects themselves.
@@ -458,9 +458,14 @@ requests are skipped by design.
    try $gone $as_crossplane -p '{"spec":{"forProvider":{"displayName":"Other"}}}'                  # denied by V21
    try $push $as_crossplane -p '{"spec":{"refreshInterval":"0s"}}'                                 # denied by V21
 
+   # Marked again at this moment, it could go while its parts are being reset.
+   kubectl annotate entraapp fixture-app -n identity-apps --dry-run=server identity.homelab0.org/retire=true $as_flux   # denied by V18
+
    # Crossplane catches up. Then the parts can go without taking anything with them.
    kubectl patch $gone -n identity-apps --type merge $as_crossplane -p '{"spec":{"managementPolicies":["Observe","Update"]}}'   # admitted
    kubectl patch $push -n identity-apps --type merge $as_crossplane -p '{"spec":{"deletionPolicy":"None"}}'                     # admitted
    kubectl delete $gone -n identity-apps $as_crossplane                                            # allowed
    kubectl delete $push -n identity-apps $as_crossplane                                            # allowed
+   ready ""
+   kubectl annotate entraapp fixture-app -n identity-apps --dry-run=server identity.homelab0.org/retire=true $as_flux   # admitted
    ```
