@@ -37,7 +37,7 @@ spec:
             namespace: identity-apps
           annotations:
             summary: "Entra app {{ $labels.entra_app }} is not ready"
-            description: "Not ready or not synced for an hour. People can still sign in with what 1Password has now, but its client secret may not be renewed. Look at status.problem and the conditions of the EntraApp, then at the objects behind it in identity-apps."
+            description: "Not ready or not synced for an hour. Sign-in may or may not still work: the app could be gone from Entra, or only its renewal could be stuck. Read status.problem of the EntraApp first, then its conditions, then the objects behind it in identity-apps."
 
         - alert: EntraAppSecretExpiresSoon
           expr: max by (entra_app) (kube_entra_app_secret_expires_timestamp_seconds) - time() < 45 * 86400
@@ -48,7 +48,7 @@ spec:
             namespace: identity-apps
           annotations:
             summary: "The client secret of Entra app {{ $labels.entra_app }} was not renewed"
-            description: "It has {{ $value | humanizeDuration }} left. A renewal is at least two weeks late. Look at the EntraApp; raising credential.rotation in its file asks for a new one."
+            description: "It has {{ $value | humanizeDuration }} left. A renewal is at least two weeks late. Look at the EntraApp first. Raising credential.rotation in its file asks for a new one, but check before that the ExternalSecret of the app works: the old client secret is then deleted 2 hours after the new one is in 1Password. The number can never go down again; the cluster refuses that, for every app file at once."
 
         - alert: EntraAppSecretAboutToExpire
           expr: max by (entra_app) (kube_entra_app_secret_expires_timestamp_seconds) - time() < 14 * 86400
@@ -59,7 +59,7 @@ spec:
             namespace: identity-apps
           annotations:
             summary: "Nobody can sign in to {{ $labels.entra_app }} in {{ $value | humanizeDuration }}"
-            description: "Its client secret expires then and no new one is in 1Password. Raise credential.rotation in its file. If that does not help within half an hour, make a client secret by hand in Entra and put it in the 1Password item of the app."
+            description: "Its client secret expires then and no new one is in 1Password. Raise credential.rotation in its file. If that does not help within half an hour, make a client secret by hand in Entra and put it in the 1Password item of the app. The next renewal replaces it there; delete it in Entra after that."
 
         - alert: EntraAppSecretDateUnknown
           expr: |
@@ -89,7 +89,7 @@ spec:
             namespace: identity-people
           annotations:
             summary: "Group {{ $labels.entra_group }} in Entra may differ from its file"
-            description: "Not ready or not synced for an hour, so a change of members may be half done or not done at all. The Synced condition of the Group says why. An ID that does not exist is the usual reason."
+            description: "Not ready or not synced for an hour, so a change of members may be half done or not done at all. The Synced condition of the Group says why. An ID that does not exist is the usual reason. An error about mail_nickname means that the group itself was not found."
 
         # The EntraApp itself does not show this: it forgets an object as soon as it asks
         # for its deletion.
@@ -114,7 +114,7 @@ spec:
             namespace: '{{ $labels.exported_namespace }}'
           annotations:
             summary: "PushSecret {{ $labels.exported_namespace }}/{{ $labels.name }} does not reach 1Password"
-            description: "Failing for an hour. 1Password keeps the value it has. Check the 1Password Connect server and the access of its token."
+            description: "Failing for an hour. 1Password keeps the value it has. Check the 1Password Connect server and the access of its token. If this PushSecret no longer exists, restart the external-secrets pod: it keeps reporting deleted ones."
 
         # And from 1Password to every app, not only the ones with Entra. An app that misses
         # a renewal keeps the old client secret, which is deleted after 7 days.
@@ -129,7 +129,24 @@ spec:
             summary: "ExternalSecret {{ $labels.exported_namespace }}/{{ $labels.name }} does not update"
             description: "Failing for two hours. The app keeps the last value it got, which stops working when it is replaced in 1Password or expires. Its Ready condition says why: often an item or field that was renamed."
 
-        # There is always at least one group, but not always an app.
+        # When one of these stops, everything above keeps its last state and looks healthy.
+        # The names end in a hash that changes with the version.
+        - alert: EntraControllerDown
+          expr: |
+            label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="crossplane"} > 0), "part", "crossplane", "", "")
+            or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"function-go-templating-.+"} > 0), "part", "function-go-templating", "", "")
+            or label_replace(absent(kube_deployment_status_replicas_available{namespace="crossplane-system",deployment=~"provider-azuread-.+"} > 0), "part", "provider-azuread", "", "")
+          for: 30m
+          labels:
+            severity: warning
+            component: entra
+            namespace: crossplane-system
+          annotations:
+            summary: "{{ $labels.part }} is not running"
+            description: "No working pod for 30 minutes. Sign-in goes on, but nothing in Entra follows the files and no client secret is renewed. The other alerts on Entra cannot see this, because the objects keep their last state."
+
+        # There is always at least one group. An app is not certain yet: add
+        # absent(kube_entra_app_created_timestamp_seconds) with the first lasting one.
         - alert: EntraMetricsMissing
           expr: |
             absent(kube_entra_group_created_timestamp_seconds)

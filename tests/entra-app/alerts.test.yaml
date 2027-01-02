@@ -32,6 +32,15 @@ tests:
         values: '6000x3 _x297'
       - series: 'externalsecret_status_condition{exported_namespace="a",name="s",condition="Ready",status="False"}'
         values: '0x300'
+      - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="crossplane"}'
+        values: '1x300'
+      - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="function-go-templating-1a"}'
+        values: '1x300'
+      # An update: the old version stays behind with no pod.
+      - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="provider-azuread-1a"}'
+        values: '1x100 0x200'
+      - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="provider-azuread-2b"}'
+        values: '_x102 1x198'
       - series: 'pushsecret_status_condition{exported_namespace="identity-apps",name="p",condition="Ready",status="False"}'
         values: '0x300'
     promql_expr_test:
@@ -73,10 +82,10 @@ tests:
       - series: 'kube_entra_group_condition{entra_group="people",type="Synced"}'
         values: '0x200'
     promql_expr_test:
-      - expr: count(ALERTS{alertstate="firing",alertname!="EntraMetricsMissing"}) or vector(0)
+      - expr: count(ALERTS{alertstate="firing",alertname!~"EntraMetricsMissing|EntraControllerDown"}) or vector(0)
         eval_time: 59m
         exp_samples: [{labels: '{}', value: 0}]
-      - expr: count by (alertname, entra_app, entra_group) (ALERTS{alertstate="firing",alertname!="EntraMetricsMissing"})
+      - expr: count by (alertname, entra_app, entra_group) (ALERTS{alertstate="firing",alertname!~"EntraMetricsMissing|EntraControllerDown"})
         eval_time: 61m
         exp_samples:
           - {labels: '{alertname="EntraAppNotReady",entra_app="not-ready"}', value: 1}
@@ -139,6 +148,23 @@ tests:
         exp_samples:
           - {labels: '{alertname="PushSecretNotReady",namespace="identity-apps",name="p"}', value: 1}
           - {labels: '{alertname="ExternalSecretNotReady",namespace="a",name="s"}', value: 1}
+
+  - name: one part runs without a working pod, one is gone
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="crossplane"}'
+        values: '1x60'
+      - series: 'kube_deployment_status_replicas_available{namespace="crossplane-system",deployment="provider-azuread-1a"}'
+        values: '0x60'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="EntraControllerDown",alertstate="firing"}) or vector(0)
+        eval_time: 29m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count by (part) (ALERTS{alertname="EntraControllerDown",alertstate="firing"})
+        eval_time: 31m
+        exp_samples:
+          - {labels: '{part="function-go-templating"}', value: 1}
+          - {labels: '{part="provider-azuread"}', value: 1}
 
   - name: no metrics at all
     interval: 1m
