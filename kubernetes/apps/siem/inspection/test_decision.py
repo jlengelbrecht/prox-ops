@@ -2,7 +2,9 @@
 
 import io
 import json
+import os
 import re
+import sqlite3
 import sys
 import tempfile
 import time
@@ -20,6 +22,7 @@ import authority
 import decision
 import inspect_job
 import intake
+import shadow
 import whole
 
 VIDEO = bytes.fromhex("000000106674797069736f6d00000000")
@@ -200,6 +203,80 @@ class Contract(unittest.TestCase):
         report = json.loads(self.args["reports"][0][1])
         report["pack"] = assets.PACK
         authority.validate(job, VIDEO, request, json.loads(raw), report)
+        self.assertEqual(shadow.PACK, assets.PACK)
+        self.assertEqual(shadow.ENGINE, self.policy["engine"])
+
+    def observer(self):
+        self.enterContext(patch.object(shadow, "ROOT", self.root))
+        self.enterContext(patch.object(shadow, "PACK", self.policy["pack"]))
+        self.enterContext(
+            patch.dict(shadow.OWNERS, dict.fromkeys(shadow.OWNERS, os.getuid()))
+        )
+
+    def test_observer_snapshot_and_expiry(self):
+        self.observer()
+        self.run_job()
+        self.run_job(ROUTES[2], {"clip.mp4": VIDEO, "clip.srt": b"caption"})
+        ledger = self.root / "state/intake.db"
+        before = ledger.read_bytes()
+        view = shadow.snapshot()
+        self.assertEqual(view["counts"], {"candidate": 1, "hold": 1, "quarantine": 0})
+        self.assertEqual(view["jobs"], 2)
+        self.assertEqual(set(view), {"mode", "jobs", "counts", "reasons"})
+        self.assertNotIn(self.args["av"][0][0], json.dumps(view))
+        self.assertEqual(view, shadow.snapshot())
+        self.clock.return_value += inspect_job.TTL
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 2)
+        for folder in ("q", "sab"):
+            for f in (self.root / folder).iterdir():
+                f.unlink()
+        self.assertEqual(shadow.snapshot()["jobs"], 0)
+        self.assertEqual(before, ledger.read_bytes())
+
+    def test_observer_late_detection_survives_missing_inputs(self):
+        self.observer()
+        self.run_job()
+        name, raw = self.args["av"][0]
+        av = self.root / "av" / name
+        (self.root / "reports" / name).unlink()
+        av.unlink()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        (self.root / "inbox" / name).unlink()
+        av.write_bytes(encode(json.loads(raw) | {"av": "detected"}))
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
+
+    def test_observer_rechecks_bytes_ownership_and_record_bounds(self):
+        self.observer()
+        self.run_job()
+        name, raw = self.args["reports"][0]
+        report = self.root / "reports" / name
+        for p in (self.root / "inbox" / name, next((self.root / "q").iterdir())):
+            data = p.read_bytes()
+            p.write_bytes(data[:-1] + b"!")
+            self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+            p.write_bytes(data)
+        with patch.dict(shadow.OWNERS, reports=os.getuid() + 1):
+            self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        report.write_bytes(raw + bytes(2049))
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        report.unlink()
+        report.symlink_to(self.root / "av" / name)
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
+    def test_observer_limits_and_no_ledger_creation(self):
+        self.observer()
+        empty = self.root / "missing"
+        for folder in ("q", "sab", "state"):
+            (empty / folder).mkdir(parents=True)
+        with patch.object(shadow, "ROOT", empty):
+            with self.assertRaises(sqlite3.OperationalError):
+                shadow.snapshot()
+        self.assertFalse((empty / "state/intake.db").exists())
+        for i in range(17):
+            (self.root / "q" / f"{i:032x}").touch()
+        with self.assertRaises(ValueError):
+            shadow.snapshot()
 
     def test_shadow_disagreement_never_drops_subtitle(self):
         for route in ROUTES:
