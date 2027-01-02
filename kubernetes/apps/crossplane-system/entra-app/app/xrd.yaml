@@ -19,8 +19,8 @@
 # itself are then deleted in Entra, and the client ID and client secret in 1Password.
 # Entra can bring the app back for 30 days. The removal waits until status.retire says
 # ready (V18), and Flux tries again by itself. That usually takes up to five minutes,
-# longer while 1Password or Entra cannot be reached, and an hour for an app that could
-# not be made.
+# longer while 1Password or Entra cannot be reached or a client secret is being
+# replaced, and an hour for an app that could not be made.
 #
 # Prune is disabled: deleting this definition deletes every EntraApp.
 apiVersion: apiextensions.crossplane.io/v2

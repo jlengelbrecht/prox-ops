@@ -9,9 +9,9 @@ applies from this repository and made-up values from a stand-in for 1Password Co
 
 It fails when an ExternalSecret or store is not ready on one of the two versions, when the
 upgrade changes a Secret, when the new version cannot generate one afresh, or when a PushSecret
-does not deliver a renewal, or leaves its fields behind once it is deleted. Needs docker, kind,
-helm and kubectl. The new version is the one in the HelmRelease. Files count as they are in the
-Git index.
+does not deliver a renewal, or leaves its field behind once it is deleted, or takes another one
+along. Needs docker, kind, helm and kubectl. The new version is the one in the HelmRelease. Files
+count as they are in the Git index.
 """
 import collections, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 import yaml
@@ -130,6 +130,10 @@ def made_up_vaults(objects):
             "id": uuid(vault, title), "title": title, "version": 1, "vault": {"id": uuid(vault)}, "category": "LOGIN",
             "fields": [{"id": uuid(title, label), "label": label, "type": "CONCEALED",
                         "value": special.get(f"{title}/{label}", some(title, label))} for label in sorted(labels)]})
+    # A PushSecret makes the item when it is not there, or adds its field to one that is.
+    vaults["Automation"]["items"].append({
+        "id": uuid("after-the-upgrade"), "title": "after-the-upgrade", "version": 1, "vault": {"id": uuid("Automation")}, "category": "LOGIN",
+        "fields": [{"id": uuid("other"), "label": "other", "type": "CONCEALED", "value": "stays"}]})
     return list(vaults.values())
 
 
@@ -201,34 +205,47 @@ def secrets():
     return keep
 
 
-def push(item, number):
+def push(item, number, policy="None"):
     """Asks for new values, as entra-app does for a renewal: the same PushSecrets, another Secret.
 
-    One PushSecret for each field. One for both would never finish its deletion.
+    One PushSecret for each field. One for both would never finish its deletion. The Secrets go
+    the way that is worst: the old one is gone before, and the new one comes after. With the order
+    to delete, External Secrets would empty the fields meanwhile, so that only comes later.
     """
     values = {key: f"{item}-{number}-{key}" for key in "ab"}
-    apply([{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": f"{item}.{number}", "namespace": "identity-apps"}, "stringData": values}]
-          + [{"apiVersion": "external-secrets.io/v1alpha1", "kind": "PushSecret", "metadata": {"name": f"{item}-{key}", "namespace": "identity-apps"},
-              "spec": {"refreshInterval": "0s", "updatePolicy": "Replace", "deletionPolicy": "Delete",
-                       "secretStoreRefs": [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}],
-                       "selector": {"secret": {"name": f"{item}.{number}"}},
-                       "data": [{"match": {"secretKey": key, "remoteRef": {"remoteKey": item, "property": key}}}]}} for key in "ab"])
-    return values
+    if policy == "None":
+        kubectl("delete", "secret", "-n", "identity-apps", "-l", f"item={item}")
+    apply([{"apiVersion": "external-secrets.io/v1alpha1", "kind": "PushSecret", "metadata": {"name": f"{item}-{key}", "namespace": "identity-apps"},
+            "spec": {"refreshInterval": "0s", "updatePolicy": "Replace", "deletionPolicy": policy,
+                     "secretStoreRefs": [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}],
+                     "selector": {"secret": {"name": f"{item}.{number}"}},
+                     "data": [{"match": {"secretKey": key, "remoteRef": {"remoteKey": item, "property": key}}}]}} for key in "ab"])
+    apply([{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": f"{item}.{number}", "namespace": "identity-apps", "labels": {"item": item}},
+            "stringData": values}])
+    return values | ({"other": "stays"} if item == "after-the-upgrade" else {})
 
 
 def pushed():
     """What the PushSecrets wrote, as the stand-in has it: {item: {field: value}}."""
     items = json.loads(kubectl("get", "--raw", "/api/v1/namespaces/external-secrets/services/onepassword-connect:8080/proxy/items"))
-    return {item: fields for item, fields in items.items() if item.endswith("-the-upgrade")}
+    titles = [title for title, _ in items]
+    if twice := {title for title in titles if titles.count(title) > 1}:
+        sys.exit(f"two items with the same title: {twice}")
+    return {title: fields for title, fields in items if title.endswith("-the-upgrade")}
 
 
 def not_delivered(wanted):
     """What is missing in 1Password, or in the status that entra-app reads to know that it is there."""
-    wrong = [] if (there := pushed()) == wanted else [f"1Password has {there}, not {wanted}"]
+    there = {item: fields for item, fields in pushed().items() if item in wanted}
+    wrong = [] if there == wanted else [f"1Password has {there}, not {wanted}"]
     for obj in get("pushsecret"):
-        status = obj.get("status", {})
-        if not status.get("syncedResourceVersion", "").startswith(f"{obj['metadata']['generation']}-") or not status.get("refreshTime"):
-            wrong.append(f"PushSecret {name(obj)}: generation {obj['metadata']['generation']}, status {status}")
+        status, (entry,) = obj.get("status", {}), obj["spec"]["data"]
+        knows = {"ClusterSecretStore/onepassword-app-credentials": ["{remoteKey}/{property}".format(**entry["match"]["remoteRef"])]}
+        finalizers = ["pushsecret.externalsecrets.io/finalizer"] if obj["spec"]["deletionPolicy"] == "Delete" else []
+        if (not status.get("syncedResourceVersion", "").startswith(f"{obj['metadata']['generation']}-") or not status.get("refreshTime")
+                or {store: list(fields) for store, fields in status.get("syncedPushSecrets", {}).items()} != knows
+                or obj["metadata"].get("finalizers", []) != finalizers):
+            wrong.append(f"PushSecret {name(obj)}: {obj['metadata']}, status {status}")
     return wrong + not_ready()
 
 
@@ -284,9 +301,13 @@ def main(old, new):
         for number in (2, 3):
             wanted = {item: push(item, number) for item in ("before-the-upgrade", "after-the-upgrade")}
             until(f"PushSecrets deliver, {number - 1} of 2", lambda: not_delivered(wanted))
+            for item in wanted:
+                push(item, number, "Delete")
+            until("they have the order to delete, and 1Password still has the values", lambda: not_delivered(wanted))
         kubectl("delete", "pushsecret", "--all", "-n", "identity-apps", "--wait=false")
-        until("deleted PushSecrets leave no field behind", lambda: [name(obj) for obj in get("pushsecret")]
-              + [f"item {title}: {sorted(fields)}" for title, fields in pushed().items() if fields])
+        until("deleted PushSecrets leave no field behind", lambda: [name(obj) for obj in get("pushsecret")])
+        if (left := pushed()) != (rest := {"before-the-upgrade": {}, "after-the-upgrade": {"other": "stays"}}):
+            sys.exit(f"1Password has {left}, not {rest}")
     finally:
         run("kind", "delete", "cluster", "--name", CLUSTER, "--kubeconfig", TMP / "kubeconfig", check=False)
 

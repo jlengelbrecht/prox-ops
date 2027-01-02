@@ -159,17 +159,3 @@ immutable: true
 stringData:
   clientId: 55555555-5555-5555-5555-555555555555
   clientSecret: placeholder
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: composed-client-id
-  namespace: identity-apps
-  labels:
-    crossplane.io/composite: placeholder-item
-  annotations:
-    crossplane.io/composition-resource-name: placeholder
-type: Opaque
-immutable: true
-stringData:
-  clientId: 55555555-5555-5555-5555-555555555555

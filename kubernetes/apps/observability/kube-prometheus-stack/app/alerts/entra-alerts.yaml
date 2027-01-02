@@ -114,7 +114,7 @@ spec:
             namespace: '{{ $labels.exported_namespace }}'
           annotations:
             summary: "PushSecret {{ $labels.exported_namespace }}/{{ $labels.name }} does not reach 1Password"
-            description: "Failing for an hour. 1Password keeps the value it has. Check the 1Password Connect server and the access of its token. If this PushSecret no longer exists, restart the external-secrets pod: it keeps reporting deleted ones. If it is being deleted, it tries again by itself. Only a PushSecret with two fields of one 1Password item never gets done (external-secrets issue 5753): look in 1Password that the fields are gone, then remove its finalizer."
+            description: "Failing for an hour. Its Ready condition says why: often the 1Password Connect server or its token, two items with the same title, or a Secret that is not there. 1Password keeps the value it has, but with the reason SourceDeleted the field was emptied. If this PushSecret no longer exists, restart the external-secrets pod: it keeps reporting deleted ones. If it is being deleted, it tries again by itself. One with two fields of the same item may never get done (external-secrets issue 5753): look in 1Password that the fields are gone, then remove its finalizer."
 
         # And from 1Password to every app, not only the ones with Entra. An app that misses
         # a renewal keeps the old client secret, which is deleted after 7 days.
