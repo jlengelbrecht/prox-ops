@@ -98,7 +98,7 @@
 # - Until then nothing changes for the people who use the app, and without the annotation
 #   everything is as it was. V21 refuses a deletion for an app that is not marked.
 # - External Secrets deletes the whole 1Password item when no field, file or section is left
-#   in it. That needs version 2.0.1 or newer. Before that the PushSecret stays in deletion
+#   in it. Before version 2.0.1 a PushSecret with two fields can stay in deletion there
 #   (https://github.com/external-secrets/external-secrets/issues/5753).
 # - Not known here, so it stays: what the app had before a rebuild without a backup (see
 #   the limits above), and an app registration whose making was cut off before its ID was
