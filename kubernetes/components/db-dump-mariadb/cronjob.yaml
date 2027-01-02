@@ -50,7 +50,7 @@ spec:
           initContainers:
             - name: dump
               # Same image as the server, so the dump client matches it.
-              image: docker.io/mariadb:11.4.8@sha256:bc474f00629f0123c10f9e1bca193a45d18af15a274cf0656acda64f1086c3b6
+              image: docker.io/mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
               command:
                 - /bin/sh
                 - /scripts/dump.sh
