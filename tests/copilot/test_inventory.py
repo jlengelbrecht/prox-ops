@@ -108,7 +108,12 @@ class Inventory(unittest.TestCase):
         reader = prep["ExternalSecret", "siem", "inventory-reader"]["spec"]["target"]["template"]["data"]
         self.assertIn("b64enc", reader["auth.conf"])
         self.assertIn("regexMatch", reader["scope.conf"])
-        self.assertIn("fail", reader["scope.conf"])
+        # Each check ends in a name that no value has, which stops the template.
+        names = {entry["secretKey"] for entry in prep["ExternalSecret", "siem", "inventory-reader"]["spec"]["data"]}
+        for conf, stop in (("auth.conf", "invalid_inventory_credentials"),
+                           ("scope.conf", "expected_one_numeric_agent_id_not_the_manager")):
+            self.assertRegex(reader[conf], r"\A\{\{ if [^\n]+ \}\}\{\{ \." + stop + r" \}\}\{\{ end \}\}")
+            self.assertNotIn(stop, names)
 
     def test_proxy_contract(self):
         client, server = ((INV / s / "nginx.conf").read_text() for s in ("client", "manager"))
