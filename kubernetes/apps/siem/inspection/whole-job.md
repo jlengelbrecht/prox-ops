@@ -49,6 +49,12 @@ result = decision.evaluate(
 
 The result contains `schema` (`whole-job-v1`), `binding` (SHA-256 or null), `members`, `receipts`, `reports`, `disposition`, sorted `reasons` and `expires`. Counts describe matching records, including negative verdicts. Keep the underlying evidence to distinguish AV coverage, YARA-X review and media validity. Only candidates have an expiry, bounded by 15 minutes from capture and each AV start. Recheck freshness, including the 72-hour database limit, on every use. Do not cache a candidate as an authorization. Keep identifiers private and export only aggregate counts and reason codes.
 
+### Exhausted ClamAV retries
+
+The initial scan and two retries share one budget. A third transport failure or recovery after a crash that spent the third slot produces a terminal `retry-exhausted` hold. The AV receipt and combined report each contain exactly `job`, `bytes`, `at`, `result` (`hold`) and `reason` (`retry-exhausted`). The receipt retains the first attempt time. The combined report records its own creation time. Neither record claims a successful scan.
+
+The observer counts this reason once per affected job. An absent combined report still adds `missing-evidence`. A detection on any member still quarantines the job. The release validator rejects the short records. Restore scanner health and start a fresh authorized generation for a rescan. Leave the old holds and markers intact until normal cleanup. Older generic holds cannot be retrospectively attributed to exhausted retries.
+
 ## Large-file and recursive coverage
 
 For an offline coverage audit use the same `bind` and `evaluate` calls with an explicit `"profile": "expanded"` in the header. The resulting binding is incompatible with JOB2 submissions. It accepts up to 64 observations in a 32 KiB header, including large objects represented by their metadata. The evaluator reads no files or worker ledger in this mode. It always records `observation-only`. Its only possible outcomes are hold and quarantine.

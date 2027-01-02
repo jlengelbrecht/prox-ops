@@ -365,6 +365,68 @@ class Contract(unittest.TestCase):
         with self.assertRaises(ValueError):
             authority.validate(name, VIDEO, request | {"until": deadline + 1}, receipt, report)
 
+    def test_retry_exhaustion_holds_entire_job_across_replay(self):
+        self.observer()
+        key = self.submit()
+        intake.process(self.db, "q", key, 8)
+        (self.header,) = self.db.execute(
+            "SELECT manifest FROM batches WHERE attempt=?", (key,)
+        ).fetchone()
+        self.link(ROUTES[0])
+        sibling, job = sorted((self.root / "inbox").iterdir())
+        inspect_job.process(sibling, "av")
+        inspect_job.process(sibling, "combine")
+        with patch.object(inspect_job, "antivirus", side_effect=ConnectionResetError):
+            for elapsed in (0, 45):
+                self.clock.return_value = self.now + elapsed
+                inspect_job.process(job, "av")
+                self.assertNotIn("retry-exhausted", shadow.snapshot()["reasons"])
+            self.clock.return_value = self.now + 135
+            inspect_job.process(job, "av")
+        self.assertIn("retry-exhausted", shadow.snapshot()["reasons"])
+        with patch.object(inspect_job, "antivirus") as healthy:
+            self.collect(key)
+            self.clock.return_value += 30
+            self.collect(key)
+            healthy.assert_not_called()
+        result = self.check()
+        self.assertEqual(result["reasons"], ["retry-exhausted"])
+        self.assertEqual((result["receipts"], result["reports"]), (2, 2))
+        summary = shadow.snapshot()
+        self.assertEqual(summary["counts"], {"hold": 1, "candidate": 0, "quarantine": 0})
+        self.assertEqual(summary["reasons"], {"retry-exhausted": 1})
+        self.check("quarantine", reason="retry-exhausted", quarantined=True)
+
+    def test_exhausted_hold_is_strict_and_never_overrides_positive_evidence(self):
+        self.run_job()
+        name, raw = self.args["av"][0]
+        hold = {
+            "job": name, "at": self.now, "bytes": len(VIDEO),
+            "result": "hold", "reason": "retry-exhausted",
+        }
+        av = [(name, encode(hold)), *self.args["av"][1:]]
+        reports = [(name, encode(hold)), *self.args["reports"][1:]]
+        self.check(reason="conflicting-evidence", av=av)
+        self.check(reason="conflicting-evidence", reports=reports)
+        self.check(reason="missing-evidence", av=av, reports=[])
+        self.check(reason="conflicting-evidence", av=av + [(name, raw)], reports=reports)
+        self.check("quarantine", av=av, reports=self.change(result="quarantine"))
+        self.check("quarantine", av=self.change("av", av="detected"), reports=reports)
+        for stamp in (self.now - 1, self.now + 1):
+            bad = [(name, encode(hold | {"at": stamp})), *av[1:]]
+            result = self.check(reason="invalid-time", av=bad, reports=reports)
+            self.assertNotIn("retry-exhausted", result["reasons"])
+        legacy = [(name, encode({k: v for k, v in hold.items() if k != "reason"})), *av[1:]]
+        self.assertNotIn("retry-exhausted", self.check(av=legacy, reports=reports)["reasons"])
+        for change in (
+            {"job": "other"}, {"at": True}, {"bytes": 1}, {"reason": "other"},
+            {"result": "candidate"}, {"av": "ok"},
+        ):
+            with self.subTest(change=change):
+                bad = [(name, encode(hold | change)), *av[1:]]
+                result = self.check(reason="invalid-evidence", av=bad, reports=reports)
+                self.assertNotIn("retry-exhausted", result["reasons"])
+
     def test_delayed_av_retry_respects_binding_and_positive_history(self):
         self.observer()
         self.run_job()

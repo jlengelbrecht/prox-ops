@@ -26,6 +26,7 @@ LIMIT = 64
 ATTEMPTS = ".attempts"
 # One initial scan and two retries. The first delay exceeds normal pod termination.
 RETRY_DELAYS = (45, 90)
+RETRY_EXHAUSTED = "retry-exhausted"
 
 
 def require(condition):
@@ -151,10 +152,19 @@ def video(data):
                     and not s["disposition"]["attached_pic"] for s in tracks))
 
 
+def is_retry_hold(row):
+    """A terminal transport failure has no scanner verdict or database claim."""
+    return (set(row) == {"job", "at", "bytes", "result", "reason"}
+            and row["result"] == "hold" and row["reason"] == RETRY_EXHAUSTED
+            and type(row["at"]) is int and type(row["bytes"]) is int)
+
+
 def assess(job, data, receipt):
     now = int(time.time())
     require(receipt["job"] == job.name and receipt["bytes"] == len(data))
     require(type(receipt["at"]) is int and 0 <= now - receipt["at"] < TTL)
+    if is_retry_hold(receipt):
+        return {"result": "hold", "reason": RETRY_EXHAUSTED}
     fresh(receipt["database"])
     require(receipt["av"] in ("ok", "detected", "incomplete"))
     require(receipt["freshness"] == "verified"
@@ -227,7 +237,22 @@ def reserve_scan(job, report):
         if number == 1:
             report["at"] = int(previous)
         require(-5 <= now - previous < TTL)
-    raise ValueError("scan budget exhausted")
+    # A previous writer spent the final slot but died before publication.
+    # Recheck the member bytes in process() before recording exhaustion.
+    return RETRY_EXHAUSTED
+
+
+def scan_av(data, number):
+    if number != RETRY_EXHAUSTED:
+        try:
+            return antivirus(data)
+        except (ConnectionError, FileNotFoundError, TimeoutError):
+            # Only transport loss is retryable. Keep the slot charged.
+            if number <= len(RETRY_DELAYS):
+                print(json.dumps({"event": "inspection_retry", "role": "av",
+                                  "attempt": number}), flush=True)
+                return None
+    return {"result": "hold", "reason": RETRY_EXHAUSTED}
 
 
 def recover(target):
@@ -315,16 +340,10 @@ def process(job, role):
         require(hashlib.sha256(data).hexdigest() == JOB.fullmatch(job.name)[2])
         report["bytes"] = len(data)
         if role == "av":
-            try:
-                report.update(antivirus(data))
-            except (ConnectionError, FileNotFoundError, TimeoutError):
-                # Only retry clamd transport loss, never a returned verdict,
-                # stale definitions, invalid input or a failed integrity check.
-                if number > len(RETRY_DELAYS):
-                    raise
-                print(json.dumps({"event": "inspection_retry", "role": role,
-                                  "attempt": number}), flush=True)
+            outcome = scan_av(data, number)
+            if outcome is None:
                 return
+            report.update(outcome)
         else:
             receipt = json.loads(read(AV / job.name, 2048))
             if receipt.get("av") == "detected":
@@ -335,8 +354,11 @@ def process(job, role):
         # Final records are immutable, including exhausted and non-retryable holds.
         report.setdefault("result", "hold")
     commit(target, report)
-    print(json.dumps({"event": "inspection", "role": role,
-                      "result": report.get("result", report.get("av"))}), flush=True)
+    event = {"event": "inspection", "role": role,
+             "result": report.get("result", report.get("av"))}
+    if is_retry_hold(report):
+        event["reason"] = RETRY_EXHAUSTED
+    print(json.dumps(event), flush=True)
 
 
 def cycle(role):
