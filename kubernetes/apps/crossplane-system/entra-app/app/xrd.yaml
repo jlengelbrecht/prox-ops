@@ -15,9 +15,12 @@
 # ../../guards refuse the same things again on the objects behind it.
 #
 # To retire an app, set the annotation identity.homelab0.org/retire: "true" in one
-# change and remove the file in a second one (V18). Access and client secrets are
-# then deleted in Entra. The app itself stays there, closed to everyone, until
-# someone deletes it by hand.
+# change and remove the file in a second one. Access, client secrets and the app
+# itself are then deleted in Entra, and the client ID and client secret in 1Password.
+# Entra can bring the app back for 30 days. The removal waits until status.retire says
+# ready (V18), and Flux tries again by itself. That usually takes up to five minutes,
+# longer while 1Password or Entra cannot be reached, and an hour for an app that could
+# not be made.
 #
 # Prune is disabled: deleting this definition deletes every EntraApp.
 apiVersion: apiextensions.crossplane.io/v2
@@ -200,6 +203,9 @@ spec:
               properties:
                 problem:
                   description: Why a part of the file is not carried out. Empty most of the time.
+                  type: string
+                retire:
+                  description: Empty for an app in use. For one that is marked to be retired, waiting or ready. Only when it says ready, the EntraApp can be deleted.
                   type: string
                 clientId:
                   type: string

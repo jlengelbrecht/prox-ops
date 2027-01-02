@@ -59,6 +59,17 @@ LIFETIME = 90 * DAY
 SLOW_APP = HOUR + 5 * MINUTE
 
 
+# Sets of managementPolicies that the provider accepts without LateInitialize. With any
+# other set it does nothing at all (crossplane-runtime, defaultSupportedManagementPolicies).
+SUPPORTED = [
+    {"Observe"}, {"Observe", "Create"}, {"Observe", "Update"}, {"Observe", "Delete"},
+    {"Observe", "Create", "Update"}, {"Observe", "Create", "Delete"},
+    {"Observe", "Create", "Update", "Delete"},
+]
+PENDING = "crossplane.io/external-create-pending"
+RETIRE = {"annotations": {"identity.homelab0.org/retire": "true"}}
+
+
 def next_period(t, name="demo", period=30 * DAY):
     offset = zlib.adler32(name.encode()) % period
     return ((t + offset) // period + 1) * period - offset
@@ -144,9 +155,16 @@ class World:
             if obj["kind"] == "Password" and "Delete" in obj["spec"]["managementPolicies"]:
                 self.entra.pop(obj.get("status", {}).get("atProvider", {}).get("keyId"), None)
         for name, new in desired.items():
+            if "managementPolicies" in new.get("spec", {}):
+                assert set(new["spec"]["managementPolicies"]) in SUPPORTED, name
             old, details = self.observed.get(name, ({"metadata": {"generation": 0}}, {}))
             generation = old["metadata"]["generation"] + (old.get("spec") != new.get("spec"))
             new["metadata"]["generation"] = generation
+            # Written by others, so they stay when the template prints the object again.
+            if "finalizers" in old["metadata"]:
+                new["metadata"]["finalizers"] = old["metadata"]["finalizers"]
+            if PENDING in old["metadata"].get("annotations", {}):
+                new["metadata"]["annotations"].setdefault(PENDING, old["metadata"]["annotations"][PENDING])
             new["metadata"].setdefault("name", name)
             if "status" in old:
                 new["status"] = old["status"]
@@ -172,10 +190,19 @@ class World:
                 up = "True" if self.entra_up and name not in self.broken else "False"
                 obj["status"]["conditions"] = [condition("True"), condition(up, "Synced", obj)]
                 continue
+            if "Create" not in obj["spec"]["managementPolicies"]:
+                obj["status"] = {"conditions": [condition("False"), condition("True", "Synced", obj)]}
+                continue
+            obj["metadata"]["annotations"][PENDING] = stamp(self.now)
             end = obj["spec"]["forProvider"].get("endDate")
             until = int(dt.datetime.fromisoformat(end).timestamp()) if end else None
+            # Without the app there is no reference to fill in.
+            app_ = self.application()
+            app_id = app_["metadata"]["annotations"].get("crossplane.io/external-name")
+            app_id = app_id or app_.get("status", {}).get("atProvider", {}).get("id")
+            parts_wait = kind != "Application" and not app_id
             # Entra makes no secret that has expired already.
-            if not self.entra_up or (until and until <= self.now):
+            if not self.entra_up or parts_wait or (until and until <= self.now):
                 obj["status"] = {"conditions": [condition("False"), condition("False", "Synced", obj)]}
                 continue
             at = {"id": str(uuid.uuid4())}
@@ -205,6 +232,10 @@ class World:
     def external_secrets(self):
         if self.external_secrets_up:
             for push in self.kinds("PushSecret").values():
+                if push["spec"]["deletionPolicy"] == "Delete":
+                    push["metadata"]["finalizers"] = ["pushsecret.externalsecrets.io/finalizer"]
+                else:
+                    push["metadata"].pop("finalizers", None)
                 self.deliver(push)
 
     def deliver(self, push):
@@ -366,6 +397,156 @@ class TemplateTest(unittest.TestCase):
         for obj, _ in w.observed.values():
             deletes = "Delete" in obj["spec"].get("managementPolicies", []) if "spec" in obj else False
             self.assertEqual(deletes, obj["kind"] in ("Password", "RoleAssignment"), obj["kind"])
+
+    def test_retired_app(self):
+        """Only the app itself and its fields in 1Password join what may be deleted."""
+        w = self.world(app(roles=[{"value": "A", "displayName": "A", "description": "A"}],
+                           access=[{"name": "a", "groupId": GROUP, "role": "A"}]))
+        w.run(HOUR)
+        self.assertAllReady(w)
+        specs = lambda: json.loads(json.dumps({n: o.get("spec") for n, (o, _) in w.observed.items()}))
+        before, item, entra = specs(), w.item, dict(w.entra)
+        (push,) = w.kinds("PushSecret")
+        for value in ("false", "True", ""):  # only "true" counts, like in V18 and V21
+            w.composite["metadata"]["annotations"] = {"identity.homelab0.org/retire": value}
+            w.step()
+            self.assertEqual(specs(), before)
+            self.assertEqual(w.status["retire"], "")
+        w.composite["metadata"] |= RETIRE
+        w.step()
+        self.assertEqual(w.status["retire"], "waiting")  # the parts only hear about it now
+        w.step()
+        self.assertEqual(w.status["retire"], "ready")
+        w.run(HOUR)
+        after = specs()
+        self.assertEqual(after["application"].pop("managementPolicies"), ["Observe", "Delete"])
+        self.assertEqual(after[push].pop("deletionPolicy"), "Delete")
+        expected = json.loads(json.dumps(before))
+        del expected["application"]["managementPolicies"], expected[push]["deletionPolicy"]
+        self.assertEqual(after, expected)
+        # People can still sign in until the EntraApp is deleted, and a secret is renewed.
+        self.assertEqual((w.item, w.entra), (item, entra))
+        self.assertAllReady(w)
+        w.run(31 * DAY)
+        self.assertNotEqual(w.item, item)
+        self.assertAllReady(w)
+        self.assertEqual(w.status["retire"], "ready")
+        # Changed your mind? Then it is an app like any other again.
+        del w.composite["metadata"]["annotations"]
+        w.step()
+        self.assertEqual(w.status["retire"], "")
+        w.run(HOUR)
+        self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Update"])
+        self.assertEqual(w.push()["spec"]["deletionPolicy"], "None")
+        self.assertAllReady(w)
+
+    def retired(self, **down):
+        """A running app that is marked while something else is down."""
+        w = self.world()
+        w.run(HOUR)
+        for name, value in down.items():
+            setattr(w, name, value)
+        w.composite["metadata"] |= RETIRE
+        w.run(HOUR)
+        return w
+
+    def test_retired_app_waits_for_1password(self):
+        """Otherwise the two fields would stay there, and nobody would notice."""
+        for down in ("onepassword_up", "external_secrets_up"):
+            with self.subTest(down):
+                w = self.retired(**{down: False})
+                self.assertEqual(w.status["retire"], "waiting")
+                setattr(w, down, True)
+                w.step(), w.step()
+                self.assertEqual(w.status["retire"], "ready")
+        # External Secrets took the value, but has not put its finalizer there.
+        w.push()["metadata"].pop("finalizers")
+        w.external_secrets_up = False
+        w.step()
+        self.assertEqual(w.status["retire"], "waiting")
+
+    def test_retired_app_waits_for_both_orders_to_delete(self):
+        """Crossplane may have been refused one of them, or not got to it yet."""
+        for change in (
+            lambda w: w.application()["spec"].update(managementPolicies=["Observe", "Update"]),
+            lambda w: w.push()["spec"].update(deletionPolicy="None"),
+        ):
+            w = self.retired()
+            self.assertEqual(w.status["retire"], "ready")
+            change(w)
+            w.step()
+            self.assertEqual(w.status["retire"], "waiting")
+
+    def test_retired_app_that_lost_its_pushsecret(self):
+        w = self.retired()
+        for name in [*w.kinds("PushSecret"), *w.kinds("Secret")]:
+            del w.observed[name]
+        w.external_secrets_up = False
+        w.step()
+        self.assertEqual(w.status["retire"], "waiting")
+
+    def test_retired_app_that_lost_its_first_pushsecret(self):
+        """1Password took the first value, and the PushSecret is lost before we saw that."""
+        for copies in (True, False):
+            w = self.world()
+            w.until(lambda: w.item, every=MINUTE)
+            self.assertEqual(w.status["credential"]["current"], "")
+            for name in [*w.kinds("PushSecret"), *(() if copies else w.kinds("Secret"))]:
+                del w.observed[name]
+            w.composite["spec"]["credential"]["rotation"] = 1  # so the first one is not used again
+            w.composite["metadata"] |= RETIRE
+            w.external_secrets_up = False
+            for _ in range(30):
+                w.now += MINUTE
+                w.step()
+                self.assertEqual(w.status["retire"], "waiting")
+            w.external_secrets_up = True
+            w.run(HOUR)
+            self.assertEqual(w.status["retire"], "ready")
+
+    def test_retired_app_that_is_gone_in_entra_already(self):
+        w = self.retired(broken={"application", "principal"})
+        self.assertEqual(w.status["retire"], "ready")
+
+    def test_retired_app_that_was_never_made(self):
+        w = self.world()
+        w.entra_up = False
+        w.run(HOUR)
+        w.composite["metadata"] |= RETIRE
+        # The last attempt may still be running: the provider gives up after an hour.
+        w.run(HOUR)
+        self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Delete"])
+        self.assertFalse(w.kinds("PushSecret"))
+        self.assertEqual(w.status["retire"], "waiting")
+        self.assertIn("never got an ID", w.status["problem"])
+        w.run(HOUR)
+        self.assertEqual(w.status["retire"], "ready")
+        w.application()["metadata"]["annotations"][PENDING] = "no time"
+        w.step()
+        self.assertEqual(w.status["retire"], "waiting")
+        # What if it did work out in the end? Then its ID must be recorded first.
+        w.application()["status"]["atProvider"] = {"id": str(uuid.uuid4())}
+        w.step()
+        self.assertEqual(w.status["retire"], "waiting")
+        w.step()
+        self.assertEqual(w.status["retire"], "ready")
+
+    def test_app_that_is_marked_from_the_start(self):
+        """Nothing is made for it, also when its group would stop a new app."""
+        for settings in (SETTINGS, SETTINGS | {"access-groups": ""}):
+            w = self.world(app() | {"metadata": app()["metadata"] | RETIRE}, settings=settings)
+            w.run(HOUR)
+            self.assertNotIn("atProvider", w.application()["status"])
+            self.assertEqual((w.status["retire"], "ID" in w.status["problem"]), ("ready", False))
+        # Without the mark it is a new app like any other: first its group must be listed.
+        del w.composite["metadata"]["annotations"]
+        w.run(HOUR)
+        self.assertNotIn("atProvider", w.application()["status"])
+        self.assertEqual((w.status["retire"], w.item), ("", None))
+        self.assertIn("not listed", w.status["problem"])
+        w.settings = SETTINGS
+        w.run(HOUR)
+        self.assertAllReady(w)
 
     def test_app_is_made_only_once(self):
         w = self.world()

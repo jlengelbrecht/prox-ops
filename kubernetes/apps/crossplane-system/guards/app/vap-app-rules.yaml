@@ -509,7 +509,8 @@ spec:
 #   file, where the mistake is easier to see.
 # - property must be set: without it External Secrets writes the field
 #   "password".
-# - deletionPolicy Delete would remove the field when the PushSecret goes.
+# - deletionPolicy Delete removes the fields when the PushSecret goes. Only Crossplane
+#   may ask for that, and only for an EntraApp that is marked to be retired (V21).
 # - A template or generator could put anything in the field, so the value must
 #   come from one named Secret in this namespace.
 # - Any other field directly under spec is denied until it is reviewed here, so a new
@@ -578,8 +579,11 @@ spec:
       message: "selector must name one Secret; no label selector, no generator."
     - expression: "!has(object.spec.template)"
       message: "template is not allowed."
-    - expression: "!has(object.spec.deletionPolicy) || object.spec.deletionPolicy == 'None'"
-      message: "deletionPolicy must be absent or None."
+    - expression: >-
+        !has(object.spec.deletionPolicy) || object.spec.deletionPolicy == 'None' ||
+        (object.spec.deletionPolicy == 'Delete' &&
+        request.userInfo.username == 'system:serviceaccount:crossplane-system:crossplane')
+      message: "deletionPolicy must be absent or None. Only Crossplane may set Delete."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -592,9 +596,9 @@ spec:
   validationActions: ["Deny"]
 ---
 # V14: a composed object is only deleted by Crossplane or by Kubernetes cleaning
-# up. An app and its roles stay in Entra, but the recorded ID is lost with the
-# object, and Crossplane would compose it again and create a second app. Access and
-# client secrets do go in Entra (V2). Flux
+# up. An app and its roles stay in Entra unless the app is being retired (V21), but
+# the recorded ID is lost with the object, and Crossplane would compose it again and
+# create a second app. Access and client secrets do go in Entra (V2). Flux
 # deletes by itself when an apply is refused and the manifest carries
 # kustomize.toolkit.fluxcd.io/force, so a refusal by V8 alone is not enough.
 #

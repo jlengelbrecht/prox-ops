@@ -99,7 +99,7 @@ spec:
             resources: ["permissiongrants"]
             verbs: ["list", "watch"]
           - apiGroups: ["applications.azuread.m.upbound.io"]
-            resources: ["passwords"]
+            resources: ["applications", "passwords"]
             verbs: ["list", "watch"]
       customResourceState:
         enabled: true
@@ -229,6 +229,16 @@ spec:
                   version: v1beta1
                   kind: PermissionGrant
                 resourcePlural: permissiongrants
+                metricNamePrefix: kube_entra
+                labelsFromPath:
+                  object: [metadata, name]
+                errorLogV: 10
+                metrics: *entra_deleting
+              - groupVersionKind:
+                  group: applications.azuread.m.upbound.io
+                  version: v1beta1
+                  kind: Application
+                resourcePlural: applications
                 metricNamePrefix: kube_entra
                 labelsFromPath:
                   object: [metadata, name]

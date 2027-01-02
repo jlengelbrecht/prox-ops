@@ -18,11 +18,14 @@
 # secret (applications Password) may write a connection secret: that Secret is
 # the one place the value exists after Entra creates it.
 #
-# Delete has one exception: a RoleAssignment or a Password that Crossplane itself
-# writes. Without it, taking a group out of an EntraApp would leave its access in
-# Entra, and a leaked client secret would stay valid until it runs out. Neither
-# holds anything that is lost for good: Crossplane makes a new one. An app, a
-# service principal, a role or an approval can never be deleted from here.
+# Delete has one exception: what Crossplane itself writes, for three kinds.
+# - RoleAssignment and Password. Without it, taking a group out of an EntraApp would
+#   leave its access in Entra, and a leaked client secret would stay valid until it
+#   runs out. Neither holds anything that is lost for good: Crossplane makes a new one.
+# - Application, which does not come back with the same IDs. So V21 only allows it for
+#   an EntraApp that is marked to be retired.
+# A service principal, a role or an approval is never deleted by itself. In Entra they
+# go with the app.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -82,7 +85,7 @@ spec:
         ((request.resource.group == 'app.azuread.m.upbound.io' &&
         request.resource.resource == 'roleassignments') ||
         (request.resource.group == 'applications.azuread.m.upbound.io' &&
-        request.resource.resource == 'passwords'))
+        request.resource.resource in ['applications', 'passwords']))
   validations:
     - expression: >-
         variables.policies.size() > 0 &&
@@ -90,8 +93,8 @@ spec:
         (!('Delete' in variables.policies) || variables.mayDelete)
       message: >-
         spec.managementPolicies must be set and must not contain '*', 'Delete'
-        or 'LateInitialize' (an absent field defaults to '*'). Only a
-        RoleAssignment or a Password that Crossplane composes may have 'Delete'.
+        or 'LateInitialize' (an absent field defaults to '*'). Only an Application,
+        a RoleAssignment or a Password that Crossplane composes may have 'Delete'.
     - expression: >-
         has(object.spec.providerConfigRef) &&
         object.spec.providerConfigRef.kind == 'ProviderConfig'
@@ -271,10 +274,9 @@ spec:
       expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
     # While an MR is being deleted, a finalizer or other metadata-only change
     # is still allowed so it can always be removed, even when its names are
-    # off the allowlist: every write policy excludes Delete, so removing the
-    # finalizer orphans the Entra object rather than deleting it. A spec
-    # change, or a change to the external-name annotation, is denied like any
-    # other update. If the params ConfigMap is missing, the binding denies
+    # off the allowlist. Whether the Entra object goes too is up to
+    # managementPolicies (V2), which is part of spec. A spec change, or a change
+    # to the external-name annotation, is denied like any other update. If the params ConfigMap is missing, the binding denies
     # before any condition is evaluated, also for the provider, so nothing can
     # finish deleting. Restore the ConfigMap: V5 to V11, V18 and V20 all read it, so deleting
     # this one binding does not help.

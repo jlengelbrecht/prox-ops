@@ -10,7 +10,8 @@
 # (./deploymentruntimeconfig.yaml), no pods in identity-apps, where Crossplane puts what
 # it prints (../../../identity-system/tenants/app/resourcequotas.yaml), V19, which only
 # lets it make the kinds of an EntraApp, so nothing that another program sends out or
-# acts on, and V13, which only lets an app write to its own 1Password item.
+# acts on, V13, which only lets an app write to its own 1Password item, and V21, which
+# only lets it delete an app that is marked to be retired.
 # What is left: in the apps that exist it could replace the client ID and secret, take
 # access away, and give a listed group another role or app. And visitors see an app's
 # name and client ID, so it could still get data out through those, piece by piece. V6
