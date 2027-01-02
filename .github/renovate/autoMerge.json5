@@ -154,7 +154,6 @@
       "matchUpdateTypes": ["patch"],
       "matchPackageNames": [
         "cert-manager",
-        "external-secrets",
         "metrics-server",
         "reloader",
         "spegel"
@@ -163,13 +162,13 @@
 
     // ═══════════════════════════════════════════════════════════════════════════
     // TIER 2b: CRITICAL INFRA PATCH (5-day soak)
-    // cert-manager, cilium, external-secrets, cloudnative-pg: patch-only
+    // cert-manager, cilium, cloudnative-pg: patch-only
     // automerge with 5-day soak. Minor + major remain manual via Tier-3.
     // Note: envoy-gateway and kube-prometheus-stack are NOT here — owner
     // decision: no automerge at all for those (fully manual via Tier-3).
     // ═══════════════════════════════════════════════════════════════════════════
     {
-      "description": "Auto-merge critical infra PATCH updates (5 day soak) — cert-manager, cilium, external-secrets, cloudnative-pg",
+      "description": "Auto-merge critical infra PATCH updates (5 day soak) — cert-manager, cilium, cloudnative-pg",
       "matchDatasources": ["docker", "helm"],
       "automerge": true,
       "automergeType": "pr",
@@ -178,7 +177,6 @@
       "matchPackageNames": [
         "/cert-manager/",
         "/cilium/",
-        "/external-secrets/",
         "/cloudnative-pg/"
       ]
     },
@@ -407,7 +405,7 @@
     //
     // Core packages that auto-merge PATCH only (minor/major are manual):
     //   authentik, nvidia (device plugin / DCGM), envoy-gateway,
-    //   kube-prometheus-stack, cert-manager, cilium, external-secrets,
+    //   kube-prometheus-stack, cert-manager, cilium,
     //   cloudnative-pg, flux, coredns, multus, postgres/valkey/mariadb
     //
     // Reasons patch is acceptable: these are bug and CVE fixes, the required
@@ -418,7 +416,7 @@
     // Older notes kept for reference:
     //   cert-manager          — patch OK (Tier-2b); minor/major manual
     //   cilium                — patch OK (Tier-2b); minor/major manual
-    //   external-secrets      — patch OK (Tier-2b); minor/major manual
+    //   external-secrets      — every update, after its upgrade test (renovate.json5)
     //   cloudnative-pg        — patch OK (Tier-2b); minor/major manual
     // ═══════════════════════════════════════════════════════════════════════════
     {
@@ -535,14 +533,13 @@
       ]
     },
     {
-      "description": "Require manual review for critical-infra minor and major (cert-manager, cilium, external-secrets, cloudnative-pg)",
+      "description": "Require manual review for critical-infra minor and major (cert-manager, cilium, cloudnative-pg)",
       "matchDatasources": ["docker", "helm"],
       "automerge": false,
       "matchUpdateTypes": ["minor", "major"],
       "matchPackageNames": [
         "/cert-manager/",
         "/cilium/",
-        "/external-secrets/",
         "/cloudnative-pg/"
       ]
     },

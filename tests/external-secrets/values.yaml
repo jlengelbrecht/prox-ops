@@ -1,0 +1,11 @@
+---
+# Made-up values for the fields that cannot be any text, as item/field. All other fields
+# get a random-looking one. Add a line here when a template needs more than that.
+app-credentials-writer/token: token
+openbao-connect-token/token: token
+yubihsm-signer/cert-people: bWFkZSB1cA==
+yubihsm-signer/cert-apps: bWFkZSB1cA==
+yubihsm-signer/cert-ca: bWFkZSB1cA==
+wazuh-inventory-reader/agent-id: "123"
+open-approval-policy/homelab.yaml: |
+  people: {one: {name: made up, subject: old}}
