@@ -463,6 +463,40 @@ class Contract(unittest.TestCase):
             gate.record(self.key, evidence, self.confirm)
         self.assertEqual(self.recorded(gate), [])
 
+    def test_nested_publisher_cannot_drop_sqlite_exclusion(self):
+        import subprocess
+        from dataclasses import replace
+
+        gate = self.publisher()
+        reader = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], uri=True, timeout=0)
+try:
+    db.execute("SELECT * FROM simulated").fetchall()
+except sqlite3.OperationalError as exc:
+    if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+        raise
+    print("busy")
+else:
+    print("open")
+"""
+
+        def external_read():
+            return subprocess.check_output(
+                [sys.executable, "-IBc", reader, gate.path.as_uri() + "?mode=ro"],
+                timeout=10,
+                text=True,
+            ).strip()
+
+        def observe(key):
+            with self.assertRaises(BlockingIOError):
+                gate.reconcile(self.exchange)
+            self.assertEqual(external_read(), "busy")
+            return gate.snapshot(key)
+
+        replace(gate, snapshot=observe).reconcile(self.exchange)
+        self.assertEqual(external_read(), "open")
+
     def test_publisher_refuses_busy_locks_before_read_and_commit(self):
         from dataclasses import replace
         from unittest.mock import Mock

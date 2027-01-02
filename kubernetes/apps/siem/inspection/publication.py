@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import sqlite3
+import stat
 import time
 from collections.abc import Callable
 from contextlib import closing, contextmanager
@@ -34,18 +35,24 @@ def _links(raw):
 
 @contextmanager
 def _exclusive(path):
-    # One private local filesystem. Serialize across SQLite commits and remote IO.
-    require(not path.parent.stat().st_mode & 0o077)
-    with path.open("rb") as lock:
+    # Never open a second descriptor to the database here. Closing it on
+    # lock contention would release SQLite's process-wide POSIX locks.
+    lock = os.open(path.parent, whole.DIRECTORY)
+    try:
+        require(not os.fstat(lock).st_mode & 0o077)
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        st = os.fstat(lock.fileno())
-        require(not path.is_symlink() and st.st_nlink == 1 and not st.st_mode & 0o077)
+        st = path.lstat()
+        require(
+            stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not st.st_mode & 0o077
+        )
         with closing(
             sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=0)
         ) as db:
             db.execute("PRAGMA synchronous=FULL")
             require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)])
             yield db
+    finally:
+        os.close(lock)
 
 
 def commission(path, feed, *, engine, pack):
