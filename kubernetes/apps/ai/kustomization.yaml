@@ -53,3 +53,8 @@ resources:
   #
   - ./langfuse/ks.yaml  # Langfuse tracing and evaluation
   - ./langfuse/backup/ks.yaml  # Daily VolSync backup of its trace history
+  #
+  # Archive of open-weight models on the NAS; KServe pulls copies from it
+  - ./modellocker/storage/ks.yaml  # Storage with prune: false - MUST come before modellocker
+  - ./modellocker/ks.yaml
+  - ./modellocker/backup/ks.yaml   # Daily VolSync backup of its registry

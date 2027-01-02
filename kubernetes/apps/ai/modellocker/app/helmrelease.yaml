@@ -1,0 +1,152 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: modellocker
+  namespace: ai
+spec:
+  chart:
+    spec:
+      chart: app-template
+      # renovate: datasource=helm registryUrl=https://bjw-s.github.io/helm-charts
+      version: 4.6.2
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: ai
+  interval: 1h
+  values:
+    controllers:
+      modellocker:
+        replicas: 1
+        # SQLite and a ReadWriteOnce volume: never two pods at once.
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/spoisseroux/modellocker
+              # Updated by Renovate from the GitHub releases, which carry the date the
+              # waiting time needs (GHCR has none). That lookup cannot supply an image
+              # digest, so the tag stays without one.
+              tag: 0.3.4
+            env:
+              # Sign-in: the web page needs the password, the API and MCP need a key.
+              # Downloads from the archive stay open, so download jobs need no key.
+              MODELLOCKER_REQUIRE_PASSWORD: "true"
+              MODELLOCKER_ANON_SCOPES: none
+              MODELLOCKER_DOWNLOADS: open
+              # Also makes the session cookie HTTPS-only.
+              MODELLOCKER_PUBLIC_URL: https://models.homelab0.org
+              # Believe no forwarded client address. A trusted peer can claim any address and
+              # so dodge the sign-in limit, and download jobs connect directly. Everyone
+              # behind the gateway shares one limit instead.
+              MODELLOCKER_TRUSTED_PROXIES: 127.0.0.1
+              # The share allows 10 TB. Downloads stop before the archive passes this.
+              MODELLOCKER_CAP_GB: "9000"
+              # Look for new versions of archived models every day and fetch them. A
+              # version whose license changed waits for a decision instead.
+              MODELLOCKER_WATCH_HOURS: "24"
+              MODELLOCKER_AUTO_UPDATE: "true"
+              # An archive keeps everything: never delete old versions by itself.
+              MODELLOCKER_PRUNE: "off"
+              # Renovate updates the app.
+              MODELLOCKER_UPDATE_CHECK: "false"
+              # Read-only token for gated models (model-cache/app/externalsecret.yaml).
+              HF_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: huggingface-token
+                    key: HF_TOKEN
+            envFrom:
+              - secretRef:
+                  name: modellocker-secrets
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: &probe
+                    path: /healthz
+                    port: &port 8080
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: *probe
+                  periodSeconds: 30
+                  timeoutSeconds: 10
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: *probe
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 2Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+
+    defaultPodOptions:
+      annotations:
+        # Stakater Reloader: restart the pod when a secret changes
+        secret.reloader.stakater.com/reload: "modellocker-secrets,huggingface-token"
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The NAS lets only these workers mount the share (one per Proxmox host).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - k8s-work-1
+                      - k8s-work-5
+                      - k8s-work-7
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+    persistence:
+      data:
+        existingClaim: modellocker-data
+        globalMounts:
+          - path: /data
+      library:
+        existingClaim: modellocker-library
+        globalMounts:
+          - path: /library
+      tmp:
+        type: emptyDir
+        sizeLimit: 2Gi
+        globalMounts:
+          - path: /tmp
+
+    service:
+      app:
+        controller: modellocker
+        type: ClusterIP
+        ports:
+          http:
+            port: *port
+            protocol: TCP

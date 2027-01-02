@@ -1,0 +1,29 @@
+---
+# ModelLocker: an archive of open-weight AI models on the NAS, with a web page to
+# find, download and update them. It is an archive only. Nothing is served to
+# users from here: KServe keeps loading models from Ceph or the local SSDs.
+#
+# To copy an archived model into the cluster, point a download job at the archive
+# instead of huggingface.co. Everything else in the job stays the same:
+#   - label the pod app.kubernetes.io/component: cache-loader (the network policy
+#     lets those pods in)
+#   - set HF_ENDPOINT=http://modellocker.ai.svc.cluster.local:8080/hf
+# The files are identical to the originals, and a model that is not archived gives
+# a "not found" error instead of a download from the internet.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: modellocker
+  namespace: flux-system
+spec:
+  targetNamespace: ai
+  dependsOn:
+    - name: modellocker-storage
+  interval: 1h
+  path: ./kubernetes/apps/ai/modellocker/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false

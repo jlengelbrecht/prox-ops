@@ -1,0 +1,17 @@
+---
+# Storage Kustomization with prune: false, so removing the app never removes data.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: modellocker-storage
+  namespace: flux-system
+spec:
+  targetNamespace: ai
+  interval: 1h
+  path: ./kubernetes/apps/ai/modellocker/storage
+  prune: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: true

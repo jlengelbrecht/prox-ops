@@ -423,6 +423,25 @@ data:
             icon: https://raw.githubusercontent.com/debpalash/voicestudio/beeaae08204f0de5f49d4a087ef2b0ea8fecfcb9/docs/logo-256.png
             href: https://voicestudio.homelab0.org
             description: AI Dubbing and Voice Pipeline
+        - ModelLocker:
+            icon: mdi-archive-lock
+            href: https://models.homelab0.org
+            description: AI Model Archive
+            widget:
+              type: customapi
+              url: https://models.homelab0.org/healthz
+              refreshInterval: 60000
+              display: block
+              mappings:
+                - field: ok
+                  label: Status
+                  remap:
+                    - value: true
+                      to: OK
+                    - any: true
+                      to: Problem
+                - field: version
+                  label: Version
 
     - Monitoring:
         - Wazuh:
