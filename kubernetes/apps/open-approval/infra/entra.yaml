@@ -49,8 +49,9 @@ spec:
         homelab.yaml: |
           {{- $policy := .policy | fromYaml }}
           {{- $people := get $policy "people" | default dict }}
-          {{- /* None is fine: removing the person has to get through. */}}
-          {{- if gt (len $people) 1 }}{{ fail "expected at most one person" }}{{ end }}
+          {{- /* None is fine: removing the person has to get through. More than one stops
+                 here, because there is no value with that name. */}}
+          {{- if gt (len $people) 1 }}{{ .expected_at_most_one_person }}{{ end }}
           {{- range $people }}
           {{- $_ := set . "subject" $.subject }}
           {{- $_ := unset . "issuer" }}

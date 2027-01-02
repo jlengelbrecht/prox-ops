@@ -29,7 +29,8 @@ spec:
       data:
         authentik.xml: |-
           {{- if not (and (contains "entityID=\"https://authentik.homelab0.org/application/saml/wazuh-sso/metadata/\"" .metadata) (contains "X509Certificate" .metadata) (contains "SingleSignOnService" .metadata)) -}}
-          {{- fail "Unexpected Wazuh SAML descriptor" -}}
+          {{- /* No value has this name, so the template stops and the Secret stays as it is. */ -}}
+          {{- .unexpected_wazuh_saml_descriptor -}}
           {{- end -}}
           {{ .metadata }}
   data:
