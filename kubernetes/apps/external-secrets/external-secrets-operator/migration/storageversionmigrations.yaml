@@ -1,7 +1,8 @@
 # Kubernetes writes every one of these objects again, unchanged, so that it is stored as v1.
 # After that it takes v1beta1 off status.storedVersions of the CRD. External Secrets 3 no
 # longer knows v1beta1, and the API server refuses its CRDs while that list still has it.
-# No Secret is read or written. Each one runs once, and removing it changes nothing.
+# No Secret is read or written. Each one runs once, also when it fails (see ../ks.yaml), and
+# removing it changes nothing.
 ---
 apiVersion: storagemigration.k8s.io/v1
 kind: StorageVersionMigration
