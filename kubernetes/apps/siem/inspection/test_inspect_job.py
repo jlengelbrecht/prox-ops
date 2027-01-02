@@ -71,6 +71,27 @@ class Contract(unittest.TestCase):
             gate.cycle("av")
             scan.assert_not_called()
 
+    def test_partial_reply_deadline_is_retryable(self):
+        with (patch.object(gate.socket, "socket") as connection,
+              patch.object(time, "monotonic", side_effect=[0, 1, 136])):
+            sock = connection.return_value.__enter__.return_value
+            sock.recv.return_value = b"partial"
+            gate.process(self.job, "av")
+            sock.recv.assert_called_once()
+        self.assertFalse(self.receipt.exists())
+        self.age_scan(1, 50)
+        db = self.record["database"]
+        with patch.object(gate, "send", side_effect=[db, "stream: OK", db]):
+            gate.process(self.job, "av")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["av"], "ok")
+
+    def test_terminator_uses_remaining_deadline(self):
+        with (patch.object(gate.socket, "socket") as connection,
+              patch.object(time, "monotonic", side_effect=[0, 1, 135])):
+            with self.assertRaises(TimeoutError):
+                gate.send(b"zINSTREAM\0", self.payload)
+            self.assertEqual(connection.return_value.__enter__.return_value.sendall.call_count, 2)
+
     def test_socket_eof_is_a_transport_error(self):
         with patch.object(gate.socket, "socket") as connection:
             connection.return_value.__enter__.return_value.recv.return_value = b""
@@ -96,7 +117,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(list((gate.AV / gate.ATTEMPTS).iterdir())), 2)
 
     def test_restart_spends_slot_and_revalidates_bytes(self):
-        self.assertEqual(gate.reserve_scan(self.job)[0], 1)
+        self.assertEqual(gate.reserve_scan(self.job, {}), 1)
         self.age_scan(1, 50)
         self.job.write_bytes(b"changed")
         with patch.object(gate, "antivirus") as scan:
@@ -106,23 +127,25 @@ class Contract(unittest.TestCase):
 
     def test_abandoned_attempts_are_bounded(self):
         for i in (1, 2, 3):
-            self.assertEqual(gate.reserve_scan(self.job)[0], i)
+            self.assertEqual(gate.reserve_scan(self.job, {}), i)
             self.age_scan(i, 100)
+        first = (gate.AV / gate.ATTEMPTS / f"{self.job.name}.1").stat()
         with patch.object(gate, "antivirus") as scan:
             gate.cycle("av")
             scan.assert_not_called()
         self.assertEqual(self.verdict(), "hold")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["at"], int(first.st_mtime))
 
     def test_expired_retry_and_unsafe_marker(self):
-        self.assertEqual(gate.reserve_scan(self.job)[0], 1)
+        self.assertEqual(gate.reserve_scan(self.job, {}), 1)
         self.age_scan(1, gate.TTL + 1)
         with self.assertRaises(ValueError):
-            gate.reserve_scan(self.job)
+            gate.reserve_scan(self.job, {})
         marker = gate.AV / gate.ATTEMPTS / f"{self.job.name}.1"
         marker.unlink()
         marker.symlink_to(self.job)
         with self.assertRaises(ValueError):
-            gate.reserve_scan(self.job)
+            gate.reserve_scan(self.job, {})
 
     def test_no_retry_of_scanner_limit(self):
         db = self.record["database"]

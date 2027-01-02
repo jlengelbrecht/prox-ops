@@ -49,18 +49,25 @@ def read(path, limit):
 def send(command, data=b""):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         end = time.monotonic() + 135
+        def remaining():
+            seconds = end - time.monotonic()
+            if seconds <= 0:
+                raise TimeoutError("clamd deadline exceeded")
+            return seconds
+
         sock.settimeout(10)
         sock.connect("/run/clamav/clamd.sock")
         sock.sendall(command)
         if data:
             for start in range(0, len(data), 1024**2):
                 chunk = data[start:start + 1024**2]
-                sock.settimeout(end - time.monotonic())
+                sock.settimeout(remaining())
                 sock.sendall(struct.pack(">I", len(chunk)) + chunk)
+            sock.settimeout(remaining())
             sock.sendall(bytes(4))
         reply = bytearray()
         while not reply.endswith(b"\0"):
-            sock.settimeout(end - time.monotonic())
+            sock.settimeout(remaining())
             part = sock.recv(1024)
             if not part:
                 raise ConnectionError("clamd closed the stream")
@@ -183,7 +190,7 @@ def pending(target):
     return target.with_name("." + target.name + ".pending")
 
 
-def reserve_scan(job):
+def reserve_scan(job, report):
     """Charge a distinct AV invocation before streaming. Missing final != free retry."""
     root = AV / ATTEMPTS
     try:
@@ -195,7 +202,6 @@ def reserve_scan(job):
         sync_directory(AV)
 
     now = time.time()
-    started = now
     previous = 0.0
     for number, delay in enumerate((0, *RETRY_DELAYS), start=1):
         marker = root / f"{job.name}.{number}"
@@ -212,12 +218,14 @@ def reserve_scan(job):
                 os.utime(stream.fileno(), (now, now))
                 os.fsync(stream.fileno())
             sync_directory(root)
-            return number, int(started)
+            if number == 1:
+                report["at"] = int(now)
+            return number
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
         require(info.st_nlink == 1 and info.st_size == 0)
         previous = info.st_mtime
         if number == 1:
-            started = previous
+            report["at"] = int(previous)
         require(-5 <= now - previous < TTL)
     raise ValueError("scan budget exhausted")
 
@@ -300,10 +308,9 @@ def process(job, role):
     report = {"job": job.name, "at": int(time.time())}
     try:
         if role == "av":
-            slot = reserve_scan(job)
-            if slot is None:
+            number = reserve_scan(job, report)
+            if number is None:
                 return
-            number, report["at"] = slot
         data = read(job, MAX_SIZE)
         require(hashlib.sha256(data).hexdigest() == JOB.fullmatch(job.name)[2])
         report["bytes"] = len(data)
