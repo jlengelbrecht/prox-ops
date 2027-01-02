@@ -99,6 +99,11 @@
 #   its parts must be ready before that. status.retire says when, and V18 waits for it.
 # - Until then nothing changes for the people who use the app, and without the annotation
 #   everything is as it was. V21 refuses a deletion for an app that is not marked.
+# - A marked app is frozen: nothing new goes to 1Password, also when the rotation is raised.
+#   So the order to delete is given once, and nothing can come between that and the deletion.
+#   After a leak, delete the EntraApp, which ends the client secret too, or take the mark off.
+#   If the mark stays for so long that the client secret is about to expire, status.problem
+#   says so.
 # - The 1Password item itself stays, without the two fields. External Secrets only deletes
 #   an item without any field, and 1Password Connect adds one for notes to each.
 # - One PushSecret for both fields would stay in deletion forever. External Secrets writes
@@ -107,11 +112,9 @@
 #   again (2.15.0, tried on 2027-01-02, and the same in 3.0.0). So each field has its own.
 # - With the order to delete, External Secrets also empties a field when the Secret it reads
 #   is not there, and does not fill it again by itself. So a PushSecret only gets that order
-#   while it stays as it is, with its Secret there and 1Password up to date. A renewal takes
-#   the order away first and gives it again afterwards. To be sure that nobody deletes the
-#   EntraApp just then, status.retire goes back to "waiting" one round before that.
-# - After a leak the order waits for the new client secret, because every change to a
-#   PushSecret writes its value once more.
+#   when its Secret is there, and all those Secrets stay until the order is gone. If somebody
+#   deletes one by hand in the seconds before External Secrets is done, the field is emptied
+#   too early, and status.problem says how to fill it again.
 # - Not known here, so it stays: what the app had before a rebuild without a backup (see
 #   the limits above), and an app registration whose making was cut off before its ID was
 #   recorded. Nobody can sign in to either one for long, and a new app cannot take the name.
@@ -302,7 +305,8 @@ spec:
                    app cannot write to an item that is taken.
                    took: External Secrets records which version it finished, as
                    <generation>-<hash>.
-                   knows: it also records what it wrote, and deletes nothing else. */}}
+                   knows: it also records what it wrote, and deletes nothing else.
+                   emptied: it found no Secret while it had the order to delete. */}}
             {{- $signIn := printf "%s.sign-in." $name }}
             {{- $pushName := printf "item-%s" (sha256sum (lower $spec.credential.item) | trunc 20) }}
             {{- $fields := dict }}
@@ -310,17 +314,17 @@ spec:
             {{- $pushOf := ternary (printf "%s-id" $pushName) $pushName (eq $key "clientId") }}
             {{- $push := dig $pushOf "resource" dict $observed }}
             {{- $ready := getResourceCondition "Ready" $push }}
-            {{- $asks := dig "spec" "selector" "secret" "name" "" $push }}
+            {{- $at := dig "status" "refreshTime" "" $push }}
+            {{- $wrote := dig "status" "syncedPushSecrets" "ClusterSecretStore/onepassword-app-credentials" (printf "%s/%s" $spec.credential.item $property) "match" "remoteRef" dict $push }}
             {{- $_ := set $fields $key (dict
-                  "name" $pushOf "property" $property "asks" $asks
-                  "superseded" (lt (trimPrefix $signIn $asks | splitList "." | first | splitList "-" | last | atoi | int64) $rotation)
+                  "name" $pushOf "property" $property "at" $at
+                  "asks" (dig "spec" "selector" "secret" "name" "" $push)
                   "policy" (dig "spec" "deletionPolicy" "None" $push)
                   "finalizer" (has "pushsecret.externalsecrets.io/finalizer" (dig "metadata" "finalizers" list $push))
-                  "took" (and (eq (toString $ready.Status) "True")
+                  "took" (and (eq (toString $ready.Status) "True") (regexMatch $time $at)
                     (hasPrefix (printf "%d-" (dig "metadata" "generation" 0 $push | int64)) (dig "status" "syncedResourceVersion" "" $push)))
                   "emptied" (eq (toString $ready.Reason) "SourceDeleted")
-                  "knows" (hasKey (dig "status" "syncedPushSecrets" "ClusterSecretStore/onepassword-app-credentials" dict $push) (printf "%s/%s" $spec.credential.item $property))
-                  "at" (dig "status" "refreshTime" "" $push)) }}
+                  "knows" (and (eq (dig "remoteKey" "" $wrote) $spec.credential.item) (eq (dig "property" "" $wrote) $property))) }}
             {{- end }}
             {{- $askedSecret := $fields.clientSecret.asks }}
             {{- $asked := "" }}
@@ -398,11 +402,8 @@ spec:
             {{- $secretName = printf "%s%s.%s" $signIn $active $p.keyId }}
             {{- $signInData = dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
             {{- end }}
-            {{- /* Somebody may delete the EntraApp right now? Then status.retire has to say
-                   "waiting" before anything changes here. */}}
-            {{- $wasReady := and $retire (eq (dig "status" "retire" "" $app) "ready") }}
-            {{- $notYet := and $wasReady (ne $askedSecret "") (ne $secretName $askedSecret) }}
-            {{- if $notYet }}
+            {{- /* Nothing new for an app that is marked to be retired. */}}
+            {{- if and $retire (ne $secretName $askedSecret) }}
             {{- $secretName = $askedSecret }}
             {{- $signInData = dig (printf "sign-in-%s" (trimPrefix $signIn $secretName)) "resource" "data" dict $observed }}
             {{- end }}
@@ -436,17 +437,23 @@ spec:
             {{- end }}
             {{- if regexMatch $time $tried }}{{ $known = gt (sub $now (toDate "2006-01-02T15:04:05Z07:00" $tried | unixEpoch)) 3600 }}{{ end }}
             {{- end }}
-            {{- $pushKnown := and (eq $oldest "") (eq $secretName "") (eq $pending.name "") }}
-            {{- if or $fields.clientId.asks $fields.clientSecret.asks }}
-            {{- $pushKnown = and $delivered (not $notYet) }}
-            {{- $blind := not $signInData }}
+            {{- /* Did anything ever go to 1Password? Then both PushSecrets must be armed. */}}
+            {{- $pushKnown := not (or $oldest $pending.name $fields.clientId.asks) }}
+            {{- if not $pushKnown }}
+            {{- $pushKnown = $delivered }}
+            {{- $stalled := false }}
             {{- range $fields }}
-            {{- $deletes := eq .policy "Delete" }}
-            {{- $pushKnown = and $pushKnown $deletes .finalizer .knows }}
-            {{- if and $deletes .took (not (and .finalizer .knows)) }}{{ $blind = true }}{{ end }}
+            {{- $armed := eq .policy "Delete" }}
+            {{- $pushKnown = and $pushKnown $armed .finalizer .knows }}
+            {{- if or .emptied (and $armed .took (not (and .finalizer .knows))) (not (or $armed $signInData)) }}{{ $stalled = true }}{{ end }}
             {{- end }}
-            {{- if and $blind (not $pushKnown) (not $notYet) (not $waiting) }}
-            {{- $problems = append $problems "External Secrets cannot delete the client ID and the client secret in 1Password yet. Raise credential.rotation by one" }}
+            {{- if $stalled }}
+            {{- $problems = append $problems "External Secrets cannot delete the client ID and the client secret in 1Password. Take the mark to retire off and raise credential.rotation by one. Mark the app again half an hour later" }}
+            {{- else }}
+            {{- $p := get $passwords $asked | default dict }}
+            {{- if or (ne (dig "keyId" "" $p) $askedId) (lt (dig "left" 0 $p | int64) 1209600) (lt (dig "rotation" 0 $p | int64) $rotation) }}
+            {{- $problems = append $problems "An app that is marked to be retired gets no new client secret. Remove its file, or take the mark off" }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- $retireState = ternary "ready" "waiting" (and $known $pushKnown (has "Delete" (dig "spec" "managementPolicies" list $application))) }}
@@ -457,7 +464,7 @@ spec:
             {{- $lost := or (and (ne $pending.name "") (not $signInData))
                   (and (eq $current "") (dig "healthy" false $first) (not (dig "usable" false $first))) }}
             {{- $stuck := and (eq $active "") (not $waiting) (or $lost (and (ne $current "") (not $good))) }}
-            {{- if and $stuck (not $gone) }}
+            {{- if and $stuck (not $gone) (not $retire) }}
             {{- $problems = append $problems "1Password may not have a client secret that works, and there is none to give it. Raise credential.rotation by one" }}
             {{- end }}
 
@@ -691,42 +698,36 @@ spec:
                 endDate: {{ dateInZone "2006-01-02T15:04:05Z" $end "UTC" | toJson }}
             {{- end }}
 
-            {{- /* The one before stays while a PushSecret that asks for it has the order to
-                   delete: Crossplane may take the Secret away before it changes that. */}}
-            {{- $sources := list $secretName }}
-            {{- range $fields }}{{ if eq .policy "Delete" }}{{ $sources = append $sources .asks }}{{ end }}{{ end }}
-            {{- range $s := uniq $sources }}
-            {{- $key := printf "sign-in-%s" (trimPrefix $signIn $s) }}
-            {{- with ternary $signInData (dig $key "resource" "data" dict $observed) (eq $s $secretName) }}
+            {{- /* With an order to delete around, every Secret there is stays. See "Retiring an
+                   app" above. */}}
+            {{- $copies := dict }}
+            {{- if or $retire (eq $fields.clientId.policy "Delete") (eq $fields.clientSecret.policy "Delete") }}
+            {{- range $resourceName, $r := $observed }}
+            {{- if hasPrefix "sign-in-" $resourceName }}{{ $_ := set $copies $resourceName $r.resource.data }}{{ end }}
+            {{- end }}
+            {{- end }}
+            {{- if and (ne $secretName "") $signInData }}{{ $_ := set $copies (printf "sign-in-%s" (trimPrefix $signIn $secretName)) $signInData }}{{ end }}
+            {{- range $resourceName, $data := $copies }}
             ---
             apiVersion: v1
             kind: Secret
             metadata:
-              name: {{ $s | toJson }}
+              name: {{ printf "%s%s" $signIn (trimPrefix "sign-in-" $resourceName) | toJson }}
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: {{ $key | toJson }}
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $resourceName | toJson }}
                 gotemplating.fn.crossplane.io/ready: "True"
             type: Opaque
             immutable: true
-            data: {{ . | toJson }}
-            {{- end }}
+            data: {{ $data | toJson }}
             {{- end }}
 
-            {{- /* One PushSecret per field. Without a client secret to give, each stays as it is.
-                   The order to delete is only given to one that is finished and stays the
-                   same, and taken away when the Secret is gone before it is finished. After
-                   a leak nothing changes until the new client secret is there. */}}
+            {{- /* One PushSecret per field. Without a client secret to give, each stays as it is. */}}
             {{- range $key, $f := $fields }}
             {{- $secret := $secretName | default $f.asks }}
             {{- if ne $secret "" }}
             {{- $same := eq $secret $f.asks }}
             {{- $there := hasKey $observed (printf "sign-in-%s" (trimPrefix $signIn $secret)) }}
-            {{- $policy := "None" }}
-            {{- if and $same (or $wasReady (ternary $f.superseded $f.took $there)) }}
-            {{- $policy = $f.policy }}
-            {{- else if and $same $there $retire (or $f.took (and (eq $f.policy "Delete") (not $f.emptied))) }}
-            {{- $policy = "Delete" }}
-            {{- end }}
+            {{- $armed := and $retire $same (or (eq $f.policy "Delete") $there) }}
             ---
             # refreshInterval 0: push only when this object changes. A push writes the
             # whole 1Password item, other fields included, so a push every hour could
@@ -737,11 +738,11 @@ spec:
             metadata:
               name: {{ $f.name | toJson }}
               annotations:
-                {{- include "annotations" (dict "name" $f.name "ready" (and $f.took (eq $secret $f.asks) | ternary "True" "False") "observed" $observed) | nindent 4 }}
+                {{- include "annotations" (dict "name" $f.name "ready" (and $f.took $same | ternary "True" "False") "observed" $observed) | nindent 4 }}
             spec:
               refreshInterval: 0s
               updatePolicy: Replace
-              deletionPolicy: {{ $policy | toJson }}
+              deletionPolicy: {{ ternary "Delete" "None" $armed }}
               secretStoreRefs:
                 - kind: ClusterSecretStore
                   name: onepassword-app-credentials

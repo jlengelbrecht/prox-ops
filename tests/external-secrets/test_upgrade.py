@@ -305,9 +305,9 @@ def main(old, new):
                 push(item, number, "Delete")
             until("they have the order to delete, and 1Password still has the values", lambda: not_delivered(wanted))
         kubectl("delete", "pushsecret", "--all", "-n", "identity-apps", "--wait=false")
-        until("deleted PushSecrets leave no field behind", lambda: [name(obj) for obj in get("pushsecret")])
-        if (left := pushed()) != (rest := {"before-the-upgrade": {}, "after-the-upgrade": {"other": "stays"}}):
-            sys.exit(f"1Password has {left}, not {rest}")
+        rest = {"before-the-upgrade": {}, "after-the-upgrade": {"other": "stays"}}
+        until("deleted PushSecrets take their own fields along, and no other", lambda: [name(obj) for obj in get("pushsecret")]
+              + ([] if (left := pushed()) == rest else [f"1Password has {left}, not {rest}"]))
     finally:
         run("kind", "delete", "cluster", "--name", CLUSTER, "--kubeconfig", TMP / "kubeconfig", check=False)
 

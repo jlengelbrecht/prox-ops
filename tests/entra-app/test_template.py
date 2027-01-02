@@ -150,7 +150,6 @@ class World:
         fatal = [r.message for r in rsp.results if r.severity == fnv1.SEVERITY_FATAL]
         if fatal:
             return fatal[0]
-        was_ready = self.composite.get("status", {}).get("retire") == "ready"
         self.status = self.composite["status"] = xr.struct_to_dict(rsp.desired.composite.resource)["status"]
         fits(self.status, STATUS)
         desired = {n: xr.struct_to_dict(r.resource) for n, r in rsp.desired.resources.items()}
@@ -171,7 +170,7 @@ class World:
             if "managementPolicies" in new.get("spec", {}):
                 assert set(new["spec"]["managementPolicies"]) in SUPPORTED, name
             old, details = self.observed.get(name, ({"metadata": {"generation": 0}}, {}))
-            if was_ready and self.status["retire"] and old.get("spec", {}).get("deletionPolicy") == "Delete":
+            if self.status["retire"] and old.get("spec", {}).get("deletionPolicy") == "Delete":
                 assert old["spec"] == new["spec"], f"{name} changes while the app can be deleted"
             generation = old["metadata"]["generation"] + (old.get("spec") != new.get("spec"))
             new["metadata"]["generation"] = generation
@@ -305,11 +304,12 @@ class World:
 
     def empty(self, push):
         """External Secrets deletes what it remembers to have written."""
-        for field in push.get("status", {}).get("syncedPushSecrets", {}).get(STORE, {}):
-            assert self.may_empty, f"{stamp(self.now)}: {field} is deleted in 1Password, and the app is in use"
-            if field == "demo/clientId":
+        for entry in push.get("status", {}).get("syncedPushSecrets", {}).get(STORE, {}).values():
+            remote = entry["match"]["remoteRef"]
+            assert self.may_empty, f"{stamp(self.now)}: {remote} is deleted in 1Password, and the app is in use"
+            if remote == {"remoteKey": "demo", "property": "clientId"}:
                 self.client_id = None
-            if field == "demo/clientSecret":
+            if remote == {"remoteKey": "demo", "property": "clientSecret"}:
                 self.item = None
 
     def delete(self):
@@ -489,21 +489,42 @@ class TemplateTest(unittest.TestCase):
             self.assertEqual(after[push].pop("deletionPolicy"), "Delete")
             del expected[push]["deletionPolicy"]
         self.assertEqual(after, expected)
-        # People can still sign in until the EntraApp is deleted, and a secret is renewed.
+        # People can still sign in until the EntraApp is deleted. Nothing is renewed meanwhile.
         self.assertEqual((w.item, w.entra), (item, entra))
         self.assertAllReady(w)
-        w.run(31 * DAY)
-        self.assertNotEqual(w.item, item)
-        self.assertAllReady(w)
+        specs_ = {n: o["spec"] for n, o in w.kinds("PushSecret").items()}
+        w.run(40 * DAY, every=3 * HOUR)
+        self.assertEqual((w.item, w.status["retire"], w.status["problem"]), (item, "ready", ""))
+        while not w.status["problem"]:
+            w.run(DAY, every=DAY)
+        self.assertIn("gets no new client secret", w.status["problem"])
+        self.assertGreater(w.entra[item]["until"] - w.now, 12 * DAY)  # in time to do something
         self.assertEqual(w.status["retire"], "ready")
+        self.assertEqual({n: o["spec"] for n, o in w.kinds("PushSecret").items()}, specs_)
         # Changed your mind? Then it is an app like any other again.
         del w.composite["metadata"]["annotations"]
         w.step()
         self.assertEqual(w.status["retire"], "")
         w.run(HOUR)
+        self.assertNotEqual(w.item, item)
         self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Update"])
         self.assertEqual({o["spec"]["deletionPolicy"] for o in w.kinds("PushSecret").values()}, {"None"})
         self.assertAllReady(w)
+
+    def assertCanBeRepaired(self, w):
+        """It waits and says what to do. That helps, and the fields can be deleted afterwards."""
+        self.assertEqual(w.status["retire"], "waiting")
+        self.assertIn("raise credential.rotation by one", w.status["problem"])
+        self.assertNotEqual(w.ready[""], fnv1.READY_TRUE)
+        del w.composite["metadata"]["annotations"]
+        w.composite["spec"]["credential"]["rotation"] += 1
+        w.run(30 * MINUTE, every=5 * MINUTE)
+        w.composite["metadata"] |= RETIRE
+        w.run(5 * MINUTE, every=MINUTE)
+        self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
+        self.assertTrue(w.item in w.entra and w.client_id)
+        w.delete()
+        self.assertEqual((w.item, w.client_id), (None, None))
 
     def retired(self, **down):
         """A running app that is marked while something else is down."""
@@ -547,20 +568,20 @@ class TemplateTest(unittest.TestCase):
             self.assertEqual(w.status["retire"], "waiting")
 
     def test_retired_app_that_lost_its_pushsecret(self):
-        lost = (
-            lambda w: [*w.kinds("PushSecret"), *w.kinds("Secret")],
-            lambda w: [w.push("clientId")["metadata"]["name"]],
-            lambda w: [w.push("clientSecret")["metadata"]["name"]],
-        )
-        for names in lost:
-            w = self.retired()
-            for name in names(w):
-                del w.observed[name]
-            w.external_secrets_up = False
-            w.step()
-            self.assertEqual(w.status["retire"], "waiting")
-            # The rest stays: deleting a PushSecret now would empty its field in 1Password.
-            self.assertTrue(len(w.kinds("PushSecret")) in (0, 2), w.kinds("PushSecret"))
+        """Without one, nobody would empty its field in 1Password."""
+        for lost in (["PushSecret", "Secret"], ["PushSecret"], ["clientSecret"], ["clientId"]):
+            with self.subTest("+".join(lost)):
+                w = self.retired()
+                w.lose(*lost)
+                w.external_secrets_up = False
+                w.step()
+                self.assertEqual(w.status["retire"], "waiting")
+                w.external_secrets_up = True
+                w.run(HOUR)
+                if lost == ["clientId"]:  # the other one says what it has to be
+                    self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
+                    continue
+                self.assertCanBeRepaired(w)
 
     def test_retired_app_that_lost_its_first_pushsecret(self):
         """1Password took the first value, and the PushSecret is lost before we saw that."""
@@ -568,179 +589,163 @@ class TemplateTest(unittest.TestCase):
             w = self.world()
             w.until(lambda: w.item, every=MINUTE)
             self.assertEqual(w.status["credential"]["current"], "")
-            for name in [*w.kinds("PushSecret"), *(() if copies else w.kinds("Secret"))]:
-                del w.observed[name]
-            w.composite["spec"]["credential"]["rotation"] = 1  # so the first one is not used again
+            w.lose("PushSecret", *(() if copies else ("Secret",)))
             w.composite["metadata"] |= RETIRE
-            w.external_secrets_up = False
             for _ in range(30):
-                w.now += MINUTE
-                w.step()
+                w.run(MINUTE, every=MINUTE)
                 self.assertEqual(w.status["retire"], "waiting")
-            w.external_secrets_up = True
-            w.run(HOUR)
-            self.assertEqual(w.status["retire"], "ready")
+            self.assertCanBeRepaired(w)
 
-    def test_deleting_a_retired_app_empties_both_fields(self):
-        """At any moment that status.retire says ready, also around a renewal."""
-        w = self.retired()
-        w.now = next_period(w.now) - 10 * MINUTE
-        held, states = w.item, []
-        while w.item == held or w.status["retire"] != "ready":
-            w.run(MINUTE, every=MINUTE)  # World checks that nothing changes while it says ready
-            states.append(w.status["retire"])
-            self.assertLess(len(states), 120)
-            if w.status["retire"] == "ready":
-                copy = self.world()
-                copy.observed = json.loads(json.dumps({n: [o, {}] for n, (o, _) in w.observed.items()}))
-                copy.item, copy.client_id = w.item, w.client_id
-                copy.delete()
-                self.assertEqual((copy.item, copy.client_id), (None, None))
-        self.assertIn("waiting", states)
+    def test_retired_app_with_only_a_copy_left(self):
+        """It says that something went to 1Password once, so the fields may still be there."""
+        for rotation in (0, 1):
+            for marked_before in (False, True):
+                w = self.retired() if marked_before else self.world()
+                w.run(HOUR)
+                w.lose("PushSecret")
+                w.composite.pop("status")
+                w.composite["spec"]["credential"]["rotation"] = rotation
+                w.composite["metadata"] |= RETIRE
+                for _ in range(30):
+                    w.run(MINUTE, every=MINUTE)
+                    self.assertEqual(w.status["retire"], "waiting")
+                self.assertCanBeRepaired(w)
 
     def test_marked_at_any_moment(self):
-        """No field is ever empty while the app is in use (World checks that), and it ends ready."""
+        """No field is ever empty while the app is in use (World checks that). Whenever it says
+        that it can be deleted, a deletion empties both."""
         for rotation in (0, 1):
-            for minutes in range(0, 20, 2):
-                with self.subTest(rotation=rotation, minutes=minutes):
-                    w = self.world()
-                    w.run(DAY)
-                    old = w.item
-                    if rotation:
-                        w.composite["spec"]["credential"]["rotation"] = 1
-                    else:
+            for down in (False, True):
+                for minutes in range(0, 20, 2):
+                    with self.subTest(rotation=rotation, down=down, minutes=minutes):
+                        w = self.world()
+                        w.run(DAY)
                         w.now = next_period(w.now)
                         w.run(50 * MINUTE, every=5 * MINUTE)
-                    w.run(minutes * MINUTE, every=MINUTE)
-                    w.composite["metadata"] |= RETIRE
-                    w.run(30 * MINUTE, every=MINUTE)
-                    self.assertNotEqual(w.item, old)
-                    self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
-                    self.assertAllReady(w)
-                    w.delete()
-                    self.assertEqual((w.item, w.client_id), (None, None))
+                        w.composite["spec"]["credential"]["rotation"] = rotation
+                        w.onepassword_up = not down
+                        w.run(minutes * MINUTE, every=MINUTE)
+                        asked = w.push()["spec"]["selector"]["secret"]["name"]
+                        w.composite["metadata"] |= RETIRE
+                        w.run(3 * MINUTE, every=MINUTE)
+                        w.onepassword_up = True
+                        for _ in range(20):
+                            w.run(MINUTE, every=MINUTE)
+                            if w.status["retire"] == "ready":
+                                copy = self.world()
+                                copy.observed = json.loads(json.dumps({n: [o, {}] for n, (o, _) in w.observed.items()}))
+                                copy.item, copy.client_id = w.item, w.client_id
+                                copy.delete()
+                                self.assertEqual((copy.item, copy.client_id), (None, None))
+                        self.assertEqual(w.status["retire"], "ready")
+                        self.assertEqual(w.push()["spec"]["selector"]["secret"]["name"], asked)
+                        self.assertIn(w.status["problem"][:30], ("", "An app that is marked to be re"))
+                        self.assertTrue(w.item in w.entra and w.client_id)
 
-    def test_leaked_value_is_not_written_again_for_a_retirement(self):
-        """Marked in the same change that replaces it, and somebody has emptied the item already."""
-        for marked_before in (False, True):
-            w = self.retired() if marked_before else self.world()
-            w.run(DAY)
-            leaked, w.item = w.item, None
-            w.composite["spec"]["credential"]["rotation"] = 1
-            w.composite["metadata"] |= RETIRE
-            while w.item is None:
-                w.run(MINUTE, every=MINUTE)
-            self.assertNotEqual(w.item, leaked)
-            self.assertEqual(w.seen, [])
-            w.run(20 * MINUTE)
-            self.assertEqual(w.status["retire"], "ready")
+    def test_marked_app_gets_no_new_client_secret(self):
+        """Also after a leak: deleting the app ends it, and so does a new one without the mark."""
+        w = self.world()
+        w.run(DAY)
+        leaked = w.item
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.composite["metadata"] |= RETIRE
+        w.run(DAY)
+        self.assertEqual((w.item, w.status["retire"]), (leaked, "ready"))
+        self.assertIn("gets no new client secret", w.status["problem"])
+        del w.composite["metadata"]["annotations"]
+        w.run(3 * HOUR)
+        self.assertNotIn(leaked, w.entra)
+        self.assertEqual(w.status["problem"], "")
+        self.assertAllReady(w)
+
+    def test_marked_before_anything_went_to_1password(self):
+        """There is nothing to delete, and it must stay like that."""
+        w = self.world()
+        w.value_arrives = False
+        w.run(HOUR)
+        w.composite["metadata"] |= RETIRE
+        w.run(HOUR)
+        self.assertEqual(w.status["retire"], "ready")
+        w.value_arrives = True
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.run(DAY)
+        self.assertFalse(w.kinds("PushSecret"))
+        self.assertEqual((w.status["retire"], w.item), ("ready", None))
 
     def test_source_lost_and_marked(self):
         """External Secrets would empty the fields if it got the order to delete without it."""
         for value in (True, False):
             w = self.world()
             w.run(DAY)
-            (name,) = w.kinds("Password")
             if not value:
-                w.observed[name][1].clear()
+                w.observed[next(iter(w.kinds("Password")))][1].clear()
             w.lose("Secret")
             w.composite["metadata"] |= RETIRE
             w.step()
             self.assertEqual({o["spec"]["deletionPolicy"] for o in w.kinds("PushSecret").values()}, {"None"})
             w.run(HOUR)
-            if not value:
-                self.assertEqual(w.status["retire"], "waiting")
-                self.assertIn("Raise credential.rotation", w.status["problem"])
-                w.composite["spec"]["credential"]["rotation"] = 1
-                w.run(3 * MINUTE, every=MINUTE)
-                self.assertEqual((w.status["retire"], w.status["problem"]), ("waiting", ""))  # just wait
-                w.run(HOUR, every=5 * MINUTE)
-            self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
+            if value:
+                self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
+            else:
+                self.assertCanBeRepaired(w)
 
-    def test_source_lost_once_it_is_ready(self):
-        """Nothing has to be read any more then."""
-        w = self.retired()
-        before = {n: o["spec"] for n, o in w.kinds("PushSecret").items()}
-        w.observed[next(iter(w.kinds("Password")))][1].clear()
-        w.lose("Secret")
-        w.run(HOUR)
-        self.assertEqual({n: o["spec"] for n, o in w.kinds("PushSecret").items()}, before)
-        self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
-
-    def test_source_lost_before_the_order_is_carried_out(self):
-        """The order is taken away again, and External Secrets never sees both together."""
+    def test_source_lost_while_marked(self):
+        """It is made again from the value, and not needed any more once External Secrets is done."""
         w = self.world()
         w.run(DAY)
         w.onepassword_up = False
         w.composite["metadata"] |= RETIRE
         w.step()
-        self.assertEqual(w.push()["spec"]["deletionPolicy"], "Delete")
         w.lose("Secret")
         w.step()
-        self.assertEqual({o["spec"]["deletionPolicy"] for o in w.kinds("PushSecret").values()}, {"None"})
         w.onepassword_up = True
         w.run(HOUR)
-        self.assertEqual(w.status["retire"], "ready")
+        self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
+        w.observed[next(iter(w.kinds("Password")))][1].clear()
+        w.lose("Secret")
+        w.run(HOUR)
+        self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
 
-    def test_renewal_before_the_order_is_carried_out(self):
-        """1Password comes back at any moment, also just when the Secret is replaced."""
-        for minutes in range(15):
-            with self.subTest(minutes=minutes):
-                w = self.world()
-                w.run(DAY)
-                old, w.onepassword_up = w.item, False
-                w.composite["metadata"] |= RETIRE
-                w.step()
-                self.assertEqual(w.push()["spec"]["deletionPolicy"], "Delete")
-                w.composite["spec"]["credential"]["rotation"] = 1
-                w.run(minutes * MINUTE, every=MINUTE)
-                w.onepassword_up = True
-                w.run(30 * MINUTE, every=MINUTE)
-                self.assertNotEqual(w.item, old)
-                self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
+    def test_mark_taken_off_while_a_renewal_waits(self):
+        """Crossplane takes the old Secret away before it changes the order to delete."""
+        for minutes in range(5):
+            w = self.world()
+            w.run(DAY)
+            w.composite["metadata"] |= RETIRE
+            w.run(35 * DAY, every=6 * HOUR)
+            old, w.onepassword_up = w.item, False
+            for push in w.kinds("PushSecret").values():
+                push["status"]["syncedResourceVersion"] = ""  # External Secrets tries something
+            del w.composite["metadata"]["annotations"]
+            w.run(minutes * MINUTE, every=MINUTE)
+            w.onepassword_up = True
+            w.run(HOUR)
+            self.assertNotEqual(w.item, old)
+            self.assertAllReady(w)
 
-    def test_field_emptied_by_external_secrets_is_filled_again(self):
-        """Its Secret was away for a moment. External Secrets does not look again by itself."""
+    def test_field_emptied_by_external_secrets(self):
+        """Somebody deleted the Secret just before External Secrets was done."""
         for key in ("clientId", "clientSecret"):
             w = self.retired()
-            push, secrets = w.push(key), w.kinds("Secret")
             w.lose("Secret")
-            push["status"]["syncedResourceVersion"] = ""  # somebody asked it to look again
+            w.push(key)["status"]["syncedResourceVersion"] = ""
             w.may_empty = True
             w.external_secrets()
             w.may_empty = False
             self.assertEqual((w.item is None, w.client_id is None), (key == "clientSecret", key == "clientId"))
-            w.observed |= {n: (o, {}) for n, o in secrets.items()}
-            w.step()
-            self.assertEqual(w.status["retire"], "waiting")
             w.run(HOUR)
-            self.assertTrue(w.item and w.client_id)
-            self.assertEqual(w.status["retire"], "ready")
+            self.assertCanBeRepaired(w)
 
     def test_retired_app_waits_when_external_secrets_forgot_what_it_wrote(self):
         """It would leave the field behind without a word."""
         for key in ("clientId", "clientSecret"):
-            for known in ({}, {STORE: {}}, {STORE: {"demo/other": {}}}, {"ClusterSecretStore/other": {"demo/" + key: {}}}):
+            entry = lambda **ref: {STORE: {f"demo/{key}": {"match": {"remoteRef": ref}}}}
+            for known in ({}, {STORE: {}}, entry(remoteKey="demo"), entry(remoteKey="other", property=key),
+                          {"ClusterSecretStore/other": entry(remoteKey="demo", property=key)[STORE]}):
                 w = self.retired()
                 w.push(key)["status"]["syncedPushSecrets"] = known
                 w.run(HOUR)
-                self.assertEqual(w.status["retire"], "waiting")
-                self.assertIn("Raise credential.rotation", w.status["problem"])
-            w.composite["spec"]["credential"]["rotation"] = 1
-            w.run(HOUR, every=5 * MINUTE)
-            self.assertEqual((w.status["retire"], w.status["problem"]), ("ready", ""))
-
-    def test_retired_app_with_only_a_copy_left(self):
-        """It says that something went to 1Password once, so the fields may still be there."""
-        w = self.retired()
-        w.lose("PushSecret")
-        w.composite.pop("status")
-        w.composite["spec"]["credential"]["rotation"] = 1  # so the copy is not used
-        w.step()
-        self.assertFalse(w.kinds("PushSecret"))
-        self.assertEqual(w.status["retire"], "waiting")
-        w.run(HOUR, every=5 * MINUTE)
-        self.assertEqual(w.status["retire"], "ready")
+                self.assertCanBeRepaired(w)
 
     def test_retired_app_that_is_gone_in_entra_already(self):
         w = self.retired(broken={"application", "principal"})
@@ -1085,6 +1090,27 @@ class TemplateTest(unittest.TestCase):
             w.refused = set()
             w.run(8 * DAY, every=HOUR)
             self.assertFalse(old & set(w.entra))
+            self.assertAllReady(w)
+
+    def test_old_secret_stays_when_nobody_knows_when_the_new_one_was_taken(self):
+        """Its seven days or two hours count from the moment that both fields are there."""
+        for key in ("clientId", "clientSecret"):
+            w = self.world()
+            w.run(DAY)
+            leaked, w.refused = w.item, {key}
+            w.composite["spec"]["credential"]["rotation"] = 1
+            w.run(4 * HOUR)
+            w.refused = set()
+            w.external_secrets()
+            times = {k: w.push(k)["status"].pop("refreshTime") for k in ("clientId", "clientSecret")}
+            w.push("clientId" if key == "clientSecret" else "clientSecret")["status"]["refreshTime"] = times[
+                "clientId" if key == "clientSecret" else "clientSecret"]
+            w.run(3 * HOUR)
+            self.assertIn(leaked, w.entra)
+            self.assertNotReady(w, w.push(key)["metadata"]["name"])
+            w.push(key)["status"]["refreshTime"] = times[key]
+            w.run(HOUR)
+            self.assertNotIn(leaked, w.entra)
             self.assertAllReady(w)
 
     def test_client_id_and_its_source_lost(self):
