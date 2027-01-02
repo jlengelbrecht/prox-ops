@@ -22,6 +22,7 @@ import authority
 import correlation
 import decision
 import inspect_job
+import reinspect
 import shadow
 import whole
 
@@ -396,6 +397,175 @@ class Contract(unittest.TestCase):
         self.assertEqual(summary["counts"], {"hold": 1, "candidate": 0, "quarantine": 0})
         self.assertEqual(summary["reasons"], {"retry-exhausted": 1})
         self.check("quarantine", reason="retry-exhausted", quarantined=True)
+
+    def reinspection(self, route=ROUTES[0], delay=1):
+        self.observer()
+        self.repeat = "same-transport"
+        key = self.submit(route)
+        intake.process(self.db, route[0], key, 8)
+        job, _ = sorted((self.root / "inbox").iterdir())
+        with patch.object(inspect_job, "antivirus", side_effect=TimeoutError):
+            for elapsed in (0, 45, 135):
+                self.clock.return_value = self.now + elapsed
+                inspect_job.process(job, "av")
+        self.collect(key)
+        self.link(route)
+        records = dict(self.args)
+        del self.repeat
+        self.clock.return_value += delay
+        control = ROUTES[1] if route[0] == "q" else ROUTES[0]
+        self.run_job(control, {"health.mp4": VIDEO + b"test"})
+        self.feed["at"] = int(time.time())
+        self.publish()
+        self.assertEqual(shadow.snapshot()["reasons"], {"retry-exhausted": 1})
+
+        def evidence(attempt, records):
+            with sqlite3.connect(self.history) as history:
+                (pin,) = history.execute(
+                    "SELECT intent FROM pins WHERE attempt=? AND revoked=0", (attempt,)
+                ).fetchone()
+            history.close()
+            return reinspect.Evidence(
+                attempt, pin, False, records["av"], records["reports"]
+            )
+
+        held = evidence(key, records)
+        healthy = evidence(json.loads(self.header)["attempt"], self.args)
+        self.repeat = "same-transport"
+        successor = self.submit(route)
+        staged = self.root / route[0] / successor
+        envelope = staged.read_bytes()
+        staged.unlink()
+        journal = self.root / "private"
+        journal.mkdir(mode=0o700)
+        return {
+            "held": held,
+            "control": healthy,
+            "feed": encode(self.feed),
+            "engine": self.policy["engine"],
+            "pack": self.policy["pack"],
+            "approved_pin": held.pinned,
+            "generation": f"{self.seq:032x}",
+            "envelope": envelope,
+            "journal": journal,
+        }
+
+    def test_rescan_torrent_tv(self):
+        self.verify_rescan(ROUTES[0])
+
+    def test_rescan_nzb_tv(self):
+        self.verify_rescan(ROUTES[1])
+
+    def test_rescan_torrent_movie(self):
+        self.verify_rescan(ROUTES[2])
+
+    def test_rescan_nzb_movie(self):
+        self.verify_rescan(ROUTES[3])
+
+    def verify_rescan(self, route):
+        args = self.reinspection(route)
+        old = args["held"].attempt
+        originals = {
+            p: (whole.fingerprint(p.stat()), p.read_bytes())
+            for name in ("av", "reports", "inbox")
+            for p in (self.root / name).rglob("*")
+            if p.is_file()
+        }
+        updated = reinspect.reserve(self.db, **args)
+        audit = json.loads((args["journal"] / old).read_bytes())
+        key = audit["attempt"]
+        self.assertNotEqual(key, old)
+        self.assertEqual(audit["envelope"], whole.sha(args["envelope"]))
+        self.assertEqual(audit["parent"], old)
+        with self.assertRaises(FileExistsError):
+            reinspect.reserve(self.db, **args)
+        self.channel.write_bytes(updated)
+        whole.commit(self.root / route[0] / key, args["envelope"])
+        self.assertEqual(intake.process(self.db, route[0], key, 8), 2)
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        with patch.object(inspect_job, "antivirus", wraps=inspect_job.antivirus) as av:
+            self.collect(key)
+            self.assertEqual(av.call_count, 2)
+            self.collect(old)
+            self.assertEqual(av.call_count, 2)
+        self.assertEqual(self.check()["reasons"], ["retry-exhausted"])
+        result = shadow.snapshot()
+        self.assertEqual(result["counts"], {"hold": 1, "candidate": 2, "quarantine": 0})
+        self.assertEqual(result["reasons"], {"unverified-request": 1})
+        for p, expected in originals.items():
+            self.assertEqual((whole.fingerprint(p.stat()), p.read_bytes()), expected)
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 2)
+
+    def test_rescan_rejects_stale_withdrawn_or_different_evidence(self):
+        from dataclasses import replace
+
+        args = self.reinspection()
+        held, control = args["held"], args["control"]
+
+        def deny(**changes):
+            with self.assertRaises(ValueError):
+                reinspect.reserve(self.db, **(args | changes))
+            self.assertEqual(list(args["journal"].iterdir()), [])
+
+        deny(approved_pin="0" * 64)
+        deny(generation=self.feed["grabs"][0]["generation"])
+        deny(held=replace(held, quarantined=True))
+        deny(held=replace(held, quarantined=None))
+        deny(held=replace(held, reports=held.reports[:1]))
+        deny(control=replace(control, reports=[]))
+        deny(control=replace(control, quarantined=True))
+        deny(control=held)
+        veto = [
+            (
+                name,
+                raw
+                if inspect_job.is_retry_hold(json.loads(raw))
+                else encode(json.loads(raw) | {"media": "invalid", "result": "hold"}),
+            )
+            for name, raw in held.reports
+        ]
+        deny(held=replace(held, reports=veto))
+        for changes in ({"media": "invalid"}, {"av": "detected"}):
+            deny(control=replace(control, reports=self.change(**changes)))
+        magic, header, body = args["envelope"].split(b"\n", 2)
+        head = json.loads(header)
+        for replacements in ({"at": self.now}, {"members": head["members"][::-1]}):
+            deny(envelope=b"\n".join([magic, encode(head | replacements), body]))
+        deny(pack="0" * 64)
+        deny(envelope=args["envelope"][:-1] + b"X")
+        for k, v in (("target", "other"), ("revision", "2"), ("deletion", "1")):
+            changed = json.loads(args["feed"])
+            for table in ("requests", "grabs"):
+                changed[table][0][k] = v
+            deny(feed=encode(changed))
+        self.feed["requests"][0]["status"] = "revoked"
+        deny(feed=encode(self.feed))
+        self.clock.return_value += correlation.MAX_AGE
+        deny()
+
+    def test_rescan_requires_recovery_after_the_hold(self):
+        args = self.reinspection(delay=0)
+        with self.assertRaises(ValueError):
+            reinspect.reserve(self.db, **args)
+        self.assertFalse(list(args["journal"].iterdir()))
+
+    def test_rescan_rejects_preexisting_successor(self):
+        args = self.reinspection()
+        head = json.loads(args["envelope"].split(b"\n", 2)[1])
+        key = head["attempt"]
+        whole.commit(self.root / "q" / key, args["envelope"])
+        self.assertEqual(intake.process(self.db, "q", key, 8), 2)
+        with self.assertRaises(ValueError):
+            reinspect.reserve(self.db, **args)
+        self.assertFalse(list(args["journal"].iterdir()))
+
+    def test_rescan_ambiguous_journal_write_spends_approval(self):
+        args = self.reinspection()
+        with patch("os.fsync", side_effect=OSError), self.assertRaises(OSError):
+            reinspect.reserve(self.db, **args)
+        with self.assertRaises(FileExistsError):
+            reinspect.reserve(self.db, **args)
 
     def test_exhausted_hold_is_strict_and_never_overrides_positive_evidence(self):
         self.run_job()
