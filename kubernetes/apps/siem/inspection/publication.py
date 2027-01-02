@@ -41,7 +41,7 @@ def _exclusive(path):
         st = os.fstat(lock.fileno())
         require(not path.is_symlink() and st.st_nlink == 1 and not st.st_mode & 0o077)
         with closing(
-            sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)
+            sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=0)
         ) as db:
             db.execute("PRAGMA synchronous=FULL")
             require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)])
@@ -176,7 +176,9 @@ class Gate:
             require(result["disposition"] == "candidate")
             feed_at = json.loads(active)["at"]
             earliest, deadline = reinspect.intersect_databases(
-                max(wall, feed_at),
+                max(
+                    wall, feed_at, max(json.loads(raw)["at"] for _, raw in item.reports)
+                ),
                 min(
                     feed_at + correlation.MAX_AGE,
                     result["expires"],
@@ -185,10 +187,14 @@ class Gate:
                 item,
             )
             with db:
+                # Never wait for an audit reader after checking the clock.
+                db.execute("BEGIN EXCLUSIVE")
+                stamp = time.time()
+                require(earliest <= stamp < deadline)
                 db.execute(
                     "INSERT INTO simulated VALUES (?,?,?,?)",
-                    (attempt, result["binding"], sha(active), time.time()),
+                    (attempt, result["binding"], sha(active), stamp),
                 )
                 # Last check inside the transaction. A timeout rolls back the record.
                 require(0 <= time.monotonic() - start < ROUND_SECONDS)
-                require(earliest <= time.time() < deadline)
+                require(stamp <= time.time() < deadline)

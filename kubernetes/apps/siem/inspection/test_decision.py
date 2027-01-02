@@ -441,6 +441,38 @@ class Contract(unittest.TestCase):
                 gate.record(self.key, self.proof, self.confirm)
         self.assertEqual(self.recorded(gate), [])
 
+    def test_publisher_rejects_clock_rollback_before_last_report(self):
+        gate = self.publisher()
+        evaluate = decision.evaluate
+
+        def evidence(key):
+            self.clock.return_value = self.now + 2
+            with patch.dict(self.args, reports=self.change("reports", at=self.now + 2)):
+                return self.proof(key)
+
+        def rollback(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            self.assertEqual(result["disposition"], "candidate")
+            self.clock.return_value -= 1
+            return result
+
+        with patch.object(decision, "evaluate", side_effect=rollback):
+            with self.assertRaises(ValueError):
+                gate.record(self.key, evidence, self.confirm)
+        self.assertEqual(self.recorded(gate), [])
+
+    def test_publisher_refuses_busy_commit_lock(self):
+        gate = self.publisher()
+        reader = sqlite3.connect(gate.path.as_uri() + "?mode=ro", uri=True)
+        try:
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM simulated").fetchall()
+            with self.assertRaises(sqlite3.OperationalError):
+                gate.record(self.key, self.proof, self.confirm)
+        finally:
+            reader.close()
+        self.assertEqual(self.recorded(gate), [])
+
     def test_publisher_source_changed_during_confirmation(self):
         gate = self.publisher()
 
