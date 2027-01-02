@@ -56,4 +56,4 @@ data:
   group-names: "homelab-family"
   observe-only-external-names: "/groups/${IDENTITY_BREAKGLASS_GROUP_ID}"
   access-groups: "${IDENTITY_APP_GROUPS}"
-  app-names: ""
+  app-names: "entra-test"
