@@ -67,6 +67,8 @@ class Contract(unittest.TestCase):
                     self.assertFalse(self.receipt.exists() or self.target.exists())
                     self.age_scan(attempt, 100)
         self.assertEqual(self.verdict(), "hold")
+        for path in (self.receipt, self.target):
+            self.assertTrue(gate.is_retry_hold(json.loads(path.read_bytes())))
         with patch.object(gate, "antivirus") as scan:
             gate.cycle("av")
             scan.assert_not_called()
@@ -124,6 +126,7 @@ class Contract(unittest.TestCase):
             gate.cycle("av")
             scan.assert_not_called()
         self.assertEqual(self.verdict(), "hold")
+        self.assertNotIn("reason", json.loads(self.receipt.read_bytes()))
 
     def test_abandoned_attempts_are_bounded(self):
         for i in (1, 2, 3):
@@ -135,6 +138,47 @@ class Contract(unittest.TestCase):
             scan.assert_not_called()
         self.assertEqual(self.verdict(), "hold")
         self.assertEqual(json.loads(self.receipt.read_bytes())["at"], int(first.st_mtime))
+        self.assertTrue(gate.is_retry_hold(json.loads(self.target.read_bytes())))
+
+    def test_delayed_combination_keeps_exhaustion_only_for_matching_receipt(self):
+        start = self.record["at"]
+        hold = {"job": self.job.name, "at": start, "bytes": len(self.payload),
+                "result": "hold", "reason": "retry-exhausted"}
+        self.receipt.write_text(json.dumps(hold))
+        now = start + gate.TTL + 1
+        with patch.object(time, "time", return_value=now):
+            self.assertEqual(self.verdict(), "hold")
+            self.assertEqual(json.loads(self.target.read_bytes()), hold | {"at": now})
+            for change in ({"job": "other"}, {"bytes": 1}, {"at": now + 1}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    gate.assess(self.job, self.payload, hold | change)
+            with self.assertRaises(ValueError):
+                gate.assess(self.job, self.payload, self.record)
+
+    def test_expired_spent_budget_survives_downtime_without_upload(self):
+        start = self.record["at"]
+        with patch.object(time, "time") as clock, patch.object(gate, "antivirus") as scan:
+            for slot, delay in enumerate((0, 45, 135), start=1):
+                clock.return_value = start + delay
+                self.assertEqual(gate.reserve_scan(self.job, {}), slot)
+            clock.return_value = start + gate.TTL + 1
+            gate.cycle("av")
+            scan.assert_not_called()
+            self.assertEqual(self.verdict(), "hold")
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertEqual(receipt["at"], start)
+        self.assertTrue(gate.is_retry_hold(receipt))
+        self.assertTrue(gate.is_retry_hold(json.loads(self.target.read_bytes())))
+
+    def test_last_slot_non_transport_failure_is_not_exhaustion(self):
+        with patch.object(gate, "antivirus", side_effect=[TimeoutError, TimeoutError, ValueError]):
+            for i in (1, 2):
+                gate.cycle("av")
+                self.age_scan(i, 100)
+            gate.cycle("av")
+        self.assertEqual(self.verdict(), "hold")
+        for path in (self.receipt, self.target):
+            self.assertNotIn("reason", json.loads(path.read_bytes()))
 
     def test_expired_retry_and_unsafe_marker(self):
         self.assertEqual(gate.reserve_scan(self.job, {}), 1)

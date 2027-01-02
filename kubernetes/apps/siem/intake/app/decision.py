@@ -118,7 +118,7 @@ def _collect(records, jobs, fields, reasons, binding=None):
             if row.get("yara") == "review":
                 reasons.add("rule-review")
             require(type(row["bytes"]) is int and row["bytes"] == jobs[name]["size"])
-            require(set(row) == fields)
+            require(set(row) == fields or (binding is None and scanner.is_retry_hold(row)))
             require(binding is not None or type(row["at"]) is int)
             # A conflict invalidates the receipt count but cannot erase a
             # coverage gap observed for this exact attempt and member.
@@ -143,6 +143,21 @@ def _check_scans(plan, submitted, receipts, combined, reasons):
     now = time.time()
     deadline = head["at"] + scanner.TTL
     for name, receipt in receipts.items():
+        report = combined.get(name)
+        if scanner.is_retry_hold(receipt):
+            if not submitted <= receipt["at"] <= now:
+                reasons.add("invalid-time")
+            else:
+                reasons.add(scanner.RETRY_EXHAUSTED)
+            if report is not None:
+                if not scanner.is_retry_hold(report):
+                    reasons.add("conflicting-evidence")
+                elif not receipt["at"] <= report["at"] <= now:
+                    reasons.add("invalid-time")
+            continue
+        if report is not None and scanner.is_retry_hold(report):
+            reasons.add("conflicting-evidence")
+            continue
         if (
             receipt["av"] not in ("ok", "detected")
             or receipt["freshness"] != "verified"
@@ -156,9 +171,8 @@ def _check_scans(plan, submitted, receipts, combined, reasons):
             )
         except (ValueError, OverflowError, OSError):
             reasons.add("invalid-database")
-        if name not in combined:
+        if report is None:
             continue
-        report = combined[name]
         if any(receipt[k] != report[k] for k in ("av", "database", "freshness")):
             reasons.add("conflicting-evidence")
         if report["pack"] != plan["pack"]:
