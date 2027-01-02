@@ -8,7 +8,7 @@ import whole
 from sources import require, sha
 
 
-def _check(raw, headers, snapshot):
+def check_sources(raw, headers, snapshot, *, first_failure=False):
     """Return a subset of the existing authorities, never extend their lifetime."""
     require(type(raw) is bytes and len(raw) <= 65536)
     links = correlation.correlate(raw)
@@ -20,7 +20,8 @@ def _check(raw, headers, snapshot):
     require(headers.keys() == links.keys() and all(links.values()))
 
     failed = set()
-    for key, link in links.items():
+    for key in headers:
+        link = links[key]
         completion = link[3]
         header = headers[key]
         require(type(header) is bytes and sha(header) == completion["manifest"])
@@ -45,6 +46,9 @@ def _check(raw, headers, snapshot):
         else:
             if current != correlation.encode(head["members"]):
                 failed.add(key)
+        if first_failure and failed:
+            # Let the durable controller journal this before any more remote reads.
+            break
 
     # Preserve order, timestamp and every unrelated row, including jobs on
     # the same client with identical content. Never match by category or hash alone.
@@ -78,7 +82,7 @@ def watch(feed, headers, *, snapshot, exchange, finished):
     while True:
         done = finished()
         require(type(done) is bool)
-        updated, remaining = _check(feed, active, snapshot)
+        updated, remaining = check_sources(feed, active, snapshot)
         require(exchange(feed, updated) is True)
         # Include publication time in the freshness check.
         require(correlation.correlate(updated) == remaining)

@@ -22,6 +22,7 @@ import authority
 import correlation
 import decision
 import inspect_job
+import publication
 import reinspect
 import revalidate
 import shadow
@@ -292,6 +293,285 @@ class Contract(unittest.TestCase):
         if old != new:
             self.channel.write_bytes(new)
         return self.channel.read_bytes() == new
+
+    def publisher(self):
+        args = self.watch_inputs()
+        path = self.root / "control.db"
+        publication.commission(
+            path, args["feed"], engine=self.policy["engine"], pack=self.policy["pack"]
+        )
+        gate = publication.Gate(
+            path,
+            args["headers"],
+            lambda: whole.sha(self.channel.read_bytes()),
+            args["snapshot"],
+        )
+        self.other, self.key = args["headers"]
+        link = correlation.correlate(args["feed"])[self.key]
+        self.pin = correlation.commitment(
+            link, self.policy["engine"], self.policy["pack"]
+        )
+        return gate
+
+    def proof(self, key):
+        self.assertEqual(key, self.key)
+        return self.db, reinspect.Evidence(
+            key,
+            self.pin,
+            self.args["quarantined"],
+            self.args["av"],
+            self.args["reports"],
+        )
+
+    def confirm(self, key, nonce):
+        self.assertEqual(key, self.key)
+        return nonce, self.pin
+
+    def recorded(self, gate):
+        db = sqlite3.connect(gate.path.as_uri() + "?mode=ro", uri=True)
+        try:
+            return db.execute("SELECT attempt FROM simulated").fetchall()
+        finally:
+            db.close()
+
+    def test_publisher_fresh_confirmation_and_single_spend(self):
+        gate = self.publisher()
+
+        def offline(key, nonce):
+            raise TimeoutError
+
+        with self.assertRaises(TimeoutError):
+            gate.record(self.key, self.proof, offline)
+        for response in (None, ("old", self.pin)):
+            with self.assertRaises(ValueError):
+                gate.record(self.key, self.proof, lambda *_, value=response: value)
+        self.assertEqual(self.recorded(gate), [])
+        gate.record(self.key, self.proof, self.confirm)
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, self.confirm)
+        self.assertEqual(self.recorded(gate), [(self.key,)])
+
+    def test_publisher_pending_withdrawal_survives_restart(self):
+        gate = self.publisher()
+        changed = self.root / f"{1:032x}" / "first.mp4"
+        changed.unlink()
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, self.confirm)
+        changed.write_bytes(VIDEO)
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, self.confirm)
+        with self.assertRaises(ValueError):
+            gate.reconcile(lambda *_: False)
+        raw = gate.reconcile(self.exchange)
+        self.assertEqual(list(correlation.correlate(raw)), [self.key])
+        self.assertEqual(json.loads(raw)["at"], self.now)
+        gate.record(self.key, self.proof, self.confirm)
+        self.publish()
+        with self.assertRaises(ValueError):
+            gate.reconcile(self.exchange)
+        self.assertEqual(self.recorded(gate), [(self.key,)])
+
+    def test_publisher_lost_ack_and_concurrent_deletion(self):
+        gate = self.publisher()
+        (self.root / f"{1:032x}" / "first.mp4").unlink()
+
+        def interrupted(old, new):
+            self.exchange(old, new)
+            (self.root / f"{2:032x}" / "second.mp4").unlink()
+            raise TimeoutError
+
+        with self.assertRaises(TimeoutError):
+            gate.reconcile(interrupted)
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, self.confirm)
+        with patch.object(self, "exchange", wraps=self.exchange) as write:
+            self.assertEqual(correlation.correlate(gate.reconcile(write)), {})
+            write.assert_called_once()
+            self.assertEqual(
+                list(correlation.correlate(write.call_args.args[0])), [self.key]
+            )
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, self.confirm)
+        self.assertEqual(self.recorded(gate), [])
+
+    def test_publisher_rechecks_authority_and_clock_under_lock(self):
+        gate = self.publisher()
+
+        def delayed(key, nonce):
+            with self.assertRaises(BlockingIOError):
+                gate.reconcile(self.exchange)
+            self.clock.return_value += publication.ROUND_SECONDS
+            return nonce, self.pin
+
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, delayed)
+        self.clock.return_value = self.now + correlation.MAX_AGE - 1
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, delayed)
+        self.clock.return_value = self.now
+
+        def cancel(key, nonce):
+            self.channel.unlink()
+            return nonce, self.pin
+
+        with self.assertRaises(FileNotFoundError):
+            gate.record(self.key, self.proof, cancel)
+        self.assertEqual(self.recorded(gate), [])
+
+    def test_publisher_expiry_between_evaluation_and_commit(self):
+        gate = self.publisher()
+        evaluate = decision.evaluate
+
+        def tick(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            self.assertEqual(result["disposition"], "candidate")
+            self.clock.return_value += 1
+            return result
+
+        built = time.gmtime(self.now - 72 * 3600 + 1)
+        database = self.policy["engine"] + "/12345/" + time.strftime(
+            "%a %b %d %H:%M:%S %Y", built
+        )
+        old = {k: self.change(k, database=database) for k in ("av", "reports")}
+        with patch.object(decision, "evaluate", side_effect=tick):
+            with patch.dict(self.args, old), self.assertRaises(ValueError):
+                gate.record(self.key, self.proof, self.confirm)
+            self.clock.return_value = self.now + correlation.MAX_AGE - 1
+            with self.assertRaises(ValueError):
+                gate.record(self.key, self.proof, self.confirm)
+        self.assertEqual(self.recorded(gate), [])
+
+    def test_publisher_rejects_clock_rollback_before_last_report(self):
+        gate = self.publisher()
+        evaluate = decision.evaluate
+
+        def evidence(key):
+            self.clock.return_value = self.now + 2
+            with patch.dict(self.args, reports=self.change("reports", at=self.now + 2)):
+                return self.proof(key)
+
+        def rollback(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            self.assertEqual(result["disposition"], "candidate")
+            self.clock.return_value -= 1
+            return result
+
+        with (
+            patch.object(decision, "evaluate", side_effect=rollback),
+            self.assertRaises(ValueError),
+        ):
+            gate.record(self.key, evidence, self.confirm)
+        self.assertEqual(self.recorded(gate), [])
+
+    def test_nested_publisher_cannot_drop_sqlite_exclusion(self):
+        import subprocess
+        from dataclasses import replace
+
+        gate = self.publisher()
+        reader = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], uri=True, timeout=0)
+try:
+    db.execute("SELECT * FROM simulated").fetchall()
+except sqlite3.OperationalError as exc:
+    if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+        raise
+    print("busy")
+else:
+    print("open")
+"""
+
+        def external_read():
+            return subprocess.check_output(
+                [sys.executable, "-IBc", reader, gate.path.as_uri() + "?mode=ro"],
+                timeout=10,
+                text=True,
+            ).strip()
+
+        def observe(key):
+            with self.assertRaises(BlockingIOError):
+                gate.reconcile(self.exchange)
+            self.assertEqual(external_read(), "busy")
+            return gate.snapshot(key)
+
+        replace(gate, snapshot=observe).reconcile(self.exchange)
+        self.assertEqual(external_read(), "open")
+
+    def test_publisher_refuses_busy_locks_before_read_and_commit(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        gate = self.publisher()
+        snapshot = Mock(wraps=gate.snapshot)
+        reader = sqlite3.connect(gate.path.as_uri() + "?mode=ro", uri=True)
+
+        def audit():
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM simulated").fetchall()
+
+        def observe(key):
+            # A new reader arriving during the sweep cannot prevent its commit.
+            with self.assertRaises(sqlite3.OperationalError):
+                audit()
+            reader.rollback()
+            return gate.snapshot(key)
+
+        try:
+            reader.execute("PRAGMA busy_timeout=0")
+            audit()
+            with self.assertRaises(sqlite3.OperationalError):
+                replace(gate, snapshot=snapshot).reconcile(self.exchange)
+            snapshot.assert_not_called()
+            reader.rollback()
+
+            # Acquire a reader only after both source sweeps finish.
+            def busy_digest():
+                digest = gate.installed()
+                if snapshot.call_count == 4:
+                    audit()
+                return digest
+
+            with self.assertRaises(sqlite3.OperationalError):
+                replace(gate, snapshot=snapshot, installed=busy_digest).record(
+                    self.key, self.proof, self.confirm
+                )
+            self.assertEqual(snapshot.call_count, 4)
+            reader.rollback()
+            (self.root / f"{1:032x}" / "first.mp4").unlink()
+            updated = replace(gate, snapshot=observe).reconcile(self.exchange)
+            self.assertEqual(list(correlation.correlate(updated)), [self.key])
+        finally:
+            reader.close()
+        self.assertEqual(self.recorded(gate), [])
+
+    def test_publisher_source_changed_during_confirmation(self):
+        gate = self.publisher()
+
+        def change(key, nonce):
+            (self.root / f"{2:032x}" / "second.mp4").unlink()
+            return nonce, self.pin
+
+        with self.assertRaises(ValueError):
+            gate.record(self.key, self.proof, change)
+        raw = gate.reconcile(self.exchange)
+        self.assertEqual(list(correlation.correlate(raw)), [self.other])
+        self.assertEqual(self.recorded(gate), [])
+
+    def test_publisher_rejects_missing_state_and_bad_evidence(self):
+        gate = self.publisher()
+        for change in (
+            {"quarantined": None},
+            {"quarantined": True},
+            {"reports": self.args["reports"][:1]},
+            {"av": self.change("av", av="detected")},
+        ):
+            with patch.dict(self.args, change), self.assertRaises(ValueError):
+                gate.record(self.key, self.proof, self.confirm)
+        self.assertEqual(self.recorded(gate), [])
+        gate.path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            gate.record(self.key, self.proof, self.confirm)
+        self.assertFalse(gate.path.exists())
 
     def test_monitor_selectively_retires_identical_sibling_on_final_read(self):
         args = self.watch_inputs()
