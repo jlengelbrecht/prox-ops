@@ -1,6 +1,6 @@
 # SEC-07 · Persistent inspection pilot
 
-**Synthetic shadow mode.** A read-only [intake sidecar](../intake/README.md#whole-job-observer) evaluates the [whole-job contract](whole-job.md) against the persistent workers’ evidence. Flux projects only `inspect_job.py` from this directory. No live import depends on a whole-job decision.
+**Synthetic shadow mode.** An offline [intake sidecar](../intake/README.md#whole-job-observer) evaluates the [whole-job contract](whole-job.md) against the persistent workers’ evidence. It writes only its private shadow history and temporary aggregate. Flux projects only `inspect_job.py` from this directory. No live import depends on a whole-job decision.
 
 The existing ClamAV and YARA-X Deployments run a serial, filesystem-backed service for **synthetic data only**. No HTTP listener, new credentials, API grants or NAS mount. The [offline intake pilot](../intake/README.md) is the only standing inbox writer. Its client drops are empty by default. This is a screening service. It cannot publish, delete, stop a torrent or perform source quarantine.
 

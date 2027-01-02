@@ -84,7 +84,13 @@ spec:
             - {name: av, mountPath: /av, readOnly: true}
             - {name: reports, mountPath: /reports, readOnly: true}
             - {name: heartbeat, mountPath: /tmp}
+            - {name: feed, mountPath: /feed, readOnly: true}
+            - {name: history, mountPath: /history}
       volumes:
+        - name: feed
+          persistentVolumeClaim: {claimName: shadow-feed, readOnly: true}
+        - name: history
+          persistentVolumeClaim: {claimName: shadow-history}
         - name: observer
           projected:
             sources:

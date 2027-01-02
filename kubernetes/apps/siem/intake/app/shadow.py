@@ -1,4 +1,4 @@
-"""Read-only synthetic JOB2 observations. No per-job output or release authority."""
+"""Synthetic JOB2 observations with private advisory history. No per-job output or release authority."""
 
 import itertools
 import json
@@ -12,16 +12,17 @@ from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import correlation
 import decision
 import inspect_job
 import whole
-from sources import CATEGORIES, ID, MAX, require, sha
+from sources import CATEGORIES, ID, MAX, require
 
 ROOT = Path("/")
 SUMMARY = Path("/tmp/summary.json")
 ENGINE = "ClamAV 1.5.5"
 PACK = "c340a8a0b7593f6a3cc88d70c2402b63df42d8394d18c0b7ffe650800da547fb"
-OWNERS = {"inbox": 568, "av": 100, "reports": 1000}
+OWNERS = {"inbox": 568, "av": 100, "reports": 1000, "feed": 1003}
 INTERVAL = 30
 INVALID = (OSError, ValueError, TypeError, KeyError, RecursionError)
 
@@ -60,7 +61,49 @@ def matches(source, key, header, names):
     )
 
 
-def observe(db, source, key):
+def links():
+    try:
+        return correlation.correlate(
+            evidence(ROOT / "feed/current.json", OWNERS["feed"], 65536)
+        )
+    except INVALID:
+        return {}
+
+
+def workers(db, history):
+    """Record verified positives even after source withdrawal, before scoring siblings."""
+    records = {"av": {}, "reports": {}}
+    for folder, bucket in records.items():
+        with os.scandir(ROOT / folder) as entries:
+            names = [e.name for e in itertools.islice(entries, inspect_job.LIMIT + 1)]
+        require(len(names) <= inspect_job.LIMIT)
+        for name in names:
+            match = inspect_job.JOB.fullmatch(name)
+            if not match:
+                continue
+            try:
+                raw = evidence(ROOT / folder / name, OWNERS[folder], 2048)
+                row = decision._decode(raw, 2048)
+                require(row["job"] == name)
+            except INVALID:
+                continue
+            bucket[name] = raw
+            if row.get("av") == "detected" or row.get("result") == "quarantine":
+                require(
+                    db.execute(
+                        "SELECT 1 FROM intake WHERE attempt=? AND job=?",
+                        (match[1], name),
+                    ).fetchone()
+                )
+                with history:
+                    history.execute(
+                        "INSERT OR IGNORE INTO detections VALUES (?,?,?)",
+                        (name, match[2], int(time.time())),
+                    )
+    return records
+
+
+def observe(db, history, source, key, link, batch):
     row = db.execute("SELECT manifest FROM batches WHERE attempt=?", (key,)).fetchone()
     if not row:
         return "hold", ["no-whole-job"]
@@ -69,23 +112,18 @@ def observe(db, source, key):
     require(
         head["source"] == source and head["attempt"] == key and "profile" not in head
     )
-    # This deliberately models a synthetic request with no prior quarantine.
-    # Neither assumption is an authorization or evidence about a real client.
-    frozen = decision.bind(
-        header,
-        intent=sha(b"synthetic-shadow-v1:" + header.encode()),
-        engine=ENGINE,
-        pack=PACK,
-    )
+    intent = correlation.pin(history, header, head, link, ENGINE, PACK)
+    prior = correlation.prior(history, head)
+    if not intent:
+        if prior is True:
+            return "quarantine", ["detection", "unverified-request"]
+        return "hold", ["unverified-request"]
+    frozen = decision.bind(header, intent=intent, engine=ENGINE, pack=PACK)
     names = [whole.member_name(key, item) for item in head["members"]]
-    records = {"av": [], "reports": []}
-    for folder in records:
-        for name in names:
-            try:
-                raw = evidence(ROOT / folder / name, OWNERS[folder], 2048)
-            except INVALID:
-                continue  # Missing evidence vetoes candidacy. Keep other positives.
-            records[folder].append((name, raw))
+    records = {
+        folder: [(n, rows[n]) for n in names if n in rows]
+        for folder, rows in batch.items()
+    }
 
     current = None
     if head["at"] + inspect_job.TTL > time.time() and all(
@@ -100,7 +138,7 @@ def observe(db, source, key):
     with db:
         db.execute("BEGIN")
         result = decision.evaluate(
-            db, frozen=frozen, current=current, quarantined=False, **records
+            db, frozen=frozen, current=current, quarantined=prior, **records
         )
     return result["disposition"], result["reasons"]
 
@@ -108,20 +146,51 @@ def observe(db, source, key):
 def snapshot():
     counts = Counter(candidate=0, hold=0, quarantine=0)
     reasons = Counter()
-    keys = active()
     path = (ROOT / "state/intake.db").as_uri()
     with closing(sqlite3.connect(path + "?mode=ro", uri=True, timeout=1)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("SELECT manifest FROM batches LIMIT 0")
         db.execute("SELECT outcome FROM intake LIMIT 0")
-        for source, key in keys:
-            try:
-                outcome, codes = observe(db, source, key)
-            except INVALID:
-                outcome, codes = "hold", ["invalid-input"]
-            counts[outcome] += 1
-            reasons.update(codes)
-    require(keys == active())
+        with closing(correlation.history(ROOT / "history/shadow.db")) as history:
+            batch = workers(db, history)
+            keys = active()
+            current = links()
+            # Removing a drop also retires a previously correlated attempt.
+            with history:
+                live = {k for _, k in keys}
+                pinned = history.execute(
+                    "SELECT attempt FROM pins WHERE revoked=0"
+                ).fetchall()
+                history.executemany(
+                    "UPDATE pins SET revoked=1 WHERE attempt=?",
+                    [row for row in pinned if row[0] not in live],
+                )
+            for source, key in keys:
+                try:
+                    outcome, codes = observe(
+                        db, history, source, key, current.get(key), batch
+                    )
+                except INVALID:
+                    outcome, codes = "hold", ["invalid-input"]
+                counts[outcome] += 1
+                reasons.update(codes)
+            stable = batch == workers(db, history)
+            final = links()
+            remaining = active()
+            if current != final or keys != remaining:
+                # A withdrawal observed at the end of the pass must survive
+                # even if an older feed is replayed before the next poll.
+                with history:
+                    history.executemany(
+                        "UPDATE pins SET revoked=1 WHERE attempt=?",
+                        [
+                            (k,)
+                            for s, k in keys
+                            if (s, k) not in remaining or current.get(k) != final.get(k)
+                        ],
+                    )
+                raise ValueError("changed batch")
+            require(stable)
     return {
         "mode": "synthetic-shadow",
         "jobs": len(keys),
@@ -151,6 +220,10 @@ def run():
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
+    if sys.argv[1:] == ["initialize"]:
+        correlation.initialize(ROOT / "history/shadow.db")
+        sys.exit(0)
     if sys.argv[1:] == ["health"]:
         sys.exit(
             0
