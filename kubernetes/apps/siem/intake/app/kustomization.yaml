@@ -15,4 +15,5 @@ configMapGenerator:
   - name: intake-shadow
     files:
       - decision.py
+      - correlation.py
       - shadow.py

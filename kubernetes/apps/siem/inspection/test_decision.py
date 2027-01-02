@@ -19,11 +19,13 @@ sys.path[:0] = [
 ]
 import assets
 import authority
+import correlation
 import decision
 import inspect_job
-import intake
 import shadow
 import whole
+
+import intake
 
 VIDEO = bytes.fromhex("000000106674797069736f6d00000000")
 INTENT = whole.sha(b"synthetic-request-generation-1")
@@ -88,6 +90,7 @@ class Contract(unittest.TestCase):
         source, category = route
         self.seq += 1
         generation = f"{self.seq:032x}"
+        self.identity = getattr(self, "repeat", source + str(self.seq))
         base = self.root if source == "q" else self.root / "NZB/Complete" / category
         job = base / generation
         job.mkdir(parents=True)
@@ -96,7 +99,7 @@ class Contract(unittest.TestCase):
             (job / name).write_bytes(data)
         if source == "sab":
             history = {
-                "nzo_id": "nzb",
+                "nzo_id": self.identity,
                 "status": "Completed",
                 "category": category,
                 "storage": str(job),
@@ -105,7 +108,7 @@ class Contract(unittest.TestCase):
                 self.root,
                 self.root / source,
                 generation,
-                "nzb",
+                self.identity,
                 lambda _: history,
                 lambda _: False,
             )
@@ -119,7 +122,7 @@ class Contract(unittest.TestCase):
             for name, data in members.items()
         ]
         row = {
-            "hash": "torrent",
+            "hash": self.identity,
             "state": "stoppedUP",
             "progress": 1,
             "amount_left": 0,
@@ -132,7 +135,7 @@ class Contract(unittest.TestCase):
             self.root,
             self.root / source,
             generation,
-            "torrent",
+            self.identity,
             lambda _: row,
             lambda _: files,
             lambda _: None,
@@ -165,6 +168,8 @@ class Contract(unittest.TestCase):
         key = self.submit(route, members)
         intake.process(self.db, route[0], key, 8)
         self.collect(key)
+        if hasattr(self, "feed"):
+            self.link(route)
 
     def check(self, expected="hold", reason=None, **updates):
         result = decision.evaluate(self.db, **(self.args | updates))
@@ -206,12 +211,258 @@ class Contract(unittest.TestCase):
         self.assertEqual(shadow.PACK, assets.PACK)
         self.assertEqual(shadow.ENGINE, self.policy["engine"])
 
+    def link(self, route):
+        source, category = route
+        manager = "radarr" if category == "radarr" else "sonarr"
+        common = {
+            "request": f"r{self.seq}",
+            "grab": f"g{self.seq}",
+            "manager": manager,
+            "client": source + "-client",
+            "target": f"t{self.seq}",
+            "operation": "acquire",
+            "revision": "1",
+            "deletion": "0",
+        }
+        job = {"source": source, "category": category, "generation": f"{self.seq:032x}"}
+        self.feed["requests"].append(
+            dict(
+                **common,
+                status="active",
+            )
+        )
+        self.feed["grabs"].append(
+            dict(**common, **job, transport=whole.sha(self.identity.encode()))
+        )
+        self.feed["completions"].append(
+            dict(
+                **job,
+                client=common["client"],
+                identity=self.identity,
+                manifest=whole.sha(self.header.encode()),
+            )
+        )
+        self.publish()
+
+    def publish(self):
+        self.channel.write_bytes(encode(self.feed))
+
     def observer(self):
+        for name in ("feed", "history"):
+            (self.root / name).mkdir()
+        self.channel = self.root / "feed/current.json"
+        self.history = self.root / "history/shadow.db"
+        correlation.initialize(self.history)
+        self.feed = {
+            "schema": correlation.SCHEMA,
+            "at": self.now,
+            "requests": [],
+            "grabs": [],
+            "completions": [],
+        }
+
         self.enterContext(patch.object(shadow, "ROOT", self.root))
         self.enterContext(patch.object(shadow, "PACK", self.policy["pack"]))
         self.enterContext(
             patch.dict(shadow.OWNERS, dict.fromkeys(shadow.OWNERS, os.getuid()))
         )
+
+    def test_untrusted_or_ambiguous_feed_never_qualifies(self):
+        self.observer()
+        self.run_job()
+        original = self.channel.read_bytes()
+        self.channel.unlink()
+        self.assertEqual(shadow.snapshot()["reasons"], {"unverified-request": 1})
+
+        def check():
+            # Each input gets a fresh store so a prior rejection cannot mask a regression.
+            self.history.unlink()
+            correlation.initialize(self.history)
+            self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
+        for group in ("grabs", "requests", "completions"):
+            self.feed = json.loads(original)
+            self.feed[group] *= 2
+            self.publish()
+            check()
+            self.feed[group] = []
+            self.publish()
+            check()
+        for group, fields in [
+            ("requests", "request manager target operation status grab client"),
+            (
+                "grabs",
+                "request category source generation transport revision deletion operation",
+            ),
+            ("completions", "identity generation client category manifest"),
+        ]:
+            for field in fields.split():
+                self.feed = json.loads(original)
+                self.feed[group][0][field] = "0" * 64
+                self.publish()
+                check()
+        for raw in (
+            original + b" ",
+            b"0",
+            b"x" * 65537,
+            encode(json.loads(original) | {"at": self.now - 180}),
+        ):
+            self.channel.write_bytes(raw)
+            check()
+        self.channel.write_bytes(original)
+        with patch.dict(shadow.OWNERS, feed=os.getuid() + 1):
+            check()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
+    def test_revocation_and_new_deletion_generation_are_sticky(self):
+        self.observer()
+        for route in ROUTES:
+            self.run_job(route)
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 4)
+        old = self.channel.read_bytes()
+        for r, change in zip(
+            self.feed["requests"],
+            [
+                {"status": "revoked"},
+                {"deletion": "1"},
+                {"revision": "2"},
+                {"operation": "restore"},
+            ],
+        ):
+            r.update(change)
+        # Even a coherent fresh revision cannot rebind a frozen attempt.
+        self.feed["grabs"][2]["revision"] = "2"
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 4)
+        self.channel.write_bytes(old)
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 4)
+
+    def test_withdrawal_and_late_detection_across_attempts(self):
+        self.observer()
+        self.repeat = "same-id"
+        self.run_job(members={"good.mp4": VIDEO, "bad.mp4": VIDEO + b"bad"})
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        name, raw = self.args["av"][0]
+        old = next((self.root / "q").iterdir())
+        old.unlink()
+        self.channel.unlink()
+        # A late positive after the original request and drop disappear.
+        (self.root / "av" / name).write_bytes(
+            encode(json.loads(raw) | {"av": "detected"})
+        )
+        self.assertEqual(shadow.snapshot()["jobs"], 0)
+        (self.root / "av" / name).unlink()
+        for group in ("requests", "grabs", "completions"):
+            self.feed[group].clear()
+        self.run_job(members={"renamed.mp4": VIDEO + b"bad"})
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
+        del self.repeat
+        self.run_job(members={"replacement.mp4": VIDEO})
+        for group in ("grabs", "requests"):
+            self.feed[group][-1]["target"] = "t1"
+        self.publish()
+        self.run_job(ROUTES[3])
+        self.assertEqual(
+            shadow.snapshot()["counts"], {"candidate": 1, "hold": 1, "quarantine": 1}
+        )
+        self.channel.unlink()
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 0)
+
+    def test_replacement_of_target_quarantined_by_content(self):
+        self.observer()
+        self.run_job(members={"original.mp4": VIDEO + b"flagged"})
+        name, raw = self.args["av"][0]
+        (self.root / "av" / name).write_bytes(
+            encode(json.loads(raw) | {"av": "detected"})
+        )
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
+        self.run_job(ROUTES[3], {"renamed.mp4": VIDEO + b"flagged"})
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 2)
+        next((self.root / "sab").iterdir()).unlink()
+        for group in ("requests", "grabs", "completions"):
+            self.feed[group].pop()
+        self.run_job(ROUTES[2], {"replacement.mp4": VIDEO})
+        for group in ("grabs", "requests"):
+            self.feed[group][-1]["target"] = "t2"
+        self.publish()
+        self.assertEqual(
+            shadow.snapshot()["counts"], {"candidate": 0, "hold": 1, "quarantine": 1}
+        )
+
+    def test_history_loss_never_bootstraps_or_replaces(self):
+        self.observer()
+        self.run_job()
+        with self.assertRaises(FileExistsError):
+            correlation.initialize(self.history)
+        self.history.unlink()
+        with self.assertRaises(sqlite3.Error):
+            shadow.snapshot()
+        self.assertFalse(self.history.exists())
+        self.history.write_bytes(b"corrupt")
+        with self.assertRaises(sqlite3.Error):
+            shadow.snapshot()
+
+    def test_existing_pin_survives_outage_but_cannot_qualify_until_reverified(self):
+        self.observer()
+        self.run_job()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        self.clock.return_value += correlation.MAX_AGE
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        self.feed["at"] = self.clock.return_value
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        self.channel.unlink()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+
+    def test_withdrawal_survives_failure_of_final_drop_scan(self):
+        self.observer()
+        self.run_job()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        with (
+            patch.object(shadow, "links", side_effect=[shadow.links(), {}]),
+            patch.object(shadow, "active", side_effect=[shadow.active(), OSError()]),
+            self.assertRaises(OSError),
+        ):
+            shadow.snapshot()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
+    def test_wrong_source_cannot_preserve_an_attempt_during_outage(self):
+        self.observer()
+        self.run_job()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        path = next((self.root / "q").iterdir())
+        self.channel.unlink()
+        wrong = path.rename(self.root / "sab" / path.name)
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        wrong.rename(path)
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
+    def test_changed_feed_mid_read_invalidates_snapshot(self):
+        self.observer()
+        self.run_job()
+        with (
+            patch.object(shadow, "links", side_effect=[shadow.links(), {}]),
+            self.assertRaises(ValueError),
+        ):
+            shadow.snapshot()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
+    def test_grab_cannot_authorize_another_attempt(self):
+        self.observer()
+        self.run_job()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        next((self.root / "q").iterdir()).unlink()
+        for group in ("grabs", "requests", "completions"):
+            self.feed[group].clear()
+        self.run_job()
+        for group in ("requests", "grabs"):
+            self.feed[group][0]["grab"] = "g1"
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
 
     def test_observer_snapshot_and_expiry(self):
         self.observer()
@@ -269,9 +520,11 @@ class Contract(unittest.TestCase):
         empty = self.root / "missing"
         for folder in ("q", "sab", "state"):
             (empty / folder).mkdir(parents=True)
-        with patch.object(shadow, "ROOT", empty):
-            with self.assertRaises(sqlite3.OperationalError):
-                shadow.snapshot()
+        with (
+            patch.object(shadow, "ROOT", empty),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            shadow.snapshot()
         self.assertFalse((empty / "state/intake.db").exists())
         for i in range(17):
             (self.root / "q" / f"{i:032x}").touch()

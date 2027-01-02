@@ -1,6 +1,6 @@
 # SEC-07 · Whole-job inspection and decision contract
 
-**Synthetic shadow mode.** [decision.py](../intake/app/decision.py) produces one advisory result for a complete download attempt. It has no publisher, approval client, credentials, network connection or write path. The [intake observer](../intake/README.md#whole-job-observer) reports aggregate counts for the deployed pilot. It models synthetic intent and a negative prior quarantine state. Real request identity and durable quarantine remain prerequisites for any production use. The live downloaders and importers continue to use their existing paths.
+**Synthetic shadow mode.** [decision.py](../intake/app/decision.py) produces one advisory result for a complete download attempt. It has no publisher, approval client, credentials, network connection or write path. The [intake observer](../intake/README.md#whole-job-observer) reports aggregate counts for the deployed pilot. It requires an independent synthetic request and grab feed, and consults private persistent detection history. Live request authentication, physical quarantine and rollback protection remain prerequisites for production use. The live downloaders and importers continue to use their existing paths.
 
 ```mermaid
 flowchart LR
@@ -13,7 +13,8 @@ flowchart LR
     I --> D["Whole-job evaluator"]
     A --> D
     Y --> D
-    C["Current source, request revision, policy and prior quarantine"] --> D
+    C["Controller feed · request, grab, verified completion"] --> D
+    D <--> H["Private binding and detection history"]
     D --> O["One advisory result"]
 ```
 
