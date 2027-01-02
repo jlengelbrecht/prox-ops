@@ -337,6 +337,66 @@ class Contract(unittest.TestCase):
         self.channel.write_bytes(old)
         self.assertEqual(shadow.snapshot()["counts"]["hold"], 4)
 
+    def test_retry_cannot_extend_release_deadline(self):
+        key = self.submit(members={"clip.mp4": VIDEO})
+        intake.process(self.db, "q", key, 8)
+        job, = (self.root / "inbox").iterdir()
+        with patch.object(inspect_job, "antivirus", side_effect=ConnectionResetError):
+            inspect_job.process(job, "av")
+            self.clock.return_value += 45
+            inspect_job.process(job, "av")
+        self.clock.return_value += 90
+        self.collect(key)
+        deadline = self.now + inspect_job.TTL
+        self.assertEqual(self.check("candidate")["expires"], deadline)
+        name, raw = self.args["av"][0]
+        receipt = json.loads(raw)
+        report = json.loads(self.args["reports"][0][1])
+        self.assertEqual(receipt["at"], self.now)
+        self.assertEqual(report["at"], self.now + 135)
+        self.assertEqual(report["expires"], deadline)
+        report["pack"] = assets.PACK
+        request = dict(job=name, route="q", policy=authority.POLICY,
+                       action="release", until=deadline)
+        self.clock.return_value = deadline - 1
+        authority.validate(name, VIDEO, request, receipt, report)
+        self.clock.return_value = deadline
+        self.check("hold")
+        with self.assertRaises(ValueError):
+            authority.validate(name, VIDEO, request | {"until": deadline + 1}, receipt, report)
+
+    def test_delayed_av_retry_respects_binding_and_positive_history(self):
+        self.observer()
+        self.run_job()
+        # Recreate an interrupted scanner with no published result for one member.
+        name = self.args["av"][0][0]
+        path = self.root / "inbox" / name
+        for folder in ("av", "reports"):
+            (self.root / folder / name).unlink()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        self.feed["requests"][0]["status"] = "revoked"
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        self.clock.return_value += 50
+        with patch.object(inspect_job, "antivirus", return_value={
+            "av": "detected", "database": self.database, "freshness": "verified"
+        }):
+            inspect_job.process(path, "av")
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
+        (self.root / "av" / name).unlink()
+        self.assertEqual(shadow.snapshot()["counts"]["quarantine"], 1)
+
+    def test_scan_markers_do_not_reduce_receipt_capacity(self):
+        self.observer()
+        self.run_job()
+        av = self.root / "av"
+        for n in range(inspect_job.LIMIT - 2):
+            (av / str(n)).touch()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        (av / "extra").touch()
+        with self.assertRaises(ValueError):
+            shadow.snapshot()
+
     def test_withdrawal_and_late_detection_across_attempts(self):
         self.observer()
         self.repeat = "same-id"
