@@ -1,0 +1,24 @@
+groups:
+  - name: pg-upgrade-guard
+    rules:
+      - alert: PostgresUpgradeStalled
+        expr: pg_guard_age > 180 or pg_guard_holds > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: PostgreSQL upgrade needs operator review
+      - alert: PostgresUpgradeRetentionLimit
+        expr: pg_guard_copies >= pg_guard_max_copies
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Another database copy would exceed the retention limit
+      - alert: PostgresUpgradeMetricsMissing
+        expr: absent(pg_guard_paused{job="pg-upgrade-guard"})
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The PostgreSQL upgrade monitor has stopped reporting

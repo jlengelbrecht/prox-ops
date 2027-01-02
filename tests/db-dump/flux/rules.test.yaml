@@ -1,0 +1,30 @@
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: pg_guard_age
+        values: '0 90 200 260'
+      - series: pg_guard_copies
+        values: '1 3 3 3'
+      - series: pg_guard_max_copies
+        values: '3 3 3 3'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PostgresUpgradeStalled
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: PostgresUpgradeStalled
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: PostgreSQL upgrade needs operator review}
+      - eval_time: 3m
+        alertname: PostgresUpgradeRetentionLimit
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: Another database copy would exceed the retention limit}
+      - eval_time: 6m
+        alertname: PostgresUpgradeMetricsMissing
+        exp_alerts:
+          - exp_labels: {job: pg-upgrade-guard, severity: warning}
+            exp_annotations: {summary: The PostgreSQL upgrade monitor has stopped reporting}

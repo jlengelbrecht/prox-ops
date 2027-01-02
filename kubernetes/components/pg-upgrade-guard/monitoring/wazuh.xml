@@ -1,0 +1,20 @@
+<group name="postgres_upgrade,">
+  <rule id="100581" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="component" type="pcre2">^pg_upgrade_guard$</field>
+    <field name="release" type="pcre2">^[a-f0-9]{64}$</field>
+    <field name="correlation" type="pcre2">^[a-f0-9]{32}$</field>
+    <field name="result" type="pcre2">^(promoted|current|stale|capacity|quarantined|hold|blocked|unregistered|drain_timeout)$</field>
+    <description>PostgreSQL upgrade decision recorded</description>
+  </rule>
+  <rule id="100582" level="7">
+    <if_sid>100581</if_sid>
+    <field name="result" type="pcre2">^(quarantined|stale|capacity|unregistered)$</field>
+    <description>PostgreSQL upgrade rejected</description>
+  </rule>
+  <rule id="100583" level="10">
+    <if_sid>100581</if_sid>
+    <field name="result" type="pcre2">^(hold|blocked|drain_timeout)$</field>
+    <description>PostgreSQL upgrade requires review before resuming</description>
+  </rule>
+</group>
