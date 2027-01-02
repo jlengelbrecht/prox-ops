@@ -25,9 +25,13 @@ VAULTS = {"onepassword-connect": "Automation", "onepassword-identity": "Identity
           "onepassword-openbao": "OpenBao-Automation", "onepassword-app-credentials": "Automation"}
 SERVERS = [("external-secrets", "onepassword-connect"), ("identity-system", "onepassword-connect"), ("fake", "fake")]
 FAKE = "http://fake.fake.svc:8080"
-# API versions that the live cluster stores nothing in any more: every object was written again and
-# status.storedVersions of the CRDs was cleaned. This fresh cluster cannot know that.
-MIGRATED = {"v1beta1"}
+# API versions that may go, like "externalsecrets.external-secrets.io v1beta1", because nothing in the
+# live cluster needs them any more. That takes two things, and this fresh cluster shows neither:
+# 1. Every object is stored in another version, and status.storedVersions of the CRD says so.
+#    Otherwise Kubernetes refuses the new CRD. A StorageVersionMigration does this.
+# 2. metadata.managedFields of no object names them. Otherwise Kubernetes refuses what Flux applies
+#    to that object. The first step does not change that, MigrateAPIVersion of Flux does.
+MIGRATED = set()
 TMP = pathlib.Path(tempfile.mkdtemp())
 
 
@@ -254,9 +258,9 @@ def main(old, new):
         before, served = secrets(), api_versions()
 
         install(new)
-        if dropped := {entry for entry in served - api_versions() if entry.split()[1] not in MIGRATED}:
-            sys.exit(f"{new} drops these API versions:\n" + "\n".join(sorted(dropped)) + "\nThe live cluster refuses its CRDs while "
-                     "status.storedVersions still lists them. Migrate the live cluster first, then add them to MIGRATED.")
+        if dropped := served - api_versions() - MIGRATED:
+            sys.exit(f"{new} drops these API versions:\n" + "\n".join(sorted(dropped)) + "\nThe live cluster may still need them. "
+                     "Migrate it first, then add them to MIGRATED, which says how.")
         # The webhook is away for a moment when the old pod stops. Flux tries again, and so does this.
         until(f"{new} takes every object", lambda: refused(objects))
         started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
