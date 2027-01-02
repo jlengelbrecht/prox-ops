@@ -728,8 +728,8 @@ class TemplateTest(unittest.TestCase):
             self.assertAllReady(w)
 
     def test_mark_taken_off_while_external_secrets_is_at_work(self):
-        """It has read the order to delete, and looks for the Secret some time later."""
-        for key in ("clientId", "clientSecret"):
+        """It has read one order to delete, and looks for the Secret some time later."""
+        for key, other in (("clientId", "clientSecret"), ("clientSecret", "clientId")):
             w = self.world()
             w.run(DAY)
             old, w.onepassword_up = w.item, False
@@ -740,12 +740,37 @@ class TemplateTest(unittest.TestCase):
             del w.composite["metadata"]["annotations"]
             w.composite["spec"]["credential"]["rotation"] = 1
             w.external_secrets_up, w.onepassword_up = False, True
+            w.step()
+            del w.push(other)["metadata"]["finalizers"]  # it is done with the other field
+            w.deliver(w.push(other))
             for _ in range(30):
                 w.run(MINUTE, every=MINUTE)
                 before = w.item, w.client_id, list(w.seen)
                 w.deliver(json.loads(read))  # World checks that the field is not emptied
                 w.item, w.client_id, w.seen = before
             w.external_secrets_up = True
+            w.run(HOUR, every=5 * MINUTE)
+            self.assertNotEqual(w.item, old)
+            self.assertEqual(len(w.copies()), 1)
+            self.assertAllReady(w)
+
+    def test_mark_taken_off_before_external_secrets_saw_it(self):
+        """It reads one order to delete just when Crossplane takes the old Secret away."""
+        for key, other in (("clientId", "clientSecret"), ("clientSecret", "clientId")):
+            w = self.world()
+            w.run(DAY)
+            w.now = next_period(w.now)
+            w.run(30 * MINUTE, every=5 * MINUTE)
+            self.assertEqual(len(w.entra), 2)  # the new one can go as soon as the mark is off
+            old, w.external_secrets_up = w.item, False
+            w.composite["metadata"] |= RETIRE
+            w.run(2 * HOUR)
+            w.push(other)["spec"]["deletionPolicy"] = "None"  # Crossplane could not write this one
+            self.assertEqual(w.push(key)["spec"]["deletionPolicy"], "Delete")
+            self.assertNotIn(FINALIZER, json.dumps(w.kinds("PushSecret")))
+            del w.composite["metadata"]["annotations"]
+            w.external_secrets_up = True
+            w.step()  # World checks that the field is not emptied
             w.run(HOUR, every=5 * MINUTE)
             self.assertNotEqual(w.item, old)
             self.assertEqual(len(w.copies()), 1)

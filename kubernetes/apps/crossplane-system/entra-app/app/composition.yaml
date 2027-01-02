@@ -132,9 +132,14 @@
 # Undoing this with a Git revert is safe, also with apps in use (tested on 2026-12-31):
 # nothing is deleted, and apps and client secrets keep working. But nothing is renewed
 # either, while an EntraApp can still say it is ready. Put it back before the earliest
-# status.credential.expiresAt; that is almost 60 days if no renewal failed before. One
-# exception: before going back to a version with one PushSecret for both fields, take the
-# mark to retire off every app and wait until it is ready. Otherwise the client ID goes.
+# status.credential.expiresAt; that is almost 60 days if no renewal failed before.
+#
+# One exception: a version with one PushSecret for both fields. Before going back to it, take
+# the mark to retire off every app, with this version still in place. Then wait until
+# status.retire is empty, and both PushSecrets of the app have deletionPolicy None and no
+# finalizer of External Secrets any more. The app says it is ready before that, so do not go
+# by it. Going back too early deletes the client ID in 1Password, or V21 refuses that, and
+# then nothing about the app is renewed.
 #
 # Prune is disabled: without the template no EntraApp is looked after.
 apiVersion: apiextensions.crossplane.io/v1
