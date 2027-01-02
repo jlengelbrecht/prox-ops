@@ -134,3 +134,15 @@ spec:
             target:
               kind: Deployment
               name: kustomize-controller
+          - # Temporary, for External Secrets 3, which drops v1beta1. Older objects can still name
+            # that version in metadata.managedFields, mostly for their status, and then Kubernetes
+            # refuses everything Flux applies to them. With this, Flux rewrites those entries, for
+            # every kind it applies. Once each Kustomization ran with it, take it out again, and
+            # add the four CRDs to MIGRATED in tests/external-secrets/test_upgrade.py.
+            patch: |-
+              - op: add
+                path: /spec/template/spec/containers/0/args/-
+                value: --feature-gates=MigrateAPIVersion=true
+            target:
+              kind: Deployment
+              name: kustomize-controller
