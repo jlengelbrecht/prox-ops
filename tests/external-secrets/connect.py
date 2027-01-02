@@ -1,10 +1,13 @@
 """Stand-in for 1Password Connect, and for the few other servers that stores and generators ask."""
-import json, re, uuid
+import json, re, threading, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 VAULTS = json.load(open("/src/vaults.json"))  # [{"id": ..., "name": ..., "items": [...]}]
 TEXT = "made-up"
+LAG = 0.3  # seconds until a read shows what was written: the real one answers from a copy
+LATEST = {}  # item ID -> the item as 1Password has it
+WRITE = threading.Lock()
 METADATA = ('<E entityID="https://authentik.homelab0.org/application/saml/wazuh-sso/metadata/">'
             "<X509Certificate/><SingleSignOnService/></E>")
 
@@ -32,7 +35,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/v1/database/"):
             return self.reply({"data": {"username": TEXT, "password": TEXT}})
         if url.path == "/items":  # not in the real one: what the test wants to know
-            return self.reply({item["title"]: {field["label"]: field.get("value") for field in item.get("fields", [])} for vault in VAULTS for item in vault["items"]})
+            return self.reply([[item["title"], {field["label"]: field.get("value") for field in item.get("fields", []) if field.get("purpose") != "NOTES"}]
+                               for vault in VAULTS for item in vault["items"]])
         if self.headers.get("Authorization") != "Bearer token":
             return self.reply({"status": 401, "message": "wrong token"}, 401)
 
@@ -46,9 +50,10 @@ class Handler(BaseHTTPRequestHandler):
         items = vault["items"]
         if len(path) < 3 and self.command == "POST":
             item = json.loads(sent) | {"id": uuid.uuid4().hex[:26], "version": 1, "vault": {"id": vault["id"]}}
-            # The real one adds an empty section: external-secrets#5927.
+            # The real one adds an empty section (external-secrets#5927) and a field for notes.
             item["sections"] = item.get("sections") or [{"id": "", "label": ""}]
-            items.append(item)
+            item["fields"].append({"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain"})
+            self.publish(items, item["id"], item)
             return self.reply(item)
         if len(path) < 3:
             return self.reply([item for item in items if not wanted or wanted[1] == item["title"]])
@@ -56,11 +61,38 @@ class Handler(BaseHTTPRequestHandler):
         if item is None:
             return self.reply({"status": 404, "message": "no such item"}, 404)
         if self.command == "DELETE":
-            items.remove(item)
+            with WRITE:
+                self.publish(items, item["id"], None)
             return self.reply("", 204)
         if self.command == "PUT":
-            item.update(json.loads(sent))
+            new = json.loads(sent)
+            with WRITE:
+                latest = LATEST.get(item["id"], item)
+                # The real one refuses a change to a version that is not the latest, also when nothing changes.
+                refused = latest is None or new.get("version") != latest["version"]
+                if not refused:
+                    new |= {"version": new["version"] + 1}
+                    self.publish(items, item["id"], new)
+            if refused:
+                return self.reply({"status": 400, "message": f"Unable to update item {item['title']!r}"}, 400)
+            return self.reply(new)
         return self.reply(item)
+
+    def publish(self, items, number, new):
+        """1Password has it now, and a read shows it a little later."""
+        LATEST[number] = new
+
+        def show():
+            with WRITE:
+                shown = next((item for item in items if item["id"] == number), None)
+                if LATEST[number] is None:
+                    items[:] = [item for item in items if item is not shown]
+                elif shown is None:
+                    items.append(new)
+                elif shown["version"] < new["version"]:
+                    items[items.index(shown)] = new
+
+        threading.Timer(LAG, show).start()
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
