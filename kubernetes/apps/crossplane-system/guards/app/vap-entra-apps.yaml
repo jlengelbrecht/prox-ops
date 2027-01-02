@@ -102,6 +102,13 @@ spec:
       message: >-
         This app was marked to be retired before, and Crossplane has not undone that yet.
         Flux tries again by itself.
+    # Too late to change your mind: V21 would hold on to its parts for an app that is gone.
+    - expression: >-
+        request.operation != 'UPDATE' || !has(oldObject.metadata.deletionTimestamp) ||
+        (has(object.metadata.annotations) &&
+        'identity.homelab0.org/retire' in object.metadata.annotations &&
+        object.metadata.annotations['identity.homelab0.org/retire'] == 'true')
+      message: "This EntraApp is being deleted already, so it stays marked to be retired."
     - expression: >-
         request.operation != 'CREATE' || variables.crossplane ||
         !has(object.spec.crossplane) ||

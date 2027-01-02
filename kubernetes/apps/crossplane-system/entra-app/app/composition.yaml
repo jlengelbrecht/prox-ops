@@ -98,8 +98,8 @@
 # - Until then nothing changes for the people who use the app, and without the annotation
 #   everything is as it was. V21 refuses a deletion for an app that is not marked.
 # - External Secrets deletes the whole 1Password item when no field, file or section is left
-#   in it. If somebody deleted the item before, it cannot find it, and the PushSecret stays
-#   in deletion: then remove its finalizer.
+#   in it. That needs version 2.0.1 or newer. Before that the PushSecret stays in deletion
+#   (https://github.com/external-secrets/external-secrets/issues/5753).
 # - Not known here, so it stays: what the app had before a rebuild without a backup (see
 #   the limits above), and an app registration whose making was cut off before its ID was
 #   recorded. Nobody can sign in to either one for long, and a new app cannot take the name.
@@ -387,8 +387,7 @@ spec:
                    the PushSecret must have got their order to delete, and External Secrets
                    must have put its finalizer there and know what it wrote.
                    No ID means that there is nothing in Entra to delete. But the provider may
-                   be making the app right now, and it only gives up after an hour. That hour
-                   is also the time to read the message. */}}
+                   be making the app right now, and it only gives up after an hour. */}}
             {{- $retireState := "" }}
             {{- if $retire }}
             {{- $marks := dig "metadata" "annotations" dict $application }}
@@ -397,7 +396,7 @@ spec:
             {{- if and (not $known) (eq $applicationId "") }}
             {{- $known = eq $tried "" }}
             {{- if $tried }}
-            {{- $problems = append $problems "This app never got an ID. If Entra has an app registration with its name that nobody made by hand, delete it there" }}
+            {{- $problems = append $problems "This app never got an ID. If the audit log in Entra shows that Crossplane did make its app registration, delete that one there. Another app can have the same name" }}
             {{- end }}
             {{- if regexMatch $time $tried }}{{ $known = gt (sub $now (toDate "2006-01-02T15:04:05Z07:00" $tried | unixEpoch)) 3600 }}{{ end }}
             {{- end }}

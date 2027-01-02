@@ -489,8 +489,7 @@ class TemplateTest(unittest.TestCase):
         """1Password took the first value, and the PushSecret is lost before we saw that."""
         for copies in (True, False):
             w = self.world()
-            while not w.item:
-                w.step()
+            w.until(lambda: w.item, every=MINUTE)
             self.assertEqual(w.status["credential"]["current"], "")
             for name in [*w.kinds("PushSecret"), *(() if copies else w.kinds("Secret"))]:
                 del w.observed[name]

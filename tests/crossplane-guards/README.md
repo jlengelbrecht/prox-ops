@@ -468,4 +468,13 @@ requests are skipped by design.
    kubectl delete $push -n identity-apps $as_crossplane                                            # allowed
    ready ""
    kubectl annotate entraapp fixture-app -n identity-apps --dry-run=server identity.homelab0.org/retire=true $as_flux   # admitted
+
+   # Once the deletion has started, the mark stays. Something holds the EntraApp here.
+   kubectl annotate entraapp fixture-app -n identity-apps identity.homelab0.org/retire=true $as_flux
+   kubectl patch entraapp fixture-app -n identity-apps --type merge $as_crossplane -p '{"metadata":{"finalizers":["example.org/placeholder"]}}'
+   ready ready
+   kubectl delete entraapp fixture-app -n identity-apps --wait=false $as_flux                      # allowed
+   kubectl annotate entraapp fixture-app -n identity-apps identity.homelab0.org/retire- $as_flux   # denied by V18
+   kubectl patch entraapp fixture-app -n identity-apps --type merge $as_crossplane -p '{"metadata":{"finalizers":null}}'   # admitted
+   kubectl wait --for=delete entraapp/fixture-app -n identity-apps --timeout=30s
    ```
