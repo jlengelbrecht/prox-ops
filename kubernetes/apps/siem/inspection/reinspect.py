@@ -69,7 +69,12 @@ def _window(feed_at, old, healthy, held, control):
         old["at"] + inspect_job.TTL,
         healthy["at"] + inspect_job.TTL,
     )
-    for item in (held, control):
+    return intersect_databases(start, end, held, control)
+
+
+def intersect_databases(start, end, *items):
+    """Limit an operation to the shared validity window of verified receipts."""
+    for item in items:
         for _, raw in item.av:
             row = json.loads(raw)
             if inspect_job.is_retry_hold(row):
