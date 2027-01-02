@@ -41,7 +41,7 @@ spec:
       initContainers:
         # Image volumes are mounted noexec. Copy only the pinned static ffprobe.
         - name: probe-install
-          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          image: python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
           command:
             - python3
             - -IBc
@@ -64,7 +64,7 @@ spec:
             - {name: artifact, mountPath: /artifact, readOnly: true}
             - {name: tools, mountPath: /tools}
         - name: install
-          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          image: python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
           command: ["python3", "-IB", "/config/assets.py", "install"]
           securityContext: &restricted
             allowPrivilegeEscalation: false
@@ -79,7 +79,7 @@ spec:
             - {name: engine, mountPath: /engine}
       containers:
         - name: scanner
-          image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          image: python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
           command: ["python3", "-IB", "/runtime/inspect_job.py", "combine"]
           securityContext: *restricted
           resources:
