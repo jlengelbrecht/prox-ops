@@ -603,9 +603,12 @@ class Contract(unittest.TestCase):
             if deadline == self.now + inspect_job.TTL:
                 args["feed"] = encode(self.feed | {"at": deadline - 1})
             self.clock.return_value = deadline - 0.01
-            with patch.object(whole, "decode", side_effect=advance_during_decode):
-                with self.assertRaises(ValueError):
-                    reinspect.reserve(self.db, **args)
+            with (
+                patch.object(whole, "decode", side_effect=advance_during_decode) as decoding,
+                self.assertRaises(ValueError),
+            ):
+                reinspect.reserve(self.db, **args)
+            decoding.assert_called_once()
             self.assertFalse(list(args["journal"].iterdir()))
 
     def test_rescan_requires_recovery_after_the_hold(self):
