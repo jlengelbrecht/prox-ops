@@ -92,12 +92,15 @@
 # Retiring an app: with the annotation identity.homelab0.org/retire: "true", deleting the
 # EntraApp also deletes the app registration in Entra and the two fields in 1Password. The
 # enterprise app, the roles and the approval go with the registration. Entra keeps both
-# apps for 30 days, see above. Until the EntraApp is deleted nothing changes for the people
-# who use it, and without the annotation everything is as it was. V21 refuses a deletion for
-# an app that is not marked.
-# External Secrets deletes the whole 1Password item when nothing else is in it. If somebody
-# was faster, it cannot find the item and the PushSecret stays in deletion: then remove its
-# finalizer.
+# apps for 30 days, see above.
+# - Crossplane does not run this template any more once the EntraApp is being deleted, so
+#   its parts must be ready before that. status.retire says when, and V18 waits for it.
+# - Until then nothing changes for the people who use the app, and without the annotation
+#   everything is as it was. V21 refuses a deletion for an app that is not marked.
+# - External Secrets deletes the whole 1Password item when no field, file or section is left
+#   in it. If somebody deleted the item before, it cannot find it, and the PushSecret stays
+#   in deletion: then remove its finalizer.
+# - After a rebuild without a backup, what the app had before stays: see the limits above.
 #
 # Slow now and then: when many things change at once, Crossplane can write an old status
 # back over the new one until it throttles the app (Responsive=False,
@@ -161,6 +164,7 @@ spec:
             {{- range getExtraResources . "settings" }}
             {{- $settings = dig "resource" "data" dict . }}
             {{- end }}
+            {{- $time := "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$" }}
             {{- $uuid := "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }}
             {{- $owner := get $settings "owner-principal-id" | trim }}
             {{- $graph := get $settings "graph-principal-id" | trim }}
@@ -168,7 +172,8 @@ spec:
             {{- fail "owner-principal-id or graph-principal-id is missing in identity-system/identity-guard-params" }}
             {{- end }}
 
-            {{- /* V10 refuses a group that is not on the list. A new app is not made then.
+            {{- /* V10 refuses a group that is not on the list. A new app is not made then,
+                   and one that is marked to be retired is not made anyway.
                    For an existing one the access stays as it is, and everything else
                    goes on: switching it off or replacing a leaked secret cannot wait. */}}
             {{- $problems := list }}
@@ -179,7 +184,7 @@ spec:
             {{- $problems = append $problems (printf "access entry %s: its group is not listed in access-groups in identity-system/identity-guard-params" .name) }}
             {{- end }}
             {{- end }}
-            {{- if and $problems (not $observed) }}{{ fail (first $problems) }}{{ end }}
+            {{- if and $problems (not $observed) (not $retire) }}{{ fail (first $problems) }}{{ end }}
             {{- $keepAccess := gt (len $problems) 0 }}
             {{- /* An app that is off stays off meanwhile: the people who should no longer
                    have access could sign in again. */}}
@@ -247,7 +252,6 @@ spec:
             {{- if hasPrefix "password-" $resourceName }}
             {{- $key := trimPrefix "password-" $resourceName }}
             {{- $at := dig "status" "atProvider" dict $r.resource }}
-            {{- $time := "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$" }}
             {{- $from := dig "startDate" "" $at }}
             {{- $until := dig "endDate" "" $at }}
             {{- $age := 0 }}
@@ -375,6 +379,28 @@ spec:
             {{- end }}
             {{- end }}
 
+            {{- /* Can an app that is marked to be retired go now? The app registration and
+                   the PushSecret must have got their order to delete, and External Secrets
+                   must have put its finalizer there and know what it wrote.
+                   No ID means that there is nothing in Entra to delete. But the provider may
+                   be making the app right now, and it only gives up after an hour. */}}
+            {{- $retireState := "" }}
+            {{- if $retire }}
+            {{- $marks := dig "metadata" "annotations" dict $application }}
+            {{- $tried := dig "crossplane.io/external-create-pending" "" $marks }}
+            {{- $known := ne (dig "crossplane.io/external-name" "" $marks) "" }}
+            {{- if and (not $known) (eq $applicationId "") }}
+            {{- $known = eq $tried "" }}
+            {{- if regexMatch $time $tried }}{{ $known = gt (sub $now (toDate "2006-01-02T15:04:05Z07:00" $tried | unixEpoch)) 3600 }}{{ end }}
+            {{- end }}
+            {{- $pushKnown := and (eq $current "") (eq $secretName "") }}
+            {{- if $push }}
+            {{- $pushKnown = and $delivered (eq $push.spec.deletionPolicy "Delete")
+                  (has "pushsecret.externalsecrets.io/finalizer" (dig "metadata" "finalizers" list $push)) }}
+            {{- end }}
+            {{- $retireState = ternary "ready" "waiting" (and $known $pushKnown (has "Delete" (dig "spec" "managementPolicies" list $application))) }}
+            {{- end }}
+
             {{- /* 1Password must have a good one, or one must be on its way. */}}
             {{- $first := get $passwords $wanted | default dict }}
             {{- $lost := or (and (ne $pending.name "") (not $signInData))
@@ -427,6 +453,7 @@ spec:
             {{- end }}
             status:
               problem: {{ join ". " $problems | toJson }}
+              retire: {{ $retireState | toJson }}
               clientId: {{ $clientId | toJson }}
               servicePrincipalId: {{ dig "status" "atProvider" "objectId" "" $principal | toJson }}
               credential:

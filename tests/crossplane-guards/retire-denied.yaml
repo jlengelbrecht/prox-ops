@@ -1,7 +1,7 @@
 # Negative fixtures, applied as Crossplane's own ServiceAccount (README.md, step 9).
 # Every object here must be DENIED by the policy in the "Expect:" line above it:
 # fixture-app-roles is an app that people use, only fixture-app is marked to be retired.
-# Never applied by Flux. Placeholder values only.
+# Step 9 fills in the UIDs. Never applied by Flux. Placeholder values only.
 ---
 # Expect: crossplane-azuread-v21-retired-apps (the app is not marked)
 apiVersion: applications.azuread.m.upbound.io/v1beta1
@@ -13,7 +13,7 @@ metadata:
     - apiVersion: identity.homelab0.org/v1alpha1
       kind: EntraApp
       name: fixture-app-roles
-      uid: 99999999-9999-4999-8999-999999999999
+      uid: FIXTURE_APP_ROLES_UID
       controller: true
 spec:
   managementPolicies: ["Observe", "Delete"]
@@ -34,7 +34,7 @@ metadata:
     - apiVersion: identity.homelab0.org/v1alpha1
       kind: EntraApp
       name: fixture-app-roles
-      uid: 99999999-9999-4999-8999-999999999999
+      uid: FIXTURE_APP_ROLES_UID
       controller: true
 spec:
   managementPolicies: ["Observe", "Create", "Update", "Delete"]
@@ -70,7 +70,7 @@ metadata:
     - apiVersion: identity.homelab0.org/v1alpha1
       kind: EntraApp
       name: fixture-app-roles
-      uid: 99999999-9999-4999-8999-999999999999
+      uid: FIXTURE_APP_ROLES_UID
       controller: true
 spec:
   managementPolicies: ["Observe", "Delete"]
@@ -91,7 +91,7 @@ metadata:
     - apiVersion: identity.homelab0.org/v1alpha1
       kind: Other
       name: fixture-app
-      uid: 99999999-9999-4999-8999-999999999999
+      uid: FIXTURE_APP_UID
       controller: true
 spec:
   managementPolicies: ["Observe", "Delete"]
@@ -112,7 +112,7 @@ metadata:
     - apiVersion: identity.homelab0.org/v1alpha1
       kind: EntraApp
       name: fixture-app-roles
-      uid: 99999999-9999-4999-8999-999999999999
+      uid: FIXTURE_APP_ROLES_UID
       controller: true
 spec:
   deletionPolicy: Delete
@@ -127,4 +127,58 @@ spec:
         secretKey: clientSecret
         remoteRef:
           remoteKey: fixture-app-roles
+          property: clientSecret
+---
+# Expect: crossplane-azuread-v21-retired-apps (another field of the marked app)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v21-push-other-field
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: fixture-app
+      uid: FIXTURE_APP_UID
+      controller: true
+spec:
+  deletionPolicy: Delete
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: placeholder-sign-in
+  data:
+    - match:
+        secretKey: clientSecret
+        remoteRef:
+          remoteKey: fixture-app
+          property: adminClientSecret
+---
+# Expect: crossplane-azuread-v21-retired-apps (another item whose title V13 counts as the same)
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: v21-push-other-title
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: fixture-app
+      uid: FIXTURE_APP_UID
+      controller: true
+spec:
+  deletionPolicy: Delete
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: placeholder-sign-in
+  data:
+    - match:
+        secretKey: clientSecret
+        remoteRef:
+          remoteKey: Fixture App
           property: clientSecret

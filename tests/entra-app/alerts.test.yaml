@@ -118,6 +118,8 @@ tests:
     input_series:
       - series: 'kube_entra_deletion_timestamp_seconds{customresource_kind="RoleAssignment",object="app.access.1"}'
         values: '0x60'
+      - series: 'kube_entra_deletion_timestamp_seconds{customresource_kind="Application",object="app"}'
+        values: '0x60'
     alert_rule_test:
       - alertname: EntraRemovalStuck
         eval_time: 30m
@@ -127,8 +129,12 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, component: entra, namespace: identity-apps, customresource_kind: RoleAssignment, object: app.access.1}
             exp_annotations:
-              summary: "RoleAssignment app.access.1 is still in Entra"
-              description: "It should be gone since 40m 0s. So a group may still have access (RoleAssignment), an old client secret may still work (Password), or a retired app is still there (Application). Look at the Synced condition of the object in identity-apps, and remove it in Entra by hand if it is urgent."
+              summary: "RoleAssignment app.access.1 may still be in Entra"
+              description: "Kubernetes has waited 40m 0s for its deletion. So a group may still have access (RoleAssignment), an old client secret may still work (Password), or a retired app may still be there (Application). The Synced condition of the object in identity-apps says why. If it is urgent, look in Entra and remove it there by hand, but an app only if its file is meant to be gone."
+          - exp_labels: {severity: critical, component: entra, namespace: identity-apps, customresource_kind: Application, object: app}
+            exp_annotations:
+              summary: "Application app may still be in Entra"
+              description: "Kubernetes has waited 40m 0s for its deletion. So a group may still have access (RoleAssignment), an old client secret may still work (Password), or a retired app may still be there (Application). The Synced condition of the object in identity-apps says why. If it is urgent, look in Entra and remove it there by hand, but an app only if its file is meant to be gone."
 
   - name: secrets on their way through 1Password
     interval: 1m

@@ -12,8 +12,10 @@
 # - Deleting it deletes the app in Entra, with everyone's access and its client
 #   secrets, and the client ID and client secret in 1Password. Flux does that by
 #   itself when a file is moved or dropped by mistake. So it takes two steps: first
-#   the annotation identity.homelab0.org/retire: "true", then the file. There is no
-#   exception for the namespace controller; V16 keeps the namespace.
+#   the annotation identity.homelab0.org/retire: "true", then the file. In between, the
+#   template must have prepared the parts (status.retire, which only Crossplane writes),
+#   or the app would silently stay behind in Entra. Flux repeats a refused deletion.
+#   There is no exception for the namespace controller; V16 keeps the namespace.
 # - spec.crossplane is Crossplane's own bookkeeping. It lists the objects that
 #   belong to the app: Crossplane reads the client secrets of everything on that
 #   list and deletes what the template does not print. It also says which template
@@ -77,6 +79,14 @@ spec:
         Deleting an EntraApp deletes the app in Entra, and its client ID and client
         secret in 1Password. Set the annotation identity.homelab0.org/retire to
         "true" first.
+    - expression: >-
+        request.operation != 'DELETE' ||
+        (has(oldObject.status) && has(oldObject.status.retire) &&
+        oldObject.status.retire == 'ready')
+      message: >-
+        Crossplane is not ready to delete this app: status.retire does not say ready
+        yet. That takes about five minutes at most, and Flux tries again by itself. If it
+        takes longer, 1Password or Entra is the reason.
     - expression: >-
         request.operation != 'CREATE' || variables.crossplane ||
         !has(object.spec.crossplane) ||
@@ -201,16 +211,19 @@ spec:
   validationActions: ["Deny"]
 ---
 # V21: only the app of an EntraApp that is marked with identity.homelab0.org/retire:
-# "true" can be deleted in Entra, and only its fields in 1Password. V2 and V13 let
+# "true" can be deleted in Entra, and only its own two fields in 1Password. V2 and V13 let
 # Crossplane ask for a deletion; this rule looks at the EntraApp itself. So a mistake in
 # the template, or a bad version of the function, cannot delete an app that people use:
 # the annotation comes from the file, and neither of them can set it.
+# - Checked when a part gets the order to delete, and when it is deleted while it has that
+#   order. The second one is for a mark that was taken away a moment ago.
+# - The EntraApp is the controller owner of its parts, found by its UID. Crossplane itself
+#   puts that there, whatever the function returns.
 #
 # The EntraApps are the parameters here. Kubernetes checks the request against each of
-# them, and every check must pass. So each one only speaks for its own parts, and the
-# first rule makes sure there is one to speak. While there are none, nothing is refused:
-# the provider and External Secrets must be able to finish the last deletion. Without the
-# definition of an EntraApp, every write to the two kinds below is refused.
+# them, and every check must pass. So each one only speaks for its own parts. An EntraApp
+# that is gone has nothing to say, and that is how its parts can finish their deletion.
+# Without the definition of an EntraApp, every write to the two kinds below is refused.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -230,39 +243,52 @@ spec:
       - apiGroups: ["applications.azuread.m.upbound.io"]
         apiVersions: ["*"]
         resources: ["applications"]
-        operations: ["CREATE", "UPDATE"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
       - apiGroups: ["external-secrets.io"]
         apiVersions: ["*"]
         resources: ["pushsecrets"]
-        operations: ["CREATE", "UPDATE"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
   matchConditions:
     - name: not-the-provider
       expression: "request.userInfo.username != 'system:serviceaccount:crossplane-system:provider-azuread'"
     - name: spec-changed
-      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+      expression: "request.operation != 'UPDATE' || object.spec != oldObject.spec"
     - name: may-delete
       expression: >-
+        [request.operation == 'DELETE' ? oldObject : object].exists(o,
         request.resource.resource == 'applications'
-        ? (!has(object.spec.managementPolicies) ||
-        object.spec.managementPolicies.exists(p, p in ['Delete', '*']))
-        : (has(object.spec.deletionPolicy) && object.spec.deletionPolicy != 'None')
+        ? (!has(o.spec.managementPolicies) ||
+        o.spec.managementPolicies.exists(p, p in ['Delete', '*']))
+        : (has(o.spec.deletionPolicy) && o.spec.deletionPolicy != 'None'))
   variables:
-    - name: apps
+    - name: part
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: owners
       expression: >-
-        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : [])
+        (has(variables.part.metadata.ownerReferences) ? variables.part.metadata.ownerReferences : [])
         .filter(o, has(o.controller) && o.controller && o.kind == 'EntraApp' &&
-        o.apiVersion.startsWith('identity.homelab0.org/')).map(o, o.name)
+        o.apiVersion.startsWith('identity.homelab0.org/')).map(o, o.uid)
+    - name: mine
+      expression: "params.metadata.uid in variables.owners"
   validations:
-    - expression: "variables.apps.size() == 1"
+    - expression: "request.operation == 'DELETE' || variables.owners.size() == 1"
       message: "Only a part of an EntraApp can be deleted outside the cluster."
     - expression: >-
-        !(params.metadata.name in variables.apps) ||
+        !variables.mine ||
         (has(params.metadata.annotations) &&
         'identity.homelab0.org/retire' in params.metadata.annotations &&
         params.metadata.annotations['identity.homelab0.org/retire'] == 'true')
       message: >-
         This would delete the app in Entra, or its fields in 1Password. Set the
         annotation identity.homelab0.org/retire to "true" on the EntraApp first.
+    - expression: >-
+        !variables.mine || request.operation == 'DELETE' ||
+        request.resource.resource != 'pushsecrets' ||
+        object.spec.data.all(d,
+        d.match.remoteRef.remoteKey == params.spec.credential.item &&
+        d.match.remoteRef.property in [params.spec.credential.clientIdField,
+        params.spec.credential.clientSecretField])
+      message: "Only the two fields that the EntraApp names can be deleted in 1Password."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

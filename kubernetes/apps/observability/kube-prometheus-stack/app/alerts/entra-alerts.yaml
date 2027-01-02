@@ -101,8 +101,8 @@ spec:
             component: entra
             namespace: identity-apps
           annotations:
-            summary: "{{ $labels.customresource_kind }} {{ $labels.object }} is still in Entra"
-            description: "It should be gone since {{ $value | humanizeDuration }}. So a group may still have access (RoleAssignment), an old client secret may still work (Password), or a retired app is still there (Application). Look at the Synced condition of the object in identity-apps, and remove it in Entra by hand if it is urgent."
+            summary: "{{ $labels.customresource_kind }} {{ $labels.object }} may still be in Entra"
+            description: "Kubernetes has waited {{ $value | humanizeDuration }} for its deletion. So a group may still have access (RoleAssignment), an old client secret may still work (Password), or a retired app may still be there (Application). The Synced condition of the object in identity-apps says why. If it is urgent, look in Entra and remove it there by hand, but an app only if its file is meant to be gone."
 
         # How a new client secret gets from the cluster to 1Password.
         - alert: PushSecretNotReady
@@ -114,7 +114,7 @@ spec:
             namespace: '{{ $labels.exported_namespace }}'
           annotations:
             summary: "PushSecret {{ $labels.exported_namespace }}/{{ $labels.name }} does not reach 1Password"
-            description: "Failing for an hour. 1Password keeps the value it has. Check the 1Password Connect server and the access of its token. If this PushSecret no longer exists, restart the external-secrets pod: it keeps reporting deleted ones. If it is being deleted and its 1Password item is gone already, remove its finalizer."
+            description: "Failing for an hour. 1Password keeps the value it has. Check the 1Password Connect server and the access of its token. If this PushSecret no longer exists, restart the external-secrets pod: it keeps reporting deleted ones. If it is being deleted, its fields in 1Password may be gone in part, and it tries again by itself. Only when the whole item is gone it cannot finish: then remove its finalizer."
 
         # And from 1Password to every app, not only the ones with Entra. An app that misses
         # a renewal keeps the old client secret, which is deleted after 7 days.

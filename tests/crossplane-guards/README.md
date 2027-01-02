@@ -39,10 +39,10 @@ is a placeholder.
 | V15 | `crossplane-azuread-v15-app-status` | Only the provider writes the status of an app object |
 | V16 | `crossplane-azuread-v16-identity-namespaces` | `identity-people`, `identity-apps` and `identity-ca` can't be deleted |
 | V17 | `crossplane-azuread-v17-app-roles` | A role is for people only, and only for an `Application` in `identity-apps`, by reference |
-| V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
+| V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`, and Crossplane must have prepared it (`status.retire`); only Crossplane writes `spec.crossplane`; no annotations for the template function |
 | V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io`; one from Crossplane only holds a client ID and a client secret |
 | V20 | `crossplane-azuread-v20-groups` | A file never makes a group; it only sets the members, a description and the name, which is on `group-names` and the same as `metadata.name`; so no owners, no membership rule, no `initProvider`; names at least one member, because the provider ignores an empty list and the last one would stay in |
-| V21 | `crossplane-azuread-v21-retired-apps` | Deleting an app in Entra, or the fields it wrote to 1Password, only for an `EntraApp` with the annotation `identity.homelab0.org/retire: "true"` |
+| V21 | `crossplane-azuread-v21-retired-apps` | Deleting an app in Entra, or its own two fields in 1Password, only for an `EntraApp` with the annotation `identity.homelab0.org/retire: "true"`, also when that was taken away again |
 
 V5 to V11, V18 and V20 read `identity-system/identity-guard-params` and deny everything
 while it is missing. V21 reads the `EntraApp` objects themselves.
@@ -388,8 +388,8 @@ requests are skipped by design.
    # No resources found
    ```
 
-8. Fail-closed: `kubectl -n identity-system delete configmap
-   identity-guard-params`, then `kubectl apply --dry-run=server -f
+8. Fail-closed. Do this one last: step 9 needs the ConfigMap too. `kubectl -n
+   identity-system delete configmap identity-guard-params`, then `kubectl apply --dry-run=server -f
    admitted.yaml`. Every ProviderConfig must now be denied by V5 and every
    managed resource by V8. The same goes for the managed resources in
    `composed.yaml` applied as Crossplane. The API server only names the first
@@ -428,22 +428,39 @@ requests are skipped by design.
    kubectl delete entraapp --all -n identity-apps --dry-run=server                                 # denied by V18
    kubectl delete entraapp fixture-app -n identity-apps --dry-run=server $as_flux                  # denied by V18
    kubectl annotate entraapp fixture-app -n identity-apps identity.homelab0.org/retire=true $as_flux
+   kubectl delete entraapp fixture-app -n identity-apps --dry-run=server $as_flux                  # denied by V18: not ready
+   ready() { kubectl patch entraapp fixture-app -n identity-apps --subresource=status --type merge $as_crossplane -p "{\"status\":{\"retire\":\"$1\"}}"; }
+   ready waiting
+   kubectl delete entraapp fixture-app -n identity-apps --dry-run=server $as_flux                  # denied by V18: not ready
+   ready ready
    kubectl delete entraapp fixture-app -n identity-apps --dry-run=server $as_flux                  # allowed
 
    # Only fixture-app is marked, so only its parts may be deleted outside the cluster.
-   kubectl apply --server-side --dry-run=server $as_crossplane -f retire.yaml                      # all admitted
-   kubectl apply --server-side --dry-run=server $as_crossplane -f retire-denied.yaml               # all denied
-   # With the real owner, or the garbage collector would take them away at once.
-   uid=$(kubectl get entraapp fixture-app -n identity-apps -o jsonpath='{.metadata.uid}')
-   sed "s/99999999-9999-4999-8999-999999999999/$uid/" retire.yaml > "$work/retire.yaml"
+   uid() { kubectl get entraapp "$1" -n identity-apps -o jsonpath='{.metadata.uid}'; }
+   for f in retire retire-denied; do
+     sed -e "s/FIXTURE_APP_UID/$(uid fixture-app)/" -e "s/FIXTURE_APP_ROLES_UID/$(uid fixture-app-roles)/" "$f.yaml" > "$work/$f.yaml"
+   done
+   kubectl apply --server-side --dry-run=server $as_crossplane -f "$work/retire.yaml"              # all admitted
+   kubectl apply --server-side --dry-run=server $as_crossplane -f "$work/retire-denied.yaml"       # all denied
    kubectl apply --server-side $as_crossplane -f "$work/retire.yaml"
-   kubectl annotate entraapp fixture-app -n identity-apps identity.homelab0.org/retire- $as_flux
-   kubectl apply --server-side --dry-run=server $as_crossplane -f "$work/retire.yaml"              # all admitted: the spec is the same
    gone="$application fixture-app"; push="pushsecret retired-push"
-   try $gone $as_crossplane -p '{"spec":{"forProvider":{"displayName":"Other"}}}'                   # denied by V21: not marked any more
-   try $push $as_crossplane -p '{"spec":{"refreshInterval":"0s"}}'                                 # denied by V21
-   try $gone $as_crossplane -p '{"spec":{"managementPolicies":["Observe","Update"]}}'               # admitted
-   try $push $as_crossplane -p '{"spec":{"deletionPolicy":"None"}}'                                # admitted
+   kubectl delete $gone -n identity-apps --dry-run=server $as_crossplane                           # allowed
+   kubectl delete $push -n identity-apps --dry-run=server $as_crossplane                           # allowed
+
+   # The mark is taken away again, and the parts have not heard about it yet.
+   kubectl annotate entraapp fixture-app -n identity-apps identity.homelab0.org/retire- $as_flux
+   kubectl delete entraapp fixture-app -n identity-apps --dry-run=server $as_flux                  # denied by V18
+   kubectl delete $gone -n identity-apps --dry-run=server $as_crossplane                           # denied by V21
+   kubectl delete $gone -n identity-apps --dry-run=server $as_gc                                   # denied by V21
+   kubectl delete $push -n identity-apps --dry-run=server $as_crossplane                           # denied by V21
+   kubectl apply --server-side --dry-run=server $as_crossplane -f "$work/retire.yaml"              # all admitted: the spec is the same
    try $push -p '{"metadata":{"finalizers":["example.org/placeholder"]}}'                          # admitted: External Secrets does this
-   kubectl delete -f "$work/retire.yaml" $as_crossplane
+   try $gone $as_crossplane -p '{"spec":{"forProvider":{"displayName":"Other"}}}'                  # denied by V21
+   try $push $as_crossplane -p '{"spec":{"refreshInterval":"0s"}}'                                 # denied by V21
+
+   # Crossplane catches up. Then the parts can go without taking anything with them.
+   kubectl patch $gone -n identity-apps --type merge $as_crossplane -p '{"spec":{"managementPolicies":["Observe","Update"]}}'   # admitted
+   kubectl patch $push -n identity-apps --type merge $as_crossplane -p '{"spec":{"deletionPolicy":"None"}}'                     # admitted
+   kubectl delete $gone -n identity-apps $as_crossplane                                            # allowed
+   kubectl delete $push -n identity-apps $as_crossplane                                            # allowed
    ```
