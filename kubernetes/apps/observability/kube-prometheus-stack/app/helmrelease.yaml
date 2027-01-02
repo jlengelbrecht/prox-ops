@@ -84,6 +84,23 @@ spec:
           - apiGroups: ["volsync.backube"]
             resources: ["replicationsources"]
             verbs: ["list", "watch"]
+          # Entra sign-in (alerts/entra-alerts.yaml). None of these hold a secret:
+          # the value of a Password is in a Secret of its own.
+          - apiGroups: ["identity.homelab0.org"]
+            resources: ["entraapps"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["groups.azuread.m.upbound.io"]
+            resources: ["groups"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["app.azuread.m.upbound.io"]
+            resources: ["roleassignments"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["serviceprincipaldelegated.azuread.m.upbound.io"]
+            resources: ["permissiongrants"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["applications.azuread.m.upbound.io"]
+            resources: ["passwords"]
+            verbs: ["list", "watch"]
       customResourceState:
         enabled: true
         config:
@@ -135,6 +152,98 @@ spec:
                       gauge:
                         path: [status, lastSyncTime]
                         nilIsZero: true
+              # Apps and groups that Crossplane keeps in Entra.
+              - groupVersionKind:
+                  group: identity.homelab0.org
+                  version: v1alpha1
+                  kind: EntraApp
+                resourcePlural: entraapps
+                metricNamePrefix: kube_entra
+                labelsFromPath:
+                  entra_app: [metadata, name]
+                metrics:
+                  - name: app_created_timestamp_seconds
+                    help: Creation time of the EntraApp, there even when it has no status yet.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
+                  - name: app_condition
+                    help: Condition of the EntraApp, 1 when it is True.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, conditions]
+                        labelsFromPath:
+                          type: [type]
+                        valueFrom: [status]
+                  - name: app_secret_expires_timestamp_seconds
+                    help: When the client secret in 1Password stops working.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, credential, expiresAt]
+              - groupVersionKind:
+                  group: groups.azuread.m.upbound.io
+                  version: v1beta1
+                  kind: Group
+                resourcePlural: groups
+                metricNamePrefix: kube_entra
+                labelsFromPath:
+                  entra_group: [metadata, name]
+                metrics:
+                  - name: group_created_timestamp_seconds
+                    help: Creation time of the group, there even when it has no status yet.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
+                  - name: group_condition
+                    help: Condition of the group, 1 when it is True.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, conditions]
+                        labelsFromPath:
+                          type: [type]
+                        valueFrom: [status]
+              - groupVersionKind:
+                  group: app.azuread.m.upbound.io
+                  version: v1beta1
+                  kind: RoleAssignment
+                resourcePlural: roleassignments
+                metricNamePrefix: kube_entra
+                labelsFromPath:
+                  object: [metadata, name]
+                # Almost no object has this time, which is not an error worth a log line.
+                errorLogV: 10
+                metrics: &entra_deleting
+                  - name: deletion_timestamp_seconds
+                    help: When somebody asked to delete this, only there until Entra has done it.
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, deletionTimestamp]
+              - groupVersionKind:
+                  group: serviceprincipaldelegated.azuread.m.upbound.io
+                  version: v1beta1
+                  kind: PermissionGrant
+                resourcePlural: permissiongrants
+                metricNamePrefix: kube_entra
+                labelsFromPath:
+                  object: [metadata, name]
+                errorLogV: 10
+                metrics: *entra_deleting
+              - groupVersionKind:
+                  group: applications.azuread.m.upbound.io
+                  version: v1beta1
+                  kind: Password
+                resourcePlural: passwords
+                metricNamePrefix: kube_entra
+                labelsFromPath:
+                  object: [metadata, name]
+                errorLogV: 10
+                metrics: *entra_deleting
 
     # Prometheus configuration
     prometheus:

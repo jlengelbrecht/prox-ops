@@ -1,0 +1,152 @@
+---
+# Copy this file to a temporary directory alongside rules.yaml (the .spec
+# of entra-alerts.yaml). Run promtool test rules alerts.test.yaml there.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: healthy app, group and secrets, also through the seconds of a renewal
+    interval: 1m
+    input_series:
+      - series: 'kube_entra_app_created_timestamp_seconds{entra_app="good"}'
+        values: '0x300'
+      # Scraped twice while kube-state-metrics restarts.
+      - series: 'kube_entra_app_created_timestamp_seconds{entra_app="good",pod="second"}'
+        values: '0x300'
+      - series: 'kube_entra_app_condition{entra_app="good",type="Ready"}'
+        values: '1x100 0x5 1x200'
+      - series: 'kube_entra_app_condition{entra_app="good",type="Synced"}'
+        values: '1x300'
+      - series: 'kube_entra_app_condition{entra_app="good",type="Responsive"}'
+        values: '0x300'
+      # 60 days: the least a healthy app ever has.
+      - series: 'kube_entra_app_secret_expires_timestamp_seconds{entra_app="good"}'
+        values: '5184000x300'
+      - series: 'kube_entra_group_created_timestamp_seconds{entra_group="people"}'
+        values: '0x300'
+      - series: 'kube_entra_group_condition{entra_group="people",type="Ready"}'
+        values: '1x300'
+      - series: 'kube_entra_group_condition{entra_group="people",type="Synced"}'
+        values: '1x300'
+      # Somebody lost access: gone from Entra after 3 minutes.
+      - series: 'kube_entra_deletion_timestamp_seconds{customresource_kind="RoleAssignment",object="good.access.1"}'
+        values: '6000x3 _x297'
+      - series: 'externalsecret_status_condition{exported_namespace="a",name="s",condition="Ready",status="False"}'
+        values: '0x300'
+      - series: 'pushsecret_status_condition{exported_namespace="identity-apps",name="p",condition="Ready",status="False"}'
+        values: '0x300'
+    promql_expr_test:
+      - expr: count(ALERTS) or vector(0)
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 103m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count(ALERTS) or vector(0)
+        eval_time: 300m
+        exp_samples: [{labels: '{}', value: 0}]
+
+  - name: not ready, not synced, or no status at all
+    interval: 1m
+    input_series:
+      - series: 'kube_entra_app_created_timestamp_seconds{entra_app="not-ready"}'
+        values: '0x200'
+      - series: 'kube_entra_app_condition{entra_app="not-ready",type="Ready"}'
+        values: '0x200'
+      - series: 'kube_entra_app_condition{entra_app="not-ready",type="Synced"}'
+        values: '1x200'
+      - series: 'kube_entra_app_secret_expires_timestamp_seconds{entra_app="not-ready"}'
+        values: '6000000x200'
+      - series: 'kube_entra_app_created_timestamp_seconds{entra_app="not-synced"}'
+        values: '0x200'
+      - series: 'kube_entra_app_condition{entra_app="not-synced",type="Ready"}'
+        values: '1x200'
+      - series: 'kube_entra_app_condition{entra_app="not-synced",type="Synced"}'
+        values: '0x200'
+      - series: 'kube_entra_app_secret_expires_timestamp_seconds{entra_app="not-synced"}'
+        values: '6000000x200'
+      - series: 'kube_entra_app_created_timestamp_seconds{entra_app="silent"}'
+        values: '0x200'
+      - series: 'kube_entra_group_created_timestamp_seconds{entra_group="people"}'
+        values: '0x200'
+      - series: 'kube_entra_group_condition{entra_group="people",type="Ready"}'
+        values: '1x200'
+      - series: 'kube_entra_group_condition{entra_group="people",type="Synced"}'
+        values: '0x200'
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing",alertname!="EntraMetricsMissing"}) or vector(0)
+        eval_time: 59m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count by (alertname, entra_app, entra_group) (ALERTS{alertstate="firing",alertname!="EntraMetricsMissing"})
+        eval_time: 61m
+        exp_samples:
+          - {labels: '{alertname="EntraAppNotReady",entra_app="not-ready"}', value: 1}
+          - {labels: '{alertname="EntraAppNotReady",entra_app="not-synced"}', value: 1}
+          - {labels: '{alertname="EntraAppNotReady",entra_app="silent"}', value: 1}
+          - {labels: '{alertname="EntraAppSecretDateUnknown",entra_app="silent"}', value: 1}
+          - {labels: '{alertname="EntraGroupNotSynced",entra_group="people"}', value: 1}
+
+  - name: a secret that nobody renews
+    interval: 1m
+    input_series:
+      # 46 days at the start.
+      - series: 'kube_entra_app_secret_expires_timestamp_seconds{entra_app="old"}'
+        values: '3974400x47000'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing",entra_app="old"}) or vector(0)
+        eval_time: 23h
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count by (alertname) (ALERTS{alertstate="firing",entra_app="old"})
+        eval_time: 27h
+        exp_samples: [{labels: '{alertname="EntraAppSecretExpiresSoon"}', value: 1}]
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing",entra_app="old"})
+        eval_time: 770h
+        exp_samples:
+          - {labels: '{alertname="EntraAppSecretExpiresSoon",severity="warning"}', value: 1}
+          - {labels: '{alertname="EntraAppSecretAboutToExpire",severity="critical"}', value: 1}
+
+  - name: access that Entra does not take away
+    interval: 1m
+    input_series:
+      - series: 'kube_entra_deletion_timestamp_seconds{customresource_kind="RoleAssignment",object="app.access.1"}'
+        values: '0x60'
+    alert_rule_test:
+      - alertname: EntraRemovalStuck
+        eval_time: 30m
+        exp_alerts: []
+      - alertname: EntraRemovalStuck
+        eval_time: 40m
+        exp_alerts:
+          - exp_labels: {severity: critical, component: entra, namespace: identity-apps, customresource_kind: RoleAssignment, object: app.access.1}
+            exp_annotations:
+              summary: "RoleAssignment app.access.1 is still in Entra"
+              description: "It should be gone since 40m 0s. So a group may still have access (RoleAssignment), or an old client secret may still work (Password). Look at the Synced condition of the object in identity-apps, and remove it in Entra by hand if it is urgent."
+
+  - name: secrets on their way through 1Password
+    interval: 1m
+    input_series:
+      - series: 'externalsecret_status_condition{exported_namespace="a",name="s",condition="Ready",status="False"}'
+        values: '1x200'
+      - series: 'externalsecret_status_condition{exported_namespace="a",name="ok",condition="Ready",status="True"}'
+        values: '1x200'
+      - series: 'pushsecret_status_condition{exported_namespace="identity-apps",name="p",condition="Ready",status="False"}'
+        values: '1x200'
+    promql_expr_test:
+      - expr: count by (alertname, namespace, name) (ALERTS{alertstate="firing",component="external-secrets"})
+        eval_time: 61m
+        exp_samples: [{labels: '{alertname="PushSecretNotReady",namespace="identity-apps",name="p"}', value: 1}]
+      - expr: count by (alertname, namespace, name) (ALERTS{alertstate="firing",component="external-secrets"})
+        eval_time: 121m
+        exp_samples:
+          - {labels: '{alertname="PushSecretNotReady",namespace="identity-apps",name="p"}', value: 1}
+          - {labels: '{alertname="ExternalSecretNotReady",namespace="a",name="s"}', value: 1}
+
+  - name: no metrics at all
+    interval: 1m
+    input_series: []
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="EntraMetricsMissing",alertstate="firing"}) or vector(0)
+        eval_time: 29m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count(ALERTS{alertname="EntraMetricsMissing",alertstate="firing"}) > bool 0
+        eval_time: 31m
+        exp_samples: [{labels: '{}', value: 1}]
