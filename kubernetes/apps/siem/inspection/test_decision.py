@@ -23,6 +23,7 @@ import correlation
 import decision
 import inspect_job
 import reinspect
+import revalidate
 import shadow
 import whole
 
@@ -267,6 +268,125 @@ class Contract(unittest.TestCase):
         self.enterContext(
             patch.dict(shadow.OWNERS, dict.fromkeys(shadow.OWNERS, os.getuid()))
         )
+
+    def watch_inputs(self):
+        self.observer()
+        headers = {}
+        paths = {}
+        for _ in range(2):
+            self.run_job()
+            key = json.loads(self.header)["attempt"]
+            headers[key] = self.header.encode()
+            paths[key] = f"{self.seq:032x}"
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 2)
+        return {
+            "feed": self.channel.read_bytes(),
+            "headers": headers,
+            "snapshot": lambda key: whole.snapshot(self.root, [paths[key]])[0],
+            "exchange": self.exchange,
+            "finished": lambda: True,
+        }
+
+    def exchange(self, old, new):
+        self.assertEqual(self.channel.read_bytes(), old)
+        if old != new:
+            self.channel.write_bytes(new)
+        return self.channel.read_bytes() == new
+
+    def test_monitor_selectively_retires_identical_sibling_on_final_read(self):
+        args = self.watch_inputs()
+        self.assertEqual(revalidate.watch(**args), args["feed"])
+        with patch("time.sleep") as wait:
+            wait.side_effect = lambda _: (
+                self.root / f"{1:032x}" / "first.mp4"
+            ).write_bytes(b"x" + VIDEO[1:])
+            args["finished"] = lambda: wait.called
+            result = json.loads(revalidate.watch(**args))
+        self.assertEqual(result["at"], self.now)
+        for group in ("requests", "grabs", "completions"):
+            self.assertEqual(result[group], self.feed[group][1:])
+        self.assertEqual(shadow.snapshot()["reasons"], {"unverified-request": 1})
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+
+    def test_monitor_withdraws_deleted_added_and_unreadable_sources(self):
+        args = self.watch_inputs()
+        (self.root / f"{1:032x}" / "first.mp4").unlink()
+        (self.root / f"{2:032x}" / "new.mp4").write_bytes(VIDEO)
+        result = revalidate.watch(**args)
+        self.assertEqual(correlation.correlate(result), {})
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 2)
+        self.publish()
+        bad, good = args["headers"]
+        original = args["snapshot"]
+
+        def timeout(key):
+            if key == bad:
+                raise TimeoutError
+            return original(key)
+
+        (self.root / f"{2:032x}" / "new.mp4").unlink()
+        args["snapshot"] = timeout
+        self.assertEqual(list(correlation.correlate(revalidate.watch(**args))), [good])
+
+    def test_monitor_stops_on_ambiguous_or_expired_authority(self):
+        args = self.watch_inputs()
+        for updates in (
+            {"headers": {}},
+            {"headers": dict(zip(args["headers"], reversed(args["headers"].values())))},
+            {"feed": encode(self.feed | {"requests": []})},
+            {"exchange": lambda old, new: False},
+        ):
+            with self.assertRaises(ValueError):
+                revalidate.watch(**(args | updates))
+        self.assertEqual(self.channel.read_bytes(), args["feed"])
+
+        def expire(key):
+            self.clock.return_value = self.now + correlation.MAX_AGE
+            return []
+
+        with patch.object(self, "exchange") as exchange, self.assertRaises(ValueError):
+            revalidate.watch(**(args | {"snapshot": expire, "exchange": exchange}))
+        exchange.assert_not_called()
+
+    def test_monitor_withdraws_successor_during_scan_without_reviving_parent(self):
+        args = self.reinspection()
+        feed = reinspect.reserve(self.db, **args)
+        self.channel.write_bytes(feed)
+        control = args["control"].attempt
+        (successor,) = set(correlation.correlate(feed)) - {control}
+        whole.commit(self.root / "q" / successor, args["envelope"])
+        intake.process(self.db, "q", successor, 8)
+        shadow.snapshot()
+        headers = {control: self.header.encode()}
+        self.collect(successor)
+        headers[successor] = self.header.encode()
+        calls = []
+
+        def observe(key):
+            calls.append(key)
+            if key == successor:
+                return whole.snapshot(self.root, [args["generation"]])[0]
+            return whole.snapshot(
+                self.root, ["NZB", "Complete", "sonarr", f"{2:032x}"]
+            )[0]
+
+        (self.root / args["generation"] / "second.mp4").unlink()
+        with patch("time.sleep") as wait:
+            result = revalidate.watch(
+                feed,
+                headers,
+                snapshot=observe,
+                exchange=self.exchange,
+                finished=lambda: wait.called,
+            )
+        self.assertEqual(calls.count(successor), 1)
+        self.assertEqual(calls.count(control), 2)
+        self.assertEqual(list(correlation.correlate(result)), [control])
+        self.assertEqual(shadow.snapshot()["reasons"], {"unverified-request": 2})
+        self.channel.write_bytes(feed)
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        self.assertTrue((args["journal"] / args["held"].attempt).exists())
 
     def test_untrusted_or_ambiguous_feed_never_qualifies(self):
         self.observer()

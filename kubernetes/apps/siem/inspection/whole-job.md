@@ -69,6 +69,16 @@ Before staging the control or spending approval, check free storage and the [pil
 
 The previous pin retires when the new feed replaces it. The observer then counts that retained drop as `unverified-request`. Its original AV and combined evidence still record `retry-exhausted`. Each new member needs independent, fresh results. Even a full candidate grants no release. For rollback stop submissions, withdraw the replacement, verify idle state and retain history. Never reactivate the original pin. See the [pilot cleanup instructions](../intake/README.md#correlation-and-history).
 
+### Automatic source revalidation in shadow mode
+
+The serialized synthetic controller runs `revalidate.watch` for each installed batch, including a replacement. Keep the pre-submission checks above. Pass the exact canonical JOB2 header bytes from verified staging for every active attempt. Bind each attempt to its independently verified original client directory, including when the new generation uses the same source. Never derive a filesystem path from request text.
+
+- Supply a bounded `snapshot(attempt)` that rereads the entire dedicated source directory with `whole.snapshot(root, parts)[0]` on the read-only source worker. Report uncertain reads as an exception. The controller compares every member path key, size, kind and digest. A changed, missing or unreadable source withdraws that attempt's complete request, grab and completion. Identical content elsewhere retains its own authorization and original expiry.
+- Supply a bounded scanner progress check as `finished()`. The controller checks sources after every poll, including the final acknowledgement, waiting one second between sweeps. It stops when all requests are withdrawn or inspection finishes. Continue monitoring if retaining authority after that point. This loop runs only while the controller is active. Polling can miss transient changes and cannot make a NAS read atomic with a feed update.
+- Use a single exclusive feed writer. Its `exchange(old, new)` must compare installed bytes even on no change, atomically replace only matching state and verify readback. Preserve the original timestamp. A fresh empty feed explicitly retires all remaining pins. Confirm retirement in observer history before cleanup. Missing or expired feeds cannot establish permanent withdrawal. Stop on any controller error or timeout, reconcile actual state and never replay an old feed or spent reservation.
+
+The observer can briefly report an earlier decision until it reads the update. Worker results still describe the staged bytes. This controller grants no release, changes no downloader state and gives the scanners no source mounts.
+
 ## Large-file and recursive coverage
 
 For an offline coverage audit use the same `bind` and `evaluate` calls with an explicit `"profile": "expanded"` in the header. The resulting binding is incompatible with JOB2 submissions. It accepts up to 64 observations in a 32 KiB header, including large objects represented by their metadata. The evaluator reads no files or worker ledger in this mode. It always records `observation-only`. Its only possible outcomes are hold and quarantine.
