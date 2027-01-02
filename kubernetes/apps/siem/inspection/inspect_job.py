@@ -162,9 +162,10 @@ def is_retry_hold(row):
 def assess(job, data, receipt):
     now = int(time.time())
     require(receipt["job"] == job.name and receipt["bytes"] == len(data))
-    require(type(receipt["at"]) is int and 0 <= now - receipt["at"] < TTL)
+    require(type(receipt["at"]) is int and 0 <= receipt["at"] <= now)
     if is_retry_hold(receipt):
         return {"result": "hold", "reason": RETRY_EXHAUSTED}
+    require(now - receipt["at"] < TTL)
     fresh(receipt["database"])
     require(receipt["av"] in ("ok", "detected", "incomplete"))
     require(receipt["freshness"] == "verified"
@@ -213,11 +214,14 @@ def reserve_scan(job, report):
 
     now = time.time()
     previous = 0.0
+    oldest = now
     for number, delay in enumerate((0, *RETRY_DELAYS), start=1):
         marker = root / f"{job.name}.{number}"
         try:
             info = marker.lstat()
         except FileNotFoundError:
+            # Expiry forbids a new upload, but cannot erase a spent budget.
+            require(now - oldest < TTL)
             if number > 1 and now < previous + delay:
                 return None
             # One writer per volume. Exclusive names survive restarts and
@@ -234,9 +238,10 @@ def reserve_scan(job, report):
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
         require(info.st_nlink == 1 and info.st_size == 0)
         previous = info.st_mtime
+        require(0 <= previous <= now + 5)
+        oldest = min(oldest, previous)
         if number == 1:
             report["at"] = int(previous)
-        require(-5 <= now - previous < TTL)
     # A previous writer spent the final slot but died before publication.
     # Recheck the member bytes in process() before recording exhaustion.
     return RETRY_EXHAUSTED
