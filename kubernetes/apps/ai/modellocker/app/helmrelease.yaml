@@ -37,9 +37,10 @@ spec:
               MODELLOCKER_DOWNLOADS: open
               # Also makes the session cookie HTTPS-only.
               MODELLOCKER_PUBLIC_URL: https://models.homelab0.org
-              # Pods only. The default also trusts other private ranges, and a trusted
-              # address can claim any client address and so dodge the sign-in limit.
-              MODELLOCKER_TRUSTED_PROXIES: 10.42.0.0/16
+              # Believe no forwarded client address. A trusted peer can claim any address and
+              # so dodge the sign-in limit, and download jobs connect directly. Everyone
+              # behind the gateway shares one limit instead.
+              MODELLOCKER_TRUSTED_PROXIES: 127.0.0.1
               # The share allows 10 TB. Downloads stop before the archive passes this.
               MODELLOCKER_CAP_GB: "9000"
               # Look for new versions of archived models every day and fetch them. A
