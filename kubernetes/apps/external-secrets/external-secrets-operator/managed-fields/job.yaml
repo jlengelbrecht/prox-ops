@@ -1,0 +1,59 @@
+---
+# Looks once which objects still name v1beta1 in metadata.managedFields, and writes it in its
+# log. It changes nothing. A change to this Job needs another name.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: external-secrets-managed-fields-look
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: external-secrets-managed-fields
+    spec:
+      serviceAccountName: external-secrets-managed-fields
+      restartPolicy: Never
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: look
+          image: ghcr.io/controlplaneio-fluxcd/flux-operator-cli:v0.62.1@sha256:a99df9f7c6e17a25ace20518d5e037175670a9654ed71f8c6c76fb3af9f39915
+          command: [sh, -euc]
+          args:
+            - |
+              for kind in ExternalSecret ClusterExternalSecret SecretStore ClusterSecretStore; do
+                echo "== $kind"
+                names=$(kubectl get "$kind.v1.external-secrets.io" -A -o name)
+                if [ -z "$names" ]; then echo "there are none"; continue; fi
+                flux-operator migrate resources --kind="$kind" --api-version=external-secrets.io/v1 -A --dry-run --timeout=5m
+                entries=$(kubectl get "$kind.v1.external-secrets.io" -A -o go-template='{{range .items}}{{range .metadata.managedFields}}{{.apiVersion}} {{.operation}} {{.manager}} {{.subresource}}{{"\n"}}{{end}}{{end}}')
+                echo "how many objects have which entries:"
+                echo "$entries" | sort | uniq -c
+              done
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
