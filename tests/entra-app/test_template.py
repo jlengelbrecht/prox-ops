@@ -59,6 +59,16 @@ LIFETIME = 90 * DAY
 SLOW_APP = HOUR + 5 * MINUTE
 
 
+# Sets of managementPolicies that the provider accepts without LateInitialize. With any
+# other set it does nothing at all (crossplane-runtime, defaultSupportedManagementPolicies).
+SUPPORTED = [
+    {"Observe"}, {"Observe", "Create"}, {"Observe", "Update"}, {"Observe", "Delete"},
+    {"Observe", "Create", "Update"}, {"Observe", "Create", "Delete"},
+    {"Observe", "Create", "Update", "Delete"},
+]
+RETIRE = {"annotations": {"identity.homelab0.org/retire": "true"}}
+
+
 def next_period(t, name="demo", period=30 * DAY):
     offset = zlib.adler32(name.encode()) % period
     return ((t + offset) // period + 1) * period - offset
@@ -144,6 +154,8 @@ class World:
             if obj["kind"] == "Password" and "Delete" in obj["spec"]["managementPolicies"]:
                 self.entra.pop(obj.get("status", {}).get("atProvider", {}).get("keyId"), None)
         for name, new in desired.items():
+            if "managementPolicies" in new.get("spec", {}):
+                assert set(new["spec"]["managementPolicies"]) in SUPPORTED, name
             old, details = self.observed.get(name, ({"metadata": {"generation": 0}}, {}))
             generation = old["metadata"]["generation"] + (old.get("spec") != new.get("spec"))
             new["metadata"]["generation"] = generation
@@ -366,6 +378,49 @@ class TemplateTest(unittest.TestCase):
         for obj, _ in w.observed.values():
             deletes = "Delete" in obj["spec"].get("managementPolicies", []) if "spec" in obj else False
             self.assertEqual(deletes, obj["kind"] in ("Password", "RoleAssignment"), obj["kind"])
+
+    def test_retired_app(self):
+        """Only the app itself and its fields in 1Password join what may be deleted."""
+        w = self.world(app(roles=[{"value": "A", "displayName": "A", "description": "A"}],
+                           access=[{"name": "a", "groupId": GROUP, "role": "A"}]))
+        w.run(HOUR)
+        self.assertAllReady(w)
+        specs = lambda: json.loads(json.dumps({n: o.get("spec") for n, (o, _) in w.observed.items()}))
+        before, item, entra = specs(), w.item, dict(w.entra)
+        (push,) = w.kinds("PushSecret")
+        for value in ("false", "True", ""):  # only "true" counts, like in V18 and V21
+            w.composite["metadata"]["annotations"] = {"identity.homelab0.org/retire": value}
+            w.step()
+            self.assertEqual(specs(), before)
+        w.composite["metadata"] |= RETIRE
+        w.run(HOUR)
+        after = specs()
+        self.assertEqual(after["application"].pop("managementPolicies"), ["Observe", "Delete"])
+        self.assertEqual(after[push].pop("deletionPolicy"), "Delete")
+        expected = json.loads(json.dumps(before))
+        del expected["application"]["managementPolicies"], expected[push]["deletionPolicy"]
+        self.assertEqual(after, expected)
+        # People can still sign in until the EntraApp is deleted, and a secret is renewed.
+        self.assertEqual((w.item, w.entra), (item, entra))
+        self.assertAllReady(w)
+        w.run(31 * DAY)
+        self.assertNotEqual(w.item, item)
+        self.assertAllReady(w)
+        # Changed your mind? Then it is an app like any other again.
+        del w.composite["metadata"]["annotations"]
+        w.run(HOUR)
+        self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Update"])
+        self.assertEqual(w.push()["spec"]["deletionPolicy"], "None")
+        self.assertAllReady(w)
+
+    def test_retired_app_that_was_never_made(self):
+        w = self.world()
+        w.entra_up = False
+        w.step()
+        w.composite["metadata"] |= RETIRE
+        w.step()
+        self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Delete"])
+        self.assertFalse(w.kinds("PushSecret"))
 
     def test_app_is_made_only_once(self):
         w = self.world()

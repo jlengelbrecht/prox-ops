@@ -15,9 +15,9 @@
 # ../../guards refuse the same things again on the objects behind it.
 #
 # To retire an app, set the annotation identity.homelab0.org/retire: "true" in one
-# change and remove the file in a second one (V18). Access and client secrets are
-# then deleted in Entra. The app itself stays there, closed to everyone, until
-# someone deletes it by hand.
+# change and remove the file in a second one (V18). Access, client secrets and the
+# app itself are then deleted in Entra, and the client ID and client secret in
+# 1Password. Entra can bring the app back for 30 days.
 #
 # Prune is disabled: deleting this definition deletes every EntraApp.
 apiVersion: apiextensions.crossplane.io/v2

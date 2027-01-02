@@ -16,7 +16,7 @@ spec:
   dependsOn:
     - name: crossplane
       namespace: flux-system
-    # V18 must exist before the EntraApp kind is served.
+    # V18 and V21 must exist before the EntraApp kind is served.
     - name: crossplane-guards
       namespace: flux-system
     - name: provider-azuread

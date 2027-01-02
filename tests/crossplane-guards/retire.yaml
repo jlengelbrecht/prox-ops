@@ -1,0 +1,48 @@
+# Parts of the EntraApp fixture-app, which is marked to be retired. They must be
+# ADMITTED when Crossplane applies them (README.md, step 9). Placeholder values only.
+---
+apiVersion: applications.azuread.m.upbound.io/v1beta1
+kind: Application
+metadata:
+  name: fixture-app
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: fixture-app
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  managementPolicies: ["Observe", "Delete"]
+  providerConfigRef:
+    kind: ProviderConfig
+    name: apps
+  forProvider:
+    displayName: Fixture app
+    owners: ["placeholder-owner-principal"]
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: retired-push
+  namespace: identity-apps
+  ownerReferences:
+    - apiVersion: identity.homelab0.org/v1alpha1
+      kind: EntraApp
+      name: fixture-app
+      uid: 99999999-9999-4999-8999-999999999999
+      controller: true
+spec:
+  deletionPolicy: Delete
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: onepassword-app-credentials
+  selector:
+    secret:
+      name: placeholder-sign-in
+  data:
+    - match:
+        secretKey: clientSecret
+        remoteRef:
+          remoteKey: Fixture App
+          property: clientSecret

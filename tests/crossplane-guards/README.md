@@ -15,13 +15,15 @@ is a placeholder.
 | `composed-denied.yaml` | Every object denied when Crossplane applies it, by the policy in its `Expect:` comment (step 5) |
 | `entra-apps.yaml` | Every object admitted when Flux applies it (step 9) |
 | `entra-apps-denied.yaml` | Every object denied when Flux applies it, by V18 or by the definition's own schema (step 9) |
+| `retire.yaml` | Every object admitted when Crossplane applies it, once `fixture-app` is marked (step 9) |
+| `retire-denied.yaml` | Every object denied when Crossplane applies it, by V21 (step 9) |
 
 ## Policies
 
 | ID | Policy | Rule |
 |---|---|---|
 | V1 | `crossplane-azuread-v1-no-cluster-providerconfig` | No `ClusterProviderConfig`, no legacy `azuread.upbound.io` `ProviderConfig` |
-| V2 | `crossplane-azuread-v2-managed-resources` | Namespaced `ProviderConfig` ref; no `*` or `LateInitialize` (absent field counts as `*`); no `Delete`, except on a `RoleAssignment` or `Password` that Crossplane composes; no connection secret, except on a `Password`; Observe-only needs an external name |
+| V2 | `crossplane-azuread-v2-managed-resources` | Namespaced `ProviderConfig` ref; no `*` or `LateInitialize` (absent field counts as `*`); no `Delete`, except on an `Application` (see V21), `RoleAssignment` or `Password` that Crossplane composes; no connection secret, except on a `Password`; Observe-only needs an external name |
 | V3 | `crossplane-azuread-v3-namespaces` | Invitations and groups in `identity-people`, applications, app roles, principals, passwords, role assignments and permission grants in `identity-apps`, access policies in `identity-ca` |
 | V4 | `crossplane-azuread-v4-invitations` | Guest only; no `message.additionalRecipients`; `forProvider`/`initProvider` immutable |
 | V5 | `crossplane-azuread-v5-providerconfig` | Identity namespaces only; `source: OIDCTokenFile` naming this namespace's own assertion file; `tenantID`/`clientID` matching `identity-guard-params`; no spec field outside an allowlist (so no `msiEndpoint`, `environment`, `secretRef`, `env`, `fs`); metadata-only updates are not re-checked |
@@ -32,7 +34,7 @@ is a placeholder.
 | V10 | `crossplane-azuread-v10-role-assignments` | Only a group on `access-groups`, only to a `Principal` in `identity-apps`, by reference |
 | V11 | `crossplane-azuread-v11-permission-grants` | Only `openid`, `profile` and `email`, only on Microsoft Graph (`graph-principal-id`), only for a `Principal` in `identity-apps`, by reference |
 | V12 | `crossplane-azuread-v12-passwords` | An end date, 90 days after creation at most, that never changes; only for an `Application` in `identity-apps`, by reference; names the Secret for its value |
-| V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret, through one named store, to the 1Password item that has the name of its `EntraApp`; never deletes a field; no spec field outside an allowlist |
+| V13 | `crossplane-azuread-v13-push-secrets` | A `PushSecret` in `identity-apps` only writes fields whose name ends in client ID or client secret, from one named Secret, through one named store, to the 1Password item that has the name of its `EntraApp`; only Crossplane may ask for the fields to be deleted (see V21); no spec field outside an allowlist |
 | V14 | `crossplane-azuread-v14-composed-deletes` | An app object with a controller owner or the label `crossplane.io/composite` is only deleted by Crossplane, the garbage collector or the namespace controller |
 | V15 | `crossplane-azuread-v15-app-status` | Only the provider writes the status of an app object |
 | V16 | `crossplane-azuread-v16-identity-namespaces` | `identity-people`, `identity-apps` and `identity-ca` can't be deleted |
@@ -40,9 +42,10 @@ is a placeholder.
 | V18 | `crossplane-azuread-v18-entra-apps` | An `EntraApp` lives in `identity-apps` under a plain short name, the same as its 1Password item; a new one only if its name is on `app-names`; can't be paused; deleting one needs the annotation `identity.homelab0.org/retire: "true"`; only Crossplane writes `spec.crossplane`; no annotations for the template function |
 | V19 | `crossplane-azuread-v19-composed-kinds` | In `identity-apps`, Crossplane only writes the kinds an `EntraApp` has, so no `ConfigMap`, `Service` or `ServiceAccount`; a Secret that Crossplane or the provider writes there only has labels and annotations of `crossplane.io`; one from Crossplane only holds a client ID and a client secret |
 | V20 | `crossplane-azuread-v20-groups` | A file never makes a group; it only sets the members, a description and the name, which is on `group-names` and the same as `metadata.name`; so no owners, no membership rule, no `initProvider`; names at least one member, because the provider ignores an empty list and the last one would stay in |
+| V21 | `crossplane-azuread-v21-retired-apps` | Deleting an app in Entra, or the fields it wrote to 1Password, only for an `EntraApp` with the annotation `identity.homelab0.org/retire: "true"` |
 
 V5 to V11, V18 and V20 read `identity-system/identity-guard-params` and deny everything
-while it is missing.
+while it is missing. V21 reads the `EntraApp` objects themselves.
 
 ## Fixture to policy map
 
@@ -60,6 +63,7 @@ while it is missing.
 | `v5-environment` | denied | V5 |
 | `v2-delete-policy` | denied | V2 |
 | `plain-assignment-01` | denied | V2 |
+| `v2-app-delete` | denied | V2 |
 | `v2-late-initialize` | denied | V2 |
 | `v2-defaulted-policies` | denied | V2 |
 | `v2-cluster-providerconfig-ref` | denied | V2 |
@@ -76,6 +80,7 @@ while it is missing.
 | `guest-03` | denied | V4 |
 | `v6-password` | denied | V6 |
 | `v7-write-without-label` | denied | V7 |
+| `v13-delete` | denied | V13 |
 | `v20-create` | denied | V20 |
 | `v20-owner` | denied | V20 |
 | `v20-dynamic` | denied | V20 |
@@ -94,6 +99,7 @@ while it is missing.
 | `grp-observe-01` (deleting, annotation patch) | deleting | V8 |
 | `grp-admin-observe-01` (deleting, made writable) | deleting | V8 |
 
+Everything in `retire-denied.yaml` must be denied by V21.
 The names in `composed-denied.yaml` and `entra-apps-denied.yaml` start with the
 policy that must deny them; `xrd-` stands for the schema in
 `kubernetes/apps/crossplane-system/entra-app/app/xrd.yaml`.
@@ -108,9 +114,10 @@ requests are skipped by design.
 
 1. Install Crossplane and the provider from `kubernetes/apps/crossplane-system`
    (rendered with `kustomize build` and the HelmRelease values), and wait until
-   the nine managed resource CRDs are served. The CRDs alone will do for every
-   step except 6 and 9: 6 says nothing without a running provider, and in 9
-   Crossplane itself makes the `EntraApp` CRD. Install the External Secrets CRDs
+   the nine managed resource CRDs are served. For the provider the CRDs alone will
+   do for every step except 6, which says nothing without a running one. Crossplane
+   itself makes the `EntraApp` CRD; while that kind does not exist, V21 denies every
+   `Application` and `PushSecret` in `identity-apps`. Install the External Secrets CRDs
    as well. Apply the policies by themselves, because the
    kustomization in `crossplane-system` only holds a namespace and Flux objects.
    Then create the namespaces and the params ConfigMap. The namespaces matter:
@@ -157,6 +164,11 @@ requests are skipped by design.
      graph-principal-id: placeholder-graph-principal
      owner-principal-id: placeholder-owner-principal
    EOF
+   apps=../../kubernetes/apps
+   kubectl apply -f $apps/identity-system/tenants/app/rbac.yaml
+   kubectl apply -f $apps/crossplane-system/entra-app/app/rbac.yaml \
+     -f $apps/crossplane-system/entra-app/app/xrd.yaml -f $apps/crossplane-system/entra-app/app/composition.yaml
+   kubectl wait --for=condition=Established xrd/entraapps.identity.homelab0.org --timeout=60s
    ```
 
    A client secret needs an end date within 90 days, so fill it in once, in
@@ -386,16 +398,11 @@ requests are skipped by design.
    no settings.
 
 9. `EntraApp`. Flux applies these with its own rights, so no `system:masters` here.
-   Install the definition with its template, without the function: nothing is
-   composed then, and that is enough here. `tests/entra-app/` tests the template.
+   The function is not installed, so nothing is composed, and that is enough here.
+   `tests/entra-app/` tests the template.
 
    ```bash
-   apps=../../kubernetes/apps
    as_flux="--as=system:serviceaccount:identity-system:flux-identity-apps"
-   kubectl apply -f $apps/identity-system/tenants/app/rbac.yaml
-   kubectl apply -f $apps/crossplane-system/entra-app/app/rbac.yaml \
-     -f $apps/crossplane-system/entra-app/app/xrd.yaml -f $apps/crossplane-system/entra-app/app/composition.yaml
-   kubectl wait --for=condition=Established xrd/entraapps.identity.homelab0.org --timeout=60s
 
    kubectl apply --server-side --dry-run=server $as_flux -f entra-apps.yaml         # all admitted
    kubectl apply --server-side --dry-run=server -f entra-apps-denied.yaml           # all denied, as cluster admin too
@@ -422,4 +429,21 @@ requests are skipped by design.
    kubectl delete entraapp fixture-app -n identity-apps --dry-run=server $as_flux                  # denied by V18
    kubectl annotate entraapp fixture-app -n identity-apps identity.homelab0.org/retire=true $as_flux
    kubectl delete entraapp fixture-app -n identity-apps --dry-run=server $as_flux                  # allowed
+
+   # Only fixture-app is marked, so only its parts may be deleted outside the cluster.
+   kubectl apply --server-side --dry-run=server $as_crossplane -f retire.yaml                      # all admitted
+   kubectl apply --server-side --dry-run=server $as_crossplane -f retire-denied.yaml               # all denied
+   # With the real owner, or the garbage collector would take them away at once.
+   uid=$(kubectl get entraapp fixture-app -n identity-apps -o jsonpath='{.metadata.uid}')
+   sed "s/99999999-9999-4999-8999-999999999999/$uid/" retire.yaml > "$work/retire.yaml"
+   kubectl apply --server-side $as_crossplane -f "$work/retire.yaml"
+   kubectl annotate entraapp fixture-app -n identity-apps identity.homelab0.org/retire- $as_flux
+   kubectl apply --server-side --dry-run=server $as_crossplane -f "$work/retire.yaml"              # all admitted: the spec is the same
+   gone="$application fixture-app"; push="pushsecret retired-push"
+   try $gone $as_crossplane -p '{"spec":{"forProvider":{"displayName":"Other"}}}'                   # denied by V21: not marked any more
+   try $push $as_crossplane -p '{"spec":{"refreshInterval":"0s"}}'                                 # denied by V21
+   try $gone $as_crossplane -p '{"spec":{"managementPolicies":["Observe","Update"]}}'               # admitted
+   try $push $as_crossplane -p '{"spec":{"deletionPolicy":"None"}}'                                # admitted
+   try $push -p '{"metadata":{"finalizers":["example.org/placeholder"]}}'                          # admitted: External Secrets does this
+   kubectl delete -f "$work/retire.yaml" $as_crossplane
    ```

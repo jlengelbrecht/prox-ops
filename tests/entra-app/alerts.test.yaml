@@ -128,7 +128,7 @@ tests:
           - exp_labels: {severity: critical, component: entra, namespace: identity-apps, customresource_kind: RoleAssignment, object: app.access.1}
             exp_annotations:
               summary: "RoleAssignment app.access.1 is still in Entra"
-              description: "It should be gone since 40m 0s. So a group may still have access (RoleAssignment), or an old client secret may still work (Password). Look at the Synced condition of the object in identity-apps, and remove it in Entra by hand if it is urgent."
+              description: "It should be gone since 40m 0s. So a group may still have access (RoleAssignment), an old client secret may still work (Password), or a retired app is still there (Application). Look at the Synced condition of the object in identity-apps, and remove it in Entra by hand if it is urgent."
 
   - name: secrets on their way through 1Password
     interval: 1m

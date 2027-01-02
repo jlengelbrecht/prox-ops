@@ -89,6 +89,16 @@
 # second one does not come back with the first). The rest follows by itself: access,
 # approval and, if needed, a new client secret. Tested on 2026-12-31.
 #
+# Retiring an app: with the annotation identity.homelab0.org/retire: "true", deleting the
+# EntraApp also deletes the app registration in Entra and the two fields in 1Password. The
+# enterprise app, the roles and the approval go with the registration. Entra keeps both
+# apps for 30 days, see above. Until the EntraApp is deleted nothing changes for the people
+# who use it, and without the annotation everything is as it was. V21 refuses a deletion for
+# an app that is not marked.
+# External Secrets deletes the whole 1Password item when nothing else is in it. If somebody
+# was faster, it cannot find the item and the PushSecret stays in deletion: then remove its
+# finalizer.
+#
 # Slow now and then: when many things change at once, Crossplane can write an old status
 # back over the new one until it throttles the app (Responsive=False,
 # https://github.com/crossplane/crossplane/issues/7062). The ttl below gets the app going
@@ -144,6 +154,7 @@ spec:
             {{- $name := $app.metadata.name }}
             {{- $spec := $app.spec }}
             {{- $observed := dig "resources" dict .observed }}
+            {{- $retire := eq (dig "metadata" "annotations" "identity.homelab0.org/retire" "" $app) "true" }}
 
             {{- /* Settings of this tenant, filled from 1Password. */}}
             {{- $settings := dict }}
@@ -437,7 +448,9 @@ spec:
               annotations:
                 {{- include "annotations" (dict "name" "application" "observed" $observed) | nindent 4 }}
             spec:
-              managementPolicies: {{ include "once" (dict "name" "application" "observed" $observed) }}
+              {{- /* On its way out it is not made or changed any more. The provider knows no
+                     set with Update and Delete but without Create. */}}
+              managementPolicies: {{ if $retire }}["Observe", "Delete"]{{ else }}{{ include "once" (dict "name" "application" "observed" $observed) }}{{ end }}
               providerConfigRef:
                 kind: ProviderConfig
                 name: apps
@@ -628,7 +641,7 @@ spec:
             spec:
               refreshInterval: 0s
               updatePolicy: Replace
-              deletionPolicy: None
+              deletionPolicy: {{ ternary "Delete" "None" $retire }}
               secretStoreRefs:
                 - kind: ClusterSecretStore
                   name: onepassword-app-credentials
