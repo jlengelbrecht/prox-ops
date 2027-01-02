@@ -113,6 +113,7 @@ class World:
         self.observed = {}  # name in the composition -> (object, connection details)
         self.entra = {}  # key ID -> client secret
         self.item = None  # what 1Password holds
+        self.client_id = None  # the same, in the other field
         self.seen = []  # (when it was replaced, key ID) of earlier values
         self.entra_up = self.onepassword_up = self.value_arrives = True
         self.external_secrets_up = self.provider_up = True
@@ -225,9 +226,20 @@ class World:
     def application(self):
         return self.observed["application"][0]
 
-    def push(self):
-        (push,) = self.kinds("PushSecret").values()
+    def push(self, key="clientSecret"):
+        """The PushSecret for one of the two fields."""
+        (push,) = (o for o in self.kinds("PushSecret").values() if o["spec"]["data"][0]["match"]["secretKey"] == key)
         return push
+
+    def copies(self):
+        """The Secrets with a client secret."""
+        return {n: o for n, o in self.kinds("Secret").items() if "clientSecret" in o["data"]}
+
+    def lose(self, *kinds):
+        """What goes with the client secret is lost. The client ID has its own objects."""
+        for kind in kinds:
+            lost = {"PushSecret": lambda: {n for n in self.kinds("PushSecret") if not n.endswith("-id")}, "Secret": self.copies}
+            self.observed.pop(next(iter(lost[kind]())))
 
     def external_secrets(self):
         if self.external_secrets_up:
@@ -248,10 +260,16 @@ class World:
         if not (self.onepassword_up and secrets):
             status["conditions"] = [condition("False")]
             return
-        value = base64.b64decode(secrets[0]["data"]["clientSecret"]).decode().removeprefix("value of ")
-        if self.item and self.item != value:
-            self.seen.append((self.now, self.item))
-        self.item = value
+        # One field each: with two of them a deletion never ends (see composition.yaml).
+        (entry,) = push["spec"]["data"]
+        value = base64.b64decode(secrets[0]["data"][entry["match"]["secretKey"]]).decode()
+        if entry["match"]["secretKey"] == "clientId":
+            self.client_id = value
+        else:
+            value = value.removeprefix("value of ")
+            if self.item and self.item != value:
+                self.seen.append((self.now, self.item))
+            self.item = value
         push["status"] = {
             "syncedResourceVersion": version,
             "refreshTime": stamp(self.now),
@@ -365,12 +383,13 @@ class TemplateTest(unittest.TestCase):
         )
         self.assertEqual(app_["web"]["homepageUrl"], w.composite["spec"]["homepage"])
         self.assertIs(w.observed["principal"][0]["spec"]["forProvider"]["appRoleAssignmentRequired"], True)
-        push = w.push()["spec"]
-        self.assertEqual(push["refreshInterval"], "0s")  # a push writes the whole item
-        self.assertEqual((push["updatePolicy"], push["deletionPolicy"]), ("Replace", "None"))
-        self.assertEqual(
-            push["secretStoreRefs"], [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}]
-        )
+        for key in ("clientId", "clientSecret"):
+            push = w.push(key)["spec"]
+            self.assertEqual(push["refreshInterval"], "0s")  # a push writes the whole item
+            self.assertEqual((push["updatePolicy"], push["deletionPolicy"]), ("Replace", "None"))
+            self.assertEqual(
+                push["secretStoreRefs"], [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}]
+            )
 
     def test_provider_has_rights_to_every_active_kind(self):
         """Without the rights to one of them, the provider stops two minutes after every start."""
@@ -406,7 +425,8 @@ class TemplateTest(unittest.TestCase):
         self.assertAllReady(w)
         specs = lambda: json.loads(json.dumps({n: o.get("spec") for n, (o, _) in w.observed.items()}))
         before, item, entra = specs(), w.item, dict(w.entra)
-        (push,) = w.kinds("PushSecret")
+        pushes = list(w.kinds("PushSecret"))
+        self.assertEqual(len(pushes), 2)
         for value in ("false", "True", ""):  # only "true" counts, like in V18 and V21
             w.composite["metadata"]["annotations"] = {"identity.homelab0.org/retire": value}
             w.step()
@@ -420,9 +440,11 @@ class TemplateTest(unittest.TestCase):
         w.run(HOUR)
         after = specs()
         self.assertEqual(after["application"].pop("managementPolicies"), ["Observe", "Delete"])
-        self.assertEqual(after[push].pop("deletionPolicy"), "Delete")
         expected = json.loads(json.dumps(before))
-        del expected["application"]["managementPolicies"], expected[push]["deletionPolicy"]
+        del expected["application"]["managementPolicies"]
+        for push in pushes:
+            self.assertEqual(after[push].pop("deletionPolicy"), "Delete")
+            del expected[push]["deletionPolicy"]
         self.assertEqual(after, expected)
         # People can still sign in until the EntraApp is deleted, and a secret is renewed.
         self.assertEqual((w.item, w.entra), (item, entra))
@@ -437,7 +459,7 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(w.status["retire"], "")
         w.run(HOUR)
         self.assertEqual(w.application()["spec"]["managementPolicies"], ["Observe", "Update"])
-        self.assertEqual(w.push()["spec"]["deletionPolicy"], "None")
+        self.assertEqual({o["spec"]["deletionPolicy"] for o in w.kinds("PushSecret").values()}, {"None"})
         self.assertAllReady(w)
 
     def retired(self, **down):
@@ -460,16 +482,20 @@ class TemplateTest(unittest.TestCase):
                 w.step(), w.step()
                 self.assertEqual(w.status["retire"], "ready")
         # External Secrets took the value, but has not put its finalizer there.
-        w.push()["metadata"].pop("finalizers")
-        w.external_secrets_up = False
-        w.step()
-        self.assertEqual(w.status["retire"], "waiting")
+        for key in ("clientId", "clientSecret"):
+            w = self.retired()
+            self.assertEqual(w.status["retire"], "ready")
+            w.push(key)["metadata"].pop("finalizers")
+            w.external_secrets_up = False
+            w.step()
+            self.assertEqual(w.status["retire"], "waiting")
 
-    def test_retired_app_waits_for_both_orders_to_delete(self):
+    def test_retired_app_waits_for_every_order_to_delete(self):
         """Crossplane may have been refused one of them, or not got to it yet."""
         for change in (
             lambda w: w.application()["spec"].update(managementPolicies=["Observe", "Update"]),
             lambda w: w.push()["spec"].update(deletionPolicy="None"),
+            lambda w: w.push("clientId")["spec"].update(deletionPolicy="None"),
         ):
             w = self.retired()
             self.assertEqual(w.status["retire"], "ready")
@@ -478,12 +504,20 @@ class TemplateTest(unittest.TestCase):
             self.assertEqual(w.status["retire"], "waiting")
 
     def test_retired_app_that_lost_its_pushsecret(self):
-        w = self.retired()
-        for name in [*w.kinds("PushSecret"), *w.kinds("Secret")]:
-            del w.observed[name]
-        w.external_secrets_up = False
-        w.step()
-        self.assertEqual(w.status["retire"], "waiting")
+        lost = (
+            lambda w: [*w.kinds("PushSecret"), *w.kinds("Secret")],
+            lambda w: [w.push("clientId")["metadata"]["name"]],
+            lambda w: [w.push("clientSecret")["metadata"]["name"]],
+        )
+        for names in lost:
+            w = self.retired()
+            for name in names(w):
+                del w.observed[name]
+            w.external_secrets_up = False
+            w.step()
+            self.assertEqual(w.status["retire"], "waiting")
+            # The rest stays: deleting a PushSecret now would empty its field in 1Password.
+            self.assertTrue(len(w.kinds("PushSecret")) in (0, 2), w.kinds("PushSecret"))
 
     def test_retired_app_that_lost_its_first_pushsecret(self):
         """1Password took the first value, and the PushSecret is lost before we saw that."""
@@ -690,7 +724,7 @@ class TemplateTest(unittest.TestCase):
             w.run(8 * HOUR, every=10 * MINUTE)
             w.run(8 * DAY, every=HOUR)
             self.assertEqual(len(w.entra), 1)
-            self.assertEqual(len(w.kinds("Secret")), 1)
+            self.assertEqual(len(w.copies()), 1)
 
     def test_entra_down_for_a_renewal(self):
         """One missed renewal: the current secret carries on and the next period fixes it."""
@@ -778,9 +812,42 @@ class TemplateTest(unittest.TestCase):
         """A push writes the whole item, so not more often than needed."""
         w = self.world()
         w.run(DAY)
-        generation = w.push()["metadata"]["generation"]
+        generations = lambda: [w.push(key)["metadata"]["generation"] for key in ("clientId", "clientSecret")]
+        before = generations()
         w.run(7 * DAY, every=HOUR)
-        self.assertEqual(w.push()["metadata"]["generation"], generation)
+        self.assertEqual(generations(), before)
+        w.run(31 * DAY)
+        self.assertEqual(generations(), [before[0], before[1] + 1])  # a renewal writes one field
+
+    def test_client_id_goes_with_the_client_secret(self):
+        """The item may belong to another app registration until then, and both must fit."""
+        w = self.world()
+        while not w.item:
+            self.assertIsNone(w.client_id)
+            w.run(MINUTE, every=MINUTE)
+        self.assertEqual(w.client_id, w.application()["status"]["atProvider"]["clientId"])
+        w.run(HOUR)
+        self.assertAllReady(w)
+
+    def test_client_id_stays_when_the_rest_is_lost(self):
+        w = self.world()
+        w.run(DAY)
+        before, (name,) = w.push("clientId")["spec"], w.kinds("Password")
+        w.composite["spec"]["credential"]["rotation"] = 1
+        w.lose("PushSecret", "Secret")
+        w.observed[name][1].clear()
+        w.application()["status"]["atProvider"].pop("clientId")
+        w.step()
+        self.assertEqual(w.push("clientId")["spec"], before)
+        self.assertEqual(len(w.kinds("Secret")), 1)
+
+    def test_not_ready_without_the_client_id(self):
+        w = self.world()
+        w.until(lambda: w.item, every=MINUTE)
+        w.push("clientId")["status"] = {"conditions": [condition("False")]}
+        w.external_secrets_up = False
+        w.step(), w.step()
+        self.assertNotReady(w, w.push("clientId")["metadata"]["name"])
 
     def test_an_item_belongs_to_one_app(self):
         """Two apps with one item ask for the same object, and only one can own it."""
@@ -790,9 +857,9 @@ class TemplateTest(unittest.TestCase):
             composite["metadata"]["name"] = name
             w = self.world(composite)
             w.run(HOUR)
-            names.append(w.push()["metadata"]["name"])
+            names.append(set(w.kinds("PushSecret")))
         self.assertEqual(names[0], names[1])
-        self.assertNotEqual(names[0], names[2])
+        self.assertFalse(names[0] & names[2])
 
     # When something is not right: never back to an older secret, never drop the
     # last one that works, and say so.
@@ -810,7 +877,7 @@ class TemplateTest(unittest.TestCase):
 
     def test_leaked_secret_does_not_come_back(self):
         def no_push(w):
-            w.observed.pop(next(iter(w.kinds("PushSecret"))))
+            w.lose("PushSecret")
 
         def no_value(w):
             w.observed[max(w.kinds("Password"))][1].clear()
@@ -830,7 +897,7 @@ class TemplateTest(unittest.TestCase):
                 self.assertEqual(w.item, new)
                 self.assertNotIn(leaked, [key for _, key in w.seen[1:]])
                 self.assertIn(new, w.push()["spec"]["selector"]["secret"]["name"])
-                self.assertEqual(len(w.kinds("Secret")), 1)
+                self.assertEqual(len(w.copies()), 1)
 
     def test_leaked_secret_does_not_come_back_before_the_status_knows(self):
         """1Password took the new one a moment ago; the app's status does not say so yet."""
@@ -838,11 +905,11 @@ class TemplateTest(unittest.TestCase):
         def lose(w, *kinds):
             new = max(w.kinds("Password"))
             if "push" in kinds:
-                w.observed.pop(next(iter(w.kinds("PushSecret"))))
+                w.lose("PushSecret")
             if "value" in kinds:
                 w.observed[new][1].clear()
             if "copy" in kinds:
-                w.observed.pop(next(iter(w.kinds("Secret"))))
+                w.lose("Secret")
 
         for kinds in (["push"], ["push", "value"], ["value", "copy"], ["push", "value", "copy"]):
             with self.subTest("+".join(kinds)):
@@ -911,7 +978,7 @@ class TemplateTest(unittest.TestCase):
         w.run(DAY)
         w.makes_again = False
         if copy.endswith("lost"):
-            w.observed.pop(next(iter(w.kinds("Secret"))))
+            w.lose("Secret")
         if copy == "there, but not the status":
             w.composite.pop("status")
         (name,) = w.kinds("Password")
@@ -962,7 +1029,7 @@ class TemplateTest(unittest.TestCase):
         self.assertNotEqual(old["fingerprint"], "")
         w.onepassword_up = True
         w.external_secrets()
-        w.observed.pop(next(iter(w.kinds("Secret"))))
+        w.lose("Secret")
         w.run(5 * MINUTE)
         (delivery,) = w.status["credential"]["deliveries"]
         self.assertEqual({k: delivery[k] for k in old}, old)
@@ -973,11 +1040,11 @@ class TemplateTest(unittest.TestCase):
 
     def new_value_arrives_before_the_new_key_id(self, copy):
         w, new, at, identity, details = self.made_again(copy)
-        before = [(o["immutable"], o["data"]) for o in w.kinds("Secret").values()]
+        before = [(o["immutable"], o["data"]) for o in w.copies().values()]
         self.assertEqual([fixed for fixed, _ in before], [True] * len(before))
         details["attribute.value"] = f"value of {new}".encode()
         w.run(10 * MINUTE, every=MINUTE)
-        self.assertEqual([(o["immutable"], o["data"]) for o in w.kinds("Secret").values()], before)
+        self.assertEqual([(o["immutable"], o["data"]) for o in w.copies().values()], before)
         at |= identity
         self.assertUsesTheNewOne(w, new)
 
@@ -1032,7 +1099,7 @@ class TemplateTest(unittest.TestCase):
         new = w.item
         w.run(HOUR)
         w.composite.pop("status")
-        w.observed.pop(next(iter(w.kinds("PushSecret"))))
+        w.lose("PushSecret")
         w.observed[max(w.kinds("Password"))][1].clear()
         w.run(DAY, every=5 * MINUTE)
         self.assertEqual(w.item, new)
@@ -1046,8 +1113,7 @@ class TemplateTest(unittest.TestCase):
         w.now = next_period(w.now)
         w.until(lambda: w.item != old, every=MINUTE)
         w.observed[max(w.kinds("Password"))][1].clear()
-        for kind in ("PushSecret", "Secret"):
-            w.observed.pop(next(iter(w.kinds(kind))))
+        w.lose("PushSecret", "Secret")
         w.run(DAY, every=5 * MINUTE)
         self.assertEqual((w.item, w.status["problem"]), (old, ""))
         w.now = next_period(w.now)
@@ -1066,9 +1132,7 @@ class TemplateTest(unittest.TestCase):
         w.composite["status"] = status
         if "value" in lost:
             w.observed[max(w.kinds("Password"))][1].clear()
-        for kind in lost:
-            if kind != "value":
-                w.observed.pop(next(iter(w.kinds(kind))))
+        w.lose(*(kind for kind in lost if kind != "value"))
         w.run(DAY, every=5 * MINUTE)
         self.assertEqual(w.item, new)
         self.assertEqual([key for _, key in w.seen], [leaked])
@@ -1088,10 +1152,9 @@ class TemplateTest(unittest.TestCase):
                 leaked = w.item
                 w.composite["spec"]["credential"]["rotation"] = 1
                 w.run(2 * MINUTE, every=MINUTE)
-                for kind in lost:
-                    w.observed.pop(next(iter(w.kinds(kind))))
+                w.lose(*lost)
                 w.run(MINUTE, every=MINUTE)
-                self.assertEqual(w.kinds("PushSecret"), {})
+                self.assertEqual([o["spec"]["data"][0]["match"]["secretKey"] for o in w.kinds("PushSecret").values()], ["clientId"])
                 self.assertEqual((w.item, w.status["problem"]), (leaked, ""))
                 w.run(20 * MINUTE, every=MINUTE)
                 self.assertNotEqual(w.item, leaked)
@@ -1119,7 +1182,7 @@ class TemplateTest(unittest.TestCase):
         w.onepassword_up = False
         w.composite["spec"]["credential"]["rotation"] = 1
         w.run(HOUR, every=5 * MINUTE)
-        w.observed.pop(next(iter(w.kinds("Secret"))))
+        w.lose("Secret")
         w.observed[max(w.kinds("Password"))][1].clear()
         w.onepassword_up = True
         w.run(HOUR, every=5 * MINUTE)
@@ -1137,8 +1200,7 @@ class TemplateTest(unittest.TestCase):
         new = w.item
         w.composite.pop("status")
         w.observed[max(w.kinds("Password"))][1].clear()
-        for kind in ("PushSecret", "Secret"):
-            w.observed.pop(next(iter(w.kinds(kind))))
+        w.lose("PushSecret", "Secret")
         w.run(DAY, every=5 * MINUTE)
         self.assertEqual(w.item, new)
         self.assertEqual([key for _, key in w.seen], [leaked])
@@ -1160,8 +1222,7 @@ class TemplateTest(unittest.TestCase):
         w.run(15 * MINUTE, every=MINUTE)
         self.assertIn("-0001", w.status["credential"]["pending"]["name"])
         made, last = w.now, max(w.kinds("Password"))
-        for kind in ("PushSecret", "Secret"):
-            w.observed.pop(next(iter(w.kinds(kind))))
+        w.lose("PushSecret", "Secret")
         w.onepassword_up = True
         if value == "lost":
             w.observed[last][1].clear()
@@ -1200,13 +1261,13 @@ class TemplateTest(unittest.TestCase):
         """The value and the PushSecret are lost; the sign-in Secret still has it."""
         w = self.world()
         w.run(DAY)
-        held, copy = w.item, set(w.kinds("Secret"))
+        held, copy = w.item, set(w.copies())
         (name,) = w.kinds("Password")
         w.observed[name][1].clear()
-        w.observed.pop(next(iter(w.kinds("PushSecret"))))
+        w.lose("PushSecret")
         w.run(HOUR)
         self.assertEqual(w.item, held)
-        self.assertEqual(set(w.kinds("Secret")), copy)
+        self.assertEqual(set(w.copies()), copy)
         self.assertAllReady(w)
 
     def test_old_secret_stays_while_the_new_one_is_in_doubt(self):
@@ -1315,13 +1376,14 @@ class TemplateTest(unittest.TestCase):
         """Its old client secrets do not belong to the new client ID."""
         w = self.world()
         w.run(DAY)
-        first = w.kinds("Secret")
+        first, client_id = w.copies(), w.client_id
         w.application()["status"]["atProvider"] |= {
             "id": str(uuid.uuid4()),
             "clientId": "77777777-7777-7777-7777-777777777777",
         }
         w.run(HOUR)
-        self.assertEqual([o["data"] for o in w.kinds("Secret").values()], [o["data"] for o in first.values()])
+        self.assertEqual([o["data"] for o in w.copies().values()], [o["data"] for o in first.values()])
+        self.assertEqual(w.client_id, client_id)
         self.assertNotReady(w, "password-")
 
     def test_new_app_with_an_unlisted_group(self):

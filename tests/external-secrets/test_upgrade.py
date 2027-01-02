@@ -127,7 +127,7 @@ def made_up_vaults(objects):
     vaults = {vault: {"id": uuid(vault), "name": vault, "items": []} for vault in VAULTS.values()}
     for (vault, title), labels in fields.items():
         vaults[vault]["items"].append({
-            "id": uuid(vault, title), "title": title, "vault": {"id": uuid(vault)}, "category": "LOGIN",
+            "id": uuid(vault, title), "title": title, "version": 1, "vault": {"id": uuid(vault)}, "category": "LOGIN",
             "fields": [{"id": uuid(title, label), "label": label, "type": "CONCEALED",
                         "value": special.get(f"{title}/{label}", some(title, label))} for label in sorted(labels)]})
     return list(vaults.values())
@@ -202,14 +202,17 @@ def secrets():
 
 
 def push(item, number):
-    """Asks for a new pair of values, as entra-app does for a renewal: the same PushSecret, another Secret."""
+    """Asks for new values, as entra-app does for a renewal: the same PushSecrets, another Secret.
+
+    One PushSecret for each field. One for both would never finish its deletion.
+    """
     values = {key: f"{item}-{number}-{key}" for key in "ab"}
-    apply([{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": f"{item}.{number}", "namespace": "identity-apps"}, "stringData": values},
-           {"apiVersion": "external-secrets.io/v1alpha1", "kind": "PushSecret", "metadata": {"name": item, "namespace": "identity-apps"},
-            "spec": {"refreshInterval": "0s", "updatePolicy": "Replace", "deletionPolicy": "Delete",
-                     "secretStoreRefs": [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}],
-                     "selector": {"secret": {"name": f"{item}.{number}"}},
-                     "data": [{"match": {"secretKey": key, "remoteRef": {"remoteKey": item, "property": key}}} for key in "ab"]}}])
+    apply([{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": f"{item}.{number}", "namespace": "identity-apps"}, "stringData": values}]
+          + [{"apiVersion": "external-secrets.io/v1alpha1", "kind": "PushSecret", "metadata": {"name": f"{item}-{key}", "namespace": "identity-apps"},
+              "spec": {"refreshInterval": "0s", "updatePolicy": "Replace", "deletionPolicy": "Delete",
+                       "secretStoreRefs": [{"kind": "ClusterSecretStore", "name": "onepassword-app-credentials"}],
+                       "selector": {"secret": {"name": f"{item}.{number}"}},
+                       "data": [{"match": {"secretKey": key, "remoteRef": {"remoteKey": item, "property": key}}}]}} for key in "ab"])
     return values
 
 
@@ -282,7 +285,8 @@ def main(old, new):
             wanted = {item: push(item, number) for item in ("before-the-upgrade", "after-the-upgrade")}
             until(f"PushSecrets deliver, {number - 1} of 2", lambda: not_delivered(wanted))
         kubectl("delete", "pushsecret", "--all", "-n", "identity-apps", "--wait=false")
-        until("deleted PushSecrets leave nothing behind", lambda: [name(obj) for obj in get("pushsecret")] + [f"item {title}" for title in pushed()])
+        until("deleted PushSecrets leave no field behind", lambda: [name(obj) for obj in get("pushsecret")]
+              + [f"item {title}: {sorted(fields)}" for title, fields in pushed().items() if fields])
     finally:
         run("kind", "delete", "cluster", "--name", CLUSTER, "--kubeconfig", TMP / "kubeconfig", check=False)
 

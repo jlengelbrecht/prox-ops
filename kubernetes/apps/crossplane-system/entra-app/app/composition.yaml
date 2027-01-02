@@ -43,6 +43,8 @@
 # - sign-in-<the same>.<key ID> is the Secret with client ID and client secret that
 #   goes to 1Password. Each client secret gets its own, so the PushSecret's spec
 #   changes with every renewal, and its status shows which version 1Password took.
+# - client-id-<client ID> is the Secret for the other PushSecret. That one goes to
+#   1Password once, together with the first client secret, and never changes.
 # - status.credential.deliveries says what 1Password took and when, and pending what it
 #   has yet to take. That is the memory of this template. After a leak nothing older is
 #   used again, whatever gets lost: the older one may be the leaked one. If everything
@@ -97,9 +99,12 @@
 #   its parts must be ready before that. status.retire says when, and V18 waits for it.
 # - Until then nothing changes for the people who use the app, and without the annotation
 #   everything is as it was. V21 refuses a deletion for an app that is not marked.
-# - External Secrets deletes the whole 1Password item when no field, file or section is left
-#   in it. Before version 2.0.1 a PushSecret with two fields can stay in deletion there
-#   (https://github.com/external-secrets/external-secrets/issues/5753).
+# - The 1Password item itself stays, without the two fields. External Secrets only deletes
+#   an item without any field, and 1Password Connect adds one for notes to each.
+# - One PushSecret for both fields would stay in deletion forever. External Secrets writes
+#   the item once per field without waiting in between, and Connect refuses the second one,
+#   because it still knows the version before the first. Every new attempt starts with both
+#   again (2.15.0, tried on 2027-01-02, and the same in 3.0.0). So each field has its own.
 # - Not known here, so it stays: what the app had before a rebuild without a backup (see
 #   the limits above), and an app registration whose making was cut off before its ID was
 #   recorded. Nobody can sign in to either one for long, and a new app cannot take the name.
@@ -290,6 +295,8 @@ spec:
                    app cannot write to an item that is taken. */}}
             {{- $pushName := printf "item-%s" (sha256sum (lower $spec.credential.item) | trunc 20) }}
             {{- $push := dig $pushName "resource" dict $observed }}
+            {{- $idPushName := printf "%s-id" $pushName }}
+            {{- $idPush := dig $idPushName "resource" dict $observed }}
             {{- $signIn := printf "%s.sign-in." $name }}
             {{- $askedSecret := dig "spec" "selector" "secret" "name" "" $push }}
             {{- $asked := "" }}
@@ -301,10 +308,12 @@ spec:
 
             {{- /* Did it take that? External Secrets records which version it finished,
                    as <generation>-<hash>. */}}
-            {{- $version := printf "%d-" (dig "metadata" "generation" 0 $push | int64) }}
-            {{- $took := and (ne $asked "")
-                  (eq (toString (getResourceCondition "Ready" $push).Status) "True")
-                  (hasPrefix $version (dig "status" "syncedResourceVersion" "" $push)) }}
+            {{- define "took" }}
+            {{- $version := printf "%d-" (dig "metadata" "generation" 0 . | int64) }}
+            {{- and (eq (toString (getResourceCondition "Ready" .).Status) "True")
+                  (hasPrefix $version (dig "status" "syncedResourceVersion" "" .)) }}
+            {{- end }}
+            {{- $took := and (ne $asked "") (eq (include "took" $push | trim) "true") }}
 
             {{- $deliveries := dict }}
             {{- range dig "deliveries" list $before }}{{ $_ := set $deliveries .name . }}{{ end }}
@@ -372,6 +381,16 @@ spec:
             {{- $signInData = dict "clientId" ($clientId | b64enc) "clientSecret" $p.value }}
             {{- end }}
             {{- $delivered := and $took (eq $secretName $askedSecret) }}
+
+            {{- /* The client ID that this client secret belongs to goes there with it, not
+                   before: until then the item may hold both for another app registration.
+                   After that it stays, whatever happens to the client secret. */}}
+            {{- $idPrefix := printf "%s.client-id." $name }}
+            {{- $idAsked := dig "spec" "selector" "secret" "name" "" $idPush }}
+            {{- $idSecret := $idAsked }}
+            {{- with get $signInData "clientId" }}{{ $idSecret = printf "%s%s" $idPrefix (b64dec .) }}{{ end }}
+            {{- $idDelivered := and (ne $idAsked "") (eq $idSecret $idAsked) (eq (include "took" $idPush | trim) "true") }}
+
             {{- $pending := dict "name" "" "keyId" "" "fingerprint" "" }}
             {{- if and (not $delivered) (eq $secretName "") }}
             {{- $pending = merge (dict) $waitsFor $pending }}
@@ -384,7 +403,7 @@ spec:
             {{- end }}
 
             {{- /* Can an app that is marked to be retired go now? The app registration and
-                   the PushSecret must have got their order to delete, and External Secrets
+                   the PushSecrets must have got their order to delete, and External Secrets
                    must have put its finalizer there and know what it wrote.
                    No ID means that there is nothing in Entra to delete. But the provider may
                    be making the app right now, and it only gives up after an hour. */}}
@@ -401,9 +420,12 @@ spec:
             {{- if regexMatch $time $tried }}{{ $known = gt (sub $now (toDate "2006-01-02T15:04:05Z07:00" $tried | unixEpoch)) 3600 }}{{ end }}
             {{- end }}
             {{- $pushKnown := and (eq $current "") (eq $secretName "") (eq $pending.name "") }}
-            {{- if $push }}
-            {{- $pushKnown = and $delivered (eq $push.spec.deletionPolicy "Delete")
-                  (has "pushsecret.externalsecrets.io/finalizer" (dig "metadata" "finalizers" list $push)) }}
+            {{- if or $push $idPush }}
+            {{- $pushKnown = and $delivered $idDelivered }}
+            {{- range list $push $idPush }}
+            {{- $pushKnown = and $pushKnown (eq (dig "spec" "deletionPolicy" "" .) "Delete")
+                  (has "pushsecret.externalsecrets.io/finalizer" (dig "metadata" "finalizers" list .)) }}
+            {{- end }}
             {{- end }}
             {{- $retireState = ternary "ready" "waiting" (and $known $pushKnown (has "Delete" (dig "spec" "managementPolicies" list $application))) }}
             {{- end }}
@@ -661,17 +683,39 @@ spec:
             immutable: true
             data: {{ $signInData | toJson }}
             {{- end }}
+            {{- end }}
+
+            {{- if ne $idSecret "" }}
+            ---
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: {{ $idSecret | toJson }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "client-id-%s" (trimPrefix $idPrefix $idSecret) | toJson }}
+                gotemplating.fn.crossplane.io/ready: "True"
+            type: Opaque
+            immutable: true
+            data:
+              clientId: {{ trimPrefix $idPrefix $idSecret | b64enc | toJson }}
+            {{- end }}
+
+            {{- range $p := list
+                  (dict "name" $idPushName "secret" $idSecret "key" "clientId" "property" $spec.credential.clientIdField "done" $idDelivered)
+                  (dict "name" $pushName "secret" $secretName "key" "clientSecret" "property" $spec.credential.clientSecretField "done" $delivered) }}
+            {{- if ne $p.secret "" }}
             ---
             # refreshInterval 0: push only when this object changes. A push writes the
             # whole 1Password item, other fields included, so a push every hour could
             # undo a change someone makes there at that moment. A failed push is still
             # tried again until it works.
+            # One field each, see "Retiring an app" above.
             apiVersion: external-secrets.io/v1alpha1
             kind: PushSecret
             metadata:
-              name: {{ $pushName | toJson }}
+              name: {{ $p.name | toJson }}
               annotations:
-                {{- include "annotations" (dict "name" $pushName "ready" (ternary "True" "False" $delivered) "observed" $observed) | nindent 4 }}
+                {{- include "annotations" (dict "name" $p.name "ready" (ternary "True" "False" $p.done) "observed" $observed) | nindent 4 }}
             spec:
               refreshInterval: 0s
               updatePolicy: Replace
@@ -681,16 +725,12 @@ spec:
                   name: onepassword-app-credentials
               selector:
                 secret:
-                  name: {{ $secretName | toJson }}
+                  name: {{ $p.secret | toJson }}
               data:
                 - match:
-                    secretKey: clientId
+                    secretKey: {{ $p.key }}
                     remoteRef:
                       remoteKey: {{ $spec.credential.item | toJson }}
-                      property: {{ $spec.credential.clientIdField | toJson }}
-                - match:
-                    secretKey: clientSecret
-                    remoteRef:
-                      remoteKey: {{ $spec.credential.item | toJson }}
-                      property: {{ $spec.credential.clientSecretField | toJson }}
+                      property: {{ $p.property | toJson }}
+            {{- end }}
             {{- end }}
