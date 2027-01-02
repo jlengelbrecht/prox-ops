@@ -74,7 +74,7 @@ def inputs(history):
     """Commit withdrawals on each read before any further filesystem access."""
     feed = links()
     pinned = history.execute(
-        "SELECT attempt,intent FROM pins WHERE revoked=0"
+        "SELECT attempt,intent,source FROM pins WHERE revoked=0"
     ).fetchall()
     retire = "UPDATE pins SET revoked=1 WHERE attempt=?"
     if feed is not None:
@@ -83,14 +83,16 @@ def inputs(history):
                 retire,
                 [
                     (key,)
-                    for key, intent in pinned
+                    for key, intent, _ in pinned
                     if correlation.commitment(feed.get(key), ENGINE, PACK) != intent
                 ],
             )
     keys = active()
-    live = {k for _, k in keys}
+    live = set(keys)
     with history:
-        history.executemany(retire, [(k,) for k, _ in pinned if k not in live])
+        history.executemany(
+            retire, [(k,) for k, _, source in pinned if (source, k) not in live]
+        )
     return feed, keys
 
 

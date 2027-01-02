@@ -429,6 +429,18 @@ class Contract(unittest.TestCase):
             shadow.snapshot()
         self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
 
+    def test_wrong_source_cannot_preserve_an_attempt_during_outage(self):
+        self.observer()
+        self.run_job()
+        self.assertEqual(shadow.snapshot()["counts"]["candidate"], 1)
+        path = next((self.root / "q").iterdir())
+        self.channel.unlink()
+        wrong = path.rename(self.root / "sab" / path.name)
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+        wrong.rename(path)
+        self.publish()
+        self.assertEqual(shadow.snapshot()["counts"]["hold"], 1)
+
     def test_changed_feed_mid_read_invalidates_snapshot(self):
         self.observer()
         self.run_job()

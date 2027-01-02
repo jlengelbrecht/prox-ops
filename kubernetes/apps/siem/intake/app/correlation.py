@@ -109,7 +109,7 @@ def initialize(path):
         db.executescript("""
           BEGIN;
           CREATE TABLE pins(attempt TEXT PRIMARY KEY, intent TEXT,
-              target TEXT, grab TEXT UNIQUE, revoked INTEGER NOT NULL);
+              target TEXT, grab TEXT UNIQUE, source TEXT, revoked INTEGER NOT NULL);
           CREATE TABLE members(job TEXT PRIMARY KEY, attempt TEXT NOT NULL REFERENCES pins,
               digest TEXT NOT NULL);
           CREATE TABLE detections(job TEXT PRIMARY KEY, digest TEXT NOT NULL, seen INTEGER NOT NULL);
@@ -167,8 +167,8 @@ def pin(db, header, head, feed, engine, pack):
     with db:
         if link:
             db.execute(
-                "INSERT OR IGNORE INTO pins VALUES (?,?,?,?,0)",
-                (key, intent, target, grab),
+                "INSERT OR IGNORE INTO pins VALUES (?,?,?,?,?,0)",
+                (key, intent, target, grab, head["source"]),
             )
         row = db.execute(
             "SELECT intent,revoked FROM pins WHERE attempt=?", (key,)
