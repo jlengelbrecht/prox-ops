@@ -1,0 +1,42 @@
+---
+# The registry database, to the NAS once a day. The models themselves are already
+# on the NAS and are not part of this. The app does not depend on this, so a
+# failing backup never blocks it. The source is a snapshot of the running volume.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: modellocker-backup
+  namespace: flux-system
+spec:
+  targetNamespace: ai
+  dependsOn:
+    - name: modellocker-storage
+    - name: volsync
+      namespace: volsync-system
+    - name: cluster-secret-store
+      namespace: flux-system
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./kubernetes/apps/ai/modellocker/backup
+  postBuild:
+    # Inputs of kubernetes/components/volsync. APP must equal the PVC name.
+    # The schedule is also in volsync-alerts.yaml (observability).
+    substitute:
+      APP: modellocker-data
+      APP_NS: ai
+      # The app runs as 1000:1000 and owns its files.
+      VOLSYNC_UID: "1000"
+      VOLSYNC_GID: "1000"
+      VOLSYNC_SCHEDULE: "50 3 * * *"
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: false
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: modellocker-data-volsync
+      namespace: ai

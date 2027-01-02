@@ -1288,6 +1288,27 @@
       automergeType: 'pr',
       ignoreTests: false,
     },
+    {
+      // A young project with one maintainer, so a release waits three days before it can
+      // merge: time for a hijacked release to be noticed. GHCR has no release dates, which
+      // would skip the wait, so versions come from the GitHub releases instead. Patches then
+      // merge by themselves; 0.x minors and majors still need a person (rules above).
+      // That lookup cannot supply an image digest, so do not add one to the tag.
+      description: 'ModelLocker: look up releases on GitHub, so the waiting time applies',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['ghcr.io/spoisseroux/modellocker'],
+      overrideDatasource: 'github-releases',
+      overridePackageName: 'spoisseroux/modellocker',
+      extractVersion: '^v(?<version>.+)$',
+      pinDigests: false,
+    },
+    {
+      // Both names: the lookup above changes the one the other rules see.
+      description: 'ModelLocker: three day wait, and never without a known release date',
+      matchPackageNames: ['ghcr.io/spoisseroux/modellocker', 'spoisseroux/modellocker'],
+      minimumReleaseAge: '3 days',
+      minimumReleaseAgeBehaviour: 'timestamp-required',
+    },
   ],
   ignorePaths: [
     '**/*.sops.*',

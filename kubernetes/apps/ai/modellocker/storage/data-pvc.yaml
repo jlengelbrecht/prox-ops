@@ -1,0 +1,21 @@
+---
+# The registry (SQLite): what is archived, its checksums, settings and API keys.
+# SQLite is not safe on NFS, so this stays on Ceph. Backed up daily by
+# modellocker/backup.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: modellocker-data
+  namespace: ai
+  labels:
+    app.kubernetes.io/name: modellocker
+    app.kubernetes.io/component: storage
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ceph-block
+  resources:
+    requests:
+      storage: 5Gi

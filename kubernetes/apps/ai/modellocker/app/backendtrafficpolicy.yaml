@@ -1,0 +1,21 @@
+---
+# Model files are tens of gigabytes, so a download outlives the gateway's default
+# request timeout.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: modellocker
+  namespace: ai
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: modellocker
+  timeout:
+    http:
+      requestTimeout: 0s
+      connectionIdleTimeout: 3600s
+  tcpKeepalive:
+    probes: 3
+    idleTime: 60s
+    interval: 30s

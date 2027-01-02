@@ -1,0 +1,29 @@
+---
+# The NAS share `aimodels`, used by nothing else. Its size limit is set on the NAS;
+# the capacity here is nominal. Only k8s-work-1, -5 and -7 are on its access list.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: modellocker-library-nfs
+  labels:
+    app.kubernetes.io/name: modellocker
+    app.kubernetes.io/component: storage
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  capacity:
+    storage: 9Ti
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=3
+    - hard
+    - noatime
+  nfs:
+    server: 10.20.66.109
+    path: /var/nfs/shared/aimodels
+  claimRef:
+    name: modellocker-library
+    namespace: ai
